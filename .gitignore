@@ -10,6 +10,9 @@ google-services.json
 *.dex
 *.class
 *.py
+# CI 用的 Python 校验脚本必须进仓库：release.yml 会在 runner 上直接执行
+# `python3 scripts/check_*.py`，漏提交就会在构建完成后整段失败
+!scripts/check_*.py
 *.bak
 build/
 app/build/
