@@ -74,6 +74,9 @@ object AppConstants {
     const val PREF_MAIN = "uin_tool_prefs"
     const val PREF_CRASH = "crash_prefs"
     const val PREF_PLUGIN_SIGNATURES = "plugin_signatures"
+    const val PREF_PLUGIN_REGISTRY = "plugin_registry"
+    /** 7.1.0：插件签名信任表、已安装插件签名指纹、向导签名密钥口令。 */
+    const val PREF_PLUGIN_SECURITY = "plugin_security"
     const val PREF_GITHUB_MIRROR = "github_mirror"
     const val PREF_WIDGET = "uin_widget_prefs"
     const val PREF_WIDGET_1X1 = "uin_widget_1x1_prefs"
@@ -96,7 +99,6 @@ object AppConstants {
     const val KEY_ENABLED_MIRRORS = "enabled_mirrors"
     const val KEY_USE_CDN = "use_cdn"
     const val KEY_CURRENT_THEME = "current_theme"
-    const val KEY_PLUGIN_PERMISSIONS = "plugin_permissions_"
     const val KEY_PLUGIN_DATA_VERSION = "data_version"
     const val KEY_PLUGIN_DATA_MIGRATED = "_migrated_"
 

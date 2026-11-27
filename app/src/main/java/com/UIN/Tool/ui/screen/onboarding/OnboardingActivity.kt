@@ -9,10 +9,10 @@ import com.UIN.Tool.MainActivity
 import com.UIN.Tool.ui.theme.UINToolTheme
 
 class OnboardingActivity : AppCompatActivity() {
-    
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+
         val isVersionUpdate = intent.getBooleanExtra("is_version_update", false)
         // G-14：兜底版本串改 BuildConfig，避免与 build.gradle 硬编码漂移
         val versionName = intent.getStringExtra("version_name") ?: com.UIN.Tool.BuildConfig.VERSION_NAME
@@ -37,7 +37,7 @@ class OnboardingActivity : AppCompatActivity() {
                     releaseNotes = releaseNotes,
                     onNavigateToMain = {
                         // ✅ 只有用户点击按钮才跳转
-                        startActivity(Intent(this, MainActivity::class.java))
+                        startActivity(Intent(this@OnboardingActivity, MainActivity::class.java))
                         finish()
                     }
                 )

@@ -125,31 +125,33 @@ fun DevToolsScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // 忽略签名验证（仅开发用）
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Checkbox(
-                        checked = ignoreSignature,
-                        onCheckedChange = { ignoreSignature = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = MaterialTheme.colorScheme.primary,
-                            uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                // 忽略签名验证（仅 debug 构建可见；release 里根本没有这个入口）
+                if (com.UIN.Tool.BuildConfig.DEBUG) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Checkbox(
+                            checked = ignoreSignature,
+                            onCheckedChange = { ignoreSignature = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MaterialTheme.colorScheme.primary,
+                                uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         )
-                    )
+                        Text(
+                            text = Str.get(R.string.dev_ignore_signature_verification),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Text(
-                        text = Str.get(R.string.dev_ignore_signature_verification),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = Str.get(R.string.dev_ignore_signature_verification_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
-                Text(
-                    text = Str.get(R.string.dev_ignore_signature_verification_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
                 UnifiedButton(
                     text = Str.get(R.string.save),
                     onClick = { saveDeveloperOptions() },

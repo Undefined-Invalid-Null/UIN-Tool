@@ -1,7 +1,7 @@
 # UIN Tool
 
-![Version](https://img.shields.io/badge/version-7.0.0-blue)
-![Build](https://img.shields.io/badge/build-27-green)
+![Version](https://img.shields.io/badge/version-7.1.0-blue)
+![Build](https://img.shields.io/badge/build-28-green)
 ![Android](https://img.shields.io/badge/Android-6.0%2B-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-orange)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-purple)
@@ -9,12 +9,12 @@
 
 ## App Introduction
 
-UIN Tool is an Android plugin framework application rebuilt with Kotlin + Jetpack Compose, allowing users to dynamically load and run third-party plugins. Whether it is native Java plugins or Web technology stack (HTML/CSS/JS) plugins, they can run seamlessly in UIN Tool. It provides a complete plugin ecosystem, including plugin development, management, runtime, permission control, **PRoot container backend**, and a built-in **dual-pane file manager**.
+UIN Tool is an Android plugin framework application rebuilt with Kotlin + Jetpack Compose, allowing users to dynamically load and run third-party plugins. Whether it is native Java plugins or Web technology stack (HTML/CSS/JS) plugins, they can run seamlessly in UIN Tool. It provides a complete plugin ecosystem, including plugin development, management, runtime, signature and trust management, **PRoot container backend**, and a built-in **dual-pane file manager**.
 
 ### Core Philosophy
 
 - **Open**: Anyone can develop plugins, supporting native Java and Web technology stacks
-- **Secure**: Plugin permission authorization, supports signature verification, prevents malicious plugins
+- **Secure**: TPK packages carry JAR v1 signatures, every signature is shown and can be trusted or revoked, and tampered plugins are blocked before loading
 - **Efficient**: Native performance, Web plugins support hot updates without recompilation
 - **Easy to use**: Visual development wizard, create plugins without complex configuration
 - **Flexible**: Supports grid/list view switching, supports category management
@@ -83,13 +83,13 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 ## Version Information
 
-### Current Version: v7.0.0 (Build 27)
+### Current Version: v7.1.0 (Build 28)
 
 | Item | Info |
 |------|------|
-| Version Name | 7.0.0 |
-| Version Code | 27 |
-| Update Date | November 19, 2026 |
+| Version Name | 7.1.0 |
+| Version Code | 28 |
+| Update Date | November 27, 2026 |
 | Minimum Android | 6.0 (API 23) |
 | Target Android | 9 (API 28) |
 | Compile SDK | 37 |
@@ -99,6 +99,7 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 | Version | Build | Date | Highlights |
 |---------|-------|------|------------|
+| v7.1.0 | 28 | 2026-11-27 | Plugin security focus (TPK JAR v1 signing, trust store, integrity checks and a private mirror; declarative permissions removed), native plugins unified on host UinViews controls; file picker rewritten as a single pane with file-manager swipe multi-select; app icon badges and random `data/app` folders in the file page; paused and resumed plugin downloads, unified onboarding and dialog interactions |
 | v7.0.0 | 27 | 2026-11-19 | Dual-pane file manager (in-place archive browse and write, image viewer, APK info, compress/extract, bookmarks/history/search, deep links, side-by-side compare), Open With merged into a single entry; full-text search reworked with nine new syntaxes; plugin permissions moved to a two-level page; per-style configuration isolation; toolchain raised to AGP 9.1.1 / Kotlin 2.4.21 / Gradle 9.3.1 / compileSdk 37 / Compose BOM 2026.09.00 / Coil 3.6.3 |
 | v6.2.0 | 26 | 2026-10-31 | Code editor focus (file tree / tabs / direct disk access / ACTION_VIEW external entry, Unified UI, four rounds of syntax-highlighting root-cause fixes, sora 0.24.6 + Kotlin 2.3.10) |
 | v6.1.0 | 25 | 2026-10-07 | Full defect sweep (startup / permissions / main-thread jank / dark theme / plugin host security / backup rollback / error visibility / build deduplication) |
@@ -164,16 +165,12 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 | Plugin management | Batch import | Done | Multiple TPK files |
 | Plugin management | Plugin set import | Done | ZIP batch import |
 | Plugin management | Category management | Done | Add/edit/delete categories (single/batch) |
-| Plugin management | Signature verification | Done | SHA-256 TOFU |
+| Plugin management | Signature verification | Done | TPK JAR v1 signature, classified by certificate fingerprint |
 | Plugin management | Plugin notice | Done | notice field |
 | Repository | GitHub integration | Done | Official and third-party sources |
-| Plugin permissions | Permission declaration | Done | plugin.json |
-| Plugin permissions | Permission check | Done | Checked before launch |
-| Plugin permissions | Permission request | Done | Grouped requests |
-| Plugin permissions | Permission state | Done | Visual state |
-| Plugin permissions | Persisted grants | Done | State persistence |
-| Plugin permissions | Material 3 dialog | Done | Unified style |
-| Plugin permissions | Shizuku/Dhizuku | Done | Official APIs |
+| Plugin security | Signing keys | Done | Default key and imported JKS/PKCS12, exportable JKS |
+| Plugin security | Trust list | Done | Official / default / custom / unknown signatures |
+| Plugin security | Integrity check | Done | Private mirror, Ignore / Uninstall / Exit prompt |
 | Documentation | Documentation center | Done | Central document management |
 | Dev tools | Native plugin wizard | Done | Kotlin/Java plugins |
 | Dev tools | Web plugin wizard | Done | Web plugin creation |
@@ -359,8 +356,8 @@ A: Each plugin's data lives in /storage/emulated/0/UIN_Tool/plugins/{pluginId}/d
 Q: Will updating a plugin lose data?
 A: No. The data/ directory is preserved automatically on update.
 
-Q: Are permission states persisted?
-A: Yes. Granted/blocked states are persisted per plugin; the "Do not ask again" choice is persisted per plugin too.
+Q: How are plugins trusted?
+A: A TPK is identified by the certificate of its JAR v1 signature, never by fields inside the package. Official certificates and the local default key are trusted automatically; other signatures ask for confirmation on install and can be trusted or revoked on the plugin trust page. A signed plugin cannot be updated by an unsigned package, and changing the signer shows a strong warning before the update is allowed.
 
 Q: Which APIs do Web plugins support?
 A: 170+ APIs covering device info, sensors, location, network, file system, storage, permissions, UI, clipboard, vibration, notifications, events, system actions and more.

@@ -12,6 +12,8 @@ class PreferenceManager(private val context: Context) {
     // D-27：改为 lazy —— 原先构造即打开 4 个 SP，首次访问在主线程触发磁盘加载
     private val prefs: SharedPreferences by lazy { context.getSharedPreferences(Constants.PREF_NAME, Context.MODE_PRIVATE) }
     private val signaturePrefs: SharedPreferences by lazy { context.getSharedPreferences(Constants.PREF_PLUGIN_SIGNATURES, Context.MODE_PRIVATE) }
+    private val registryPrefs: SharedPreferences by lazy { context.getSharedPreferences(Constants.PREF_PLUGIN_REGISTRY, Context.MODE_PRIVATE) }
+    private val securityPrefs: SharedPreferences by lazy { context.getSharedPreferences(Constants.PREF_PLUGIN_SECURITY, Context.MODE_PRIVATE) }
     private val crashPrefs: SharedPreferences by lazy { context.getSharedPreferences(Constants.PREF_CRASH, Context.MODE_PRIVATE) }
     private val mirrorPrefs: SharedPreferences by lazy { context.getSharedPreferences(Constants.PREF_GITHUB_MIRROR, Context.MODE_PRIVATE) }
 
@@ -151,35 +153,63 @@ class PreferenceManager(private val context: Context) {
         signaturePrefs.edit().remove(pluginName).apply()
     }
 
-    // ==================== 插件权限 ====================
+    // ==================== 插件签名信任（7.1.0）====================
 
-    fun getPluginPermissions(pluginId: String): Map<String, Boolean> {
-        val prefs = context.getSharedPreferences("${Constants.KEY_PLUGIN_PERMISSIONS}$pluginId", Context.MODE_PRIVATE)
-        val result = mutableMapOf<String, Boolean>()
-        prefs.all.forEach { (key, value) ->
-            if (value is Boolean) {
-                result[key] = value
-            }
-        }
-        return result
-    }
+    /**
+     * 签名信任表 / 密钥口令 / 已安装插件签名指纹共用的私有键值区。
+     * 调用方负责序列化（JSON 字符串），这里只做存取，避免两套存储口径。
+     */
+    fun getPluginSecurityValue(key: String): String? =
+        getStringSafe(securityPrefs, key, null)
 
-    fun savePluginPermission(pluginId: String, permission: String, granted: Boolean) {
-        val prefs = context.getSharedPreferences("${Constants.KEY_PLUGIN_PERMISSIONS}$pluginId", Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(permission, granted).apply()
-    }
-
-    fun savePluginPermissions(pluginId: String, permissions: Map<String, Boolean>) {
-        val prefs = context.getSharedPreferences("${Constants.KEY_PLUGIN_PERMISSIONS}$pluginId", Context.MODE_PRIVATE)
-        // D-27：原先每个 key 单独 apply()（N 次磁盘写），改为一次 edit 批量提交
-        val editor = prefs.edit()
-        permissions.forEach { (key, value) -> editor.putBoolean(key, value) }
+    fun setPluginSecurityValue(key: String, value: String?) {
+        val editor = securityPrefs.edit()
+        if (value.isNullOrEmpty()) editor.remove(key) else editor.putString(key, value)
         editor.apply()
     }
 
-    fun clearPluginPermissions(pluginId: String) {
-        val prefs = context.getSharedPreferences("${Constants.KEY_PLUGIN_PERMISSIONS}$pluginId", Context.MODE_PRIVATE)
-        prefs.edit().clear().apply()
+    // ==================== 已安装插件登记（P0-1）====================
+
+    /** 登记表是否已从旧版本迁移过。首次为 false，迁移完成后置 true 并永不再自动登记目录。 */
+    fun isPluginRegistryInitialized(): Boolean =
+        getBooleanSafe(registryPrefs, "registry_initialized", false)
+
+    fun markPluginRegistryInitialized() {
+        registryPrefs.edit().putBoolean("registry_initialized", true).apply()
+    }
+
+    fun getRegisteredPluginIds(): Set<String> {
+        return try {
+            registryPrefs.getStringSet("registered_ids", emptySet())?.toSet() ?: emptySet()
+        } catch (e: ClassCastException) {
+            emptySet()
+        }
+    }
+
+    fun setRegisteredPluginIds(pluginIds: Set<String>) {
+        registryPrefs.edit().putStringSet("registered_ids", pluginIds).apply()
+    }
+
+    fun registerPluginId(pluginId: String) {
+        setRegisteredPluginIds(getRegisteredPluginIds() + pluginId)
+    }
+
+    fun unregisterPluginId(pluginId: String) {
+        setRegisteredPluginIds(getRegisteredPluginIds() - pluginId)
+        setPluginIntegrityAccepted(pluginId, null)
+    }
+
+    // ==================== 完整性手动确认（P0-2）====================
+
+    fun getPluginIntegrityAccepted(pluginId: String): String? =
+        getStringSafe(registryPrefs, "accept_$pluginId", null)
+
+    fun setPluginIntegrityAccepted(pluginId: String, record: String?) {
+        if (record.isNullOrEmpty()) {
+            registryPrefs.edit().remove("accept_$pluginId").apply()
+        } else {
+            registryPrefs.edit().putString("accept_$pluginId", record).apply()
+        }
     }
 
     // ==================== 镜像站 ====================
@@ -253,12 +283,24 @@ class PreferenceManager(private val context: Context) {
         prefs.edit().putBoolean(Constants.KEY_PROOT_BIND_SHARED_STORAGE, enabled).apply()
     }
 
-    /** 开发者选项：忽略签名验证（默认关闭；开启后安装/更新插件跳过签名校验） */
+    /**
+     * 开发者选项：忽略签名验证。
+     *
+     * **只在 debug 构建生效**。这个开关原本在 release 里也能打开，
+     * 等于给最终用户留了一个「跳过 TPK 验签」的入口，而且安装无签名包时
+     * 还会把已装签名基线清空，之后再装无签名包就不再拦截。
+     */
     fun isDevIgnoreSignatureEnabled(): Boolean {
+        if (!com.UIN.Tool.BuildConfig.DEBUG) return false
         return getBooleanSafe(prefs, Constants.KEY_DEV_IGNORE_SIGNATURE, false)
     }
 
     fun setDevIgnoreSignatureEnabled(enabled: Boolean) {
+        // release 构建即使被外部写入也不保存，避免老版本残留的 true 继续生效。
+        if (!com.UIN.Tool.BuildConfig.DEBUG) {
+            prefs.edit().remove(Constants.KEY_DEV_IGNORE_SIGNATURE).apply()
+            return
+        }
         prefs.edit().putBoolean(Constants.KEY_DEV_IGNORE_SIGNATURE, enabled).apply()
     }
 

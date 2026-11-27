@@ -27,7 +27,6 @@ sealed class Destinations(val route: String) {
     // ==================== 管理相关 ====================
     object PluginManage : Destinations("plugin_manage")
     object PermissionManager : Destinations("permission_manager")
-    object PluginPermission : Destinations("plugin_permission")
     object LogViewer : Destinations("log_viewer")
     object Backup : Destinations("backup")
     object UIConfig : Destinations("ui_config")

@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 7.0.0 |
-| Corresponding App Version | v7.0.0 (Build 27) |
-| Last Updated | November 19, 2026 |
+| Document Version | 7.1.0 |
+| Corresponding App Version | v7.1.0 (Build 28) |
+| Last Updated | November 27, 2026 |
 
 ---
 
@@ -85,10 +85,10 @@
 - [12.7 Plugin Multi-Instance](#127-plugin-multi-instance-new-in-v540)
 
 ### XIII. Permission Management
-- [13.1 Permission Description](#131-permission-description)
+- [13.1 App Permissions](#131-app-permissions)
 - [13.2 App Permission List](#132-app-permission-list)
-- [13.3 Plugin Permission Management](#133-plugin-permission-management)
-- [13.4 Permission Persistence](#134-permission-persistence)
+- [13.3 Plugin Security Model](#133-plugin-security-model-since-710)
+- [13.4 Integrity Check](#134-integrity-check)
 - [13.5 Shizuku/Dhizuku Permissions](#135-shizukudhizuku-permissions)
 
 ### XIV. Backup & Restore
@@ -155,7 +155,7 @@
 
 ## I. App Overview
 
-UIN Tool is a lightweight plugin framework that lets you dynamically load and run third-party plugins on Android. It supports both **native plugins** (Java/Kotlin) and **Web plugins** (HTML/CSS/JS), with a built-in Linux terminal, backend runtime, and permission management.
+UIN Tool is a lightweight plugin framework that lets you dynamically load and run third-party plugins on Android. It supports both **native plugins** (Java/Kotlin) and **Web plugins** (HTML/CSS/JS), with a built-in Linux terminal, backend runtime, and app permission management.
 
 ### 1.1 Core Features
 
@@ -171,14 +171,14 @@ UIN Tool is a lightweight plugin framework that lets you dynamically load and ru
 | Source Management | Add / remove third-party plugin sources; repository data is pulled and aggregated from each source's `source.json` index |
 | Runtime Logs | View, export and clear logs from two sources (app log / logcat), including crash logs |
 | Development Tools | Creation wizard, code editor (Sora Editor), template export |
-| Permission Management | App + plugin permissions, state persistence |
+| Permission Management | View and request Android permissions for the host app itself |
 | Backup & Restore | Backup/restore plugins and configurations |
 | UI Personalization | 38+ colors, gradient background, neumorphism style, glass effects |
 | Multilingual Support | In-app language switching (Chinese/English) |
 | Desktop Widgets | List widget (3x3) and 1x1 shortcut |
 | External Content | System share/open-with relay (openWith); the file manager's "Open with" can also hand a local file straight to a plugin |
 | File Manager | Dual-pane browsing, in-place archive browse/extract/compress, recursive search, bookmarks and history, image viewer, APK info, side-by-side compare, type-coloured file icons |
-| Open With | One default opener per suffix; built-in capabilities (collapsible grid) / system apps / installed plugins, with an independent plugin search |
+| Open With | One default opener per suffix; built-in capabilities (collapsible grid) / plugins / system suggestions / all four tiers, with an independent plugin search |
 | Multi-Instance | Multiple independent plugin instances simultaneously |
 
 ### 1.2 Plugin Type Comparison
@@ -245,7 +245,7 @@ The bottom navigation has a **floating style**: style completely follows the car
 | Dev | Dev | Terminal, plugin creation wizard, template export |
 | Tools | Tools | Run installed plugins |
 | Repo | Repo | Browse and install plugins |
-| Manage | Manage | Plugin management, permissions, settings |
+| Manage | Manage | Plugin management, app permissions, settings |
 
 ### 3.2 Development Page
 
@@ -284,7 +284,7 @@ The bottom navigation has a **floating style**: style completely follows the car
 |----------|-------------|
 | Plugin Management | Import, export, uninstall plugins |
 | Source Management | Add / remove third-party plugin sources (GitHub user / repo / branch) |
-| Permission Management | Manage app permissions and plugin permissions |
+| Permission Management | View and request Android permissions for the host app itself |
 | Documentation Center | User guide, development docs, etc. |
 | GitHub Acceleration | Configure mirror sites and CDN acceleration |
 | Runtime Logs | View, export and clear runtime logs (app log / logcat sources; auto-jumped to here after a crash) |
@@ -558,7 +558,6 @@ plugin.tpk
     "apiLevel": 21,
     "uiType": "web",
     "entry": "web/index.html",
-    "permissions": "android.permission.INTERNET,android.permission.VIBRATE",
     "backend": "other",
     "backendStartCommand": "sh scripts/start.sh",
     "backendStartEntry": "scripts/start.sh",
@@ -592,7 +591,7 @@ plugin.tpk
 
 ### 10.6 Plugin Category Filtering
 
-Plugin categories come from the `category` field in plugin.json (default "Uncategorized"; the current wizard does not provide category input, requiring manual editing of plugin.json). The category bar at the top of the "Tools" page can filter the plugin list by category. When there are many categories, **you can swipe left and right horizontally** to view all categories without truncation.
+Plugin categories come from the `category` field in plugin.json (default "Uncategorized"). The wizard Configuration page provides a category field, so manual editing of plugin.json is not required. The category bar at the top of the "Tools" page can filter the plugin list by category. When there are many categories, **you can swipe left and right horizontally** to view all categories without truncation.
 
 Since v5.3.0, supports **changing categories** within the app:
 
@@ -638,7 +637,7 @@ The **`+` button** on the right side of each plugin list item in the "Plugin Man
 | Web + Backend | 4 steps | Config → Icon → Web Code → Package (auto-generates scripts/start.sh + server.py) |
 | CUI Terminal | 4 steps | Config → Terminal Script → Generate Project Files → Package |
 
-> Wizard "Config" page fields (streamlined from v5.5.0): Plugin ID / Name / Author / Description / **Plugin Notice (notice)** / Version / Version Name / Main Class Name (native) / Entry File (Web) / Permission Multi-Select / Minimum Host Version / Category / Update URL; Web+Backend additionally provides "Backend Startup Command / Backend Timeout / Health Check Path"; openWith (receive external content) toggle and reception configuration are optional. **No longer provided**: Max Memory / Max CPU Time / Max Concurrent Tasks (resource limits), Dependencies, API Level, Backend Keep-Alive (these fields are not written to wizard-generated plugin.json, but can still be retained when manually writing, see 12.3).
+> Wizard "Config" page fields (streamlined from v5.5.0): Plugin ID / Name / Author / Description / **Plugin Notice (notice)** / Version / Version Name / Main Class Name (native) / Entry File (Web) / Minimum Host Version / Category / Update URL; Web+Backend additionally provides "Backend Startup Command / Backend Timeout / Health Check Path"; openWith (receive external content) toggle and reception configuration are optional. **No longer provided**: Max Memory / Max CPU Time / Max Concurrent Tasks (resource limits), Dependencies, API Level, Backend Keep-Alive (these fields are not written to wizard-generated plugin.json, but can still be retained when manually writing, see 12.3).
 
 ### 11.3 Plugin Notice Feature
 
@@ -792,6 +791,8 @@ Plugins with backends (WebView + Backend, CUI) need to start a backend service (
 
 The backend automatically stops after being idle for the set duration to avoid long-term resource usage; plugin activity requests refresh the timer. After exiting the plugin for the set duration, its backend is automatically cleaned up. Duration options include preset 3 / 5 / 10 / 15 minutes (default 5 minutes), or enter any number of minutes in the "Custom (minutes)" input box; selecting "**Unlimited**" means the backend will never be automatically reclaimed, only stopping when actively stopped.
 
+**CUI exception**: requests in a CUI terminal go straight from the terminal to the backend and never pass through the host, so the host cannot refresh the last-activity time. A CUI plugin with a backend therefore does not use idle reclamation (no idle timeout file is written in real Termux either); stop it manually from Plugin Management after closing the terminal, or let it end with the app process.
+
 - When stopping, the host first calls the HTTP `/stop` endpoint for **graceful shutdown**
 - **Built-in Debian container**: Additionally terminates by process group `SIGKILL`
 - **Real Termux**: Idle reclamation is managed uniformly by the shared supervisor (see 12.5.5), with independent timeout recursive process tree killing per plugin based on `idle/<key>.start` startup timestamps, **does not depend on the plugin implementing `/stop`**; the host only does port detection and state cleanup. Selecting "Unlimited" does not write idle files. Please ensure `com.termux.permission.RUN_COMMAND` is granted and "Allow external apps to run commands" is enabled
@@ -844,7 +845,7 @@ Content **shared** or **opened with other apps** by the system/other apps can be
 
 - Supports **text / links / files (including multi-select)** three types of content
 - Files prefer the **original path**: when a real file in shared storage can be resolved, the plugin reads and writes it directly through `openData.filePath` with no copy and no size limit; only when no real path is available (a `content://` stream) or the file sits in another app's private directory is it copied into the plugin's `.incoming/` directory as a fallback
-- **Permission reminder**: when opening a file in external storage (an original path under `/storage/emulated/0/`) with a plugin, make sure the plugin has permission to read and modify that file (storage / all files access); otherwise it may receive the path but fail to read or write the content
+- **Storage permission reminder**: opening a file in external storage (an original path under `/storage/emulated/0/`) with a plugin requires the host to hold storage / all files access. Plugins no longer request permissions of their own; without system storage access a plugin may receive the path but fail to read or write the content
 - The top of the page is a **grid of built-in capabilities** (the same tiles as the file manager's "Open with"): open in the code editor, locate in the file manager, and viewers that fit the content type; the plugin list and search box sit below it
 - Relay page supports **search**: real-time filtering by plugin display name / plugin ID / description
 - Only plugins whose authors have declared `openWith` in `plugin.json` will appear in the relay page and system share entry
@@ -863,15 +864,11 @@ The same plugin can run **multiple independent instances** simultaneously:
 
 ## XIII. Permission Management
 
-### 13.1 Permission Description
+### 13.1 App Permissions
 
-UIN Tool provides a detailed permission description page explaining the purpose of each permission.
+The "Permission Management" page in UIN Tool is used to view and request **Android permissions for the host app itself** (storage, camera, location and so on). Plugins no longer have a separate declarative permission page.
 
-Access method:
-
-1. Click "Manage" > "Permission Management"
-2. Click the "Permission Description" button
-3. Or tap the **info icon** at the top right of the Permission Management page to view the grouped explanation (text comes from `assets/help/plugin_permissions.json` and follows the app language)
+Access: click "Manage" > "App permissions".
 
 ### 13.2 App Permission List
 
@@ -890,38 +887,33 @@ Access method:
 | Accessibility | Accessibility Service | Automated operations |
 | Advanced | Install Unknown Apps, etc. | Advanced features |
 
-### 13.3 Plugin Permission Management
+### 13.3 Plugin Security Model (since 7.1.0)
 
-Plugins declare required permissions in plugin.json (**comma-separated strings or JSON arrays are both acceptable**, both formats are parsed for compatibility):
+Since 7.1.0 the **declarative plugin permission system has been removed**. Plugins no longer request capabilities through the `permissions` field in `plugin.json`:
 
-```json
-{
-    "permissions": "android.permission.INTERNET,android.permission.VIBRATE"
-}
-```
+- The `permissions` field in old plugins is still parsed, but it **no longer participates in any allow or deny decision**.
+- Native plugins run in the host process with the host UID; CUI and backend plugins run under the host UID in Termux / proot. All of them can access all shared storage and run arbitrary commands.
+- **A plugin with a backend is not limited by any capability checks**: the backend can read and write files, access the network and run commands directly, and the host cannot intercept it at the app layer.
+- Bridge methods `checkPermission` / `requestPermission` probe the Android permissions the host actually holds. The result only reflects system authorization and never grants or expands capabilities. Legacy names such as `checkCapability` / `hasPermission` are not provided; use `checkPermission`.
 
-```json
-{
-    "permissions": ["android.permission.INTERNET", "android.permission.VIBRATE", "READ_CLIPBOARD"]
-}
-```
+The host keeps only three security measures:
 
-> The development wizard "Permissions" field uses a popup multi-select, which already includes all common permissions (including pseudo-permissions `READ_CLIPBOARD` / `WRITE_CLIPBOARD`). Pseudo-permissions only need to be declared to take effect, no runtime authorization needed. Chinese display name examples for permissions: `android.permission.READ_EXTERNAL_STORAGE` → Read External Storage.
+1. **TPK signature and trust list**: a plugin package must carry a real JAR v1 signature (`META-INF/MANIFEST.MF`, `*.SF`, `*.RSA` / `*.EC`), not just a hash. If the signature is intact but its certificate is not trusted, installation asks Trust and install / Install once / Cancel. A signed plugin cannot be updated by an unsigned package, and a changed signer shows a strong warning.
+   - Official certificates are built into the build and locked. Only the release certificate is trusted; debug and public test signing keys are not trust anchors.
+   - The plugin wizard offers two modes: the **default key** is generated on this device, reused for every package, and can be exported as a JKS backup; a **custom key** lets you import your own JKS / PKCS12.
+   - Manage > Plugin trust shows official, default and imported signers, lets you trust or revoke custom certificates, and can import a public certificate.
+2. **Integrity check**: if any program file changes after installation (including `plugin.json`), loading shows an Ignore / Uninstall / Exit prompt and is blocked by default; Ignore trusts the current files.
+3. **Private mirror**: `plugin.json`, `web/`, `plugin.dex`, icons and other program files are copied into the app private directory and loaded from there; `data/`, `scripts/` and `backend/` stay on shared storage for proot / Termux.
 
-> **External storage note**: if you choose to open a file in external storage (an original path under `/storage/emulated/0/`) with a plugin, make sure the plugin has permission to read and modify that file (storage / all files access) first. Only then can it read and write by original path; otherwise it can only access its own `data/` sandbox and may see the path without being able to read the content.
+These three measures only protect the **origin of the distributed package** and **whether its program files changed after installation**. They are not a runtime sandbox. Native plugins share the host process and UID; CUI and backend plugins are still the host UID in the kernel even inside proot. An installed plugin can therefore read and write `/data/data/<host package>`, including the trust list, integrity baseline, default signing key and the plugin private mirror. It runs with the same authority as the code that performs those checks, so it can bypass them. Real isolation requires moving the plugin runtime to a separate UID (`isolatedProcess` or a companion app), which 7.1.0 does not do. Signatures and the trust list answer "who signed this package and has it changed since installation", not "will this code do harm at runtime".
 
-Permission interaction flow (v5.5.0):
+> Risk notices appear on install, first run and app start. Install only when you fully trust the plugin source.
 
-1. Plugin declares required permissions in plugin.json
-2. **Plugin opens after permission prompt dialog pops up first** (dialog uses host unified style rendering):
-   - **Web plugins** (with/without backend): Lists **ungranted** permissions, provides "OK" / "Don't Prompt Again" / "Manage Permissions" — "Manage Permissions" jumps directly to that plugin's permission management page
-   - **Native plugins**: Lists required (declared) permissions, provides "OK" / "Don't Show Again" (prompts each time the plugin is opened, unless "Don't Show Again" is selected)
-3. Permission management page only manages **Web plugin** permissions (native/CUI plugins do not display on the permission management page, native permissions are enforced by the system); the page has **no refresh button** — the list auto-refreshes after granting/revoking; button row provides "**Grant All**" / "**Revoke All**" short text buttons (shortened from v5.5.0, ensuring complete display)
-4. Plugin is loaded after permissions are granted
+### 13.4 Integrity Check
 
-### 13.4 Permission Persistence
-
-> Since v5.5.0, the old "auto-popup by status" `permission_state` (0/1/2 single value) API is deprecated. Permission status is now determined **per permission** (granted / blocked). "Don't prompt/Don't show" selections are persisted per plugin (`plugin_permission_prompts`).
+- If any program file changes after installation (including `plugin.json`), loading shows a risk prompt with Ignore, Uninstall and Exit. Ignore records the current fingerprint and loads the plugin; another change prompts again.
+- The plugin detail page also shows a "Modified" badge and a "Load anyway" shortcut, which is equivalent to Ignore.
+- After restoring a backup, installed plugins are re-registered and missing private mirrors are rebuilt with a fresh baseline.
 
 ### 13.5 Shizuku/Dhizuku Permissions
 
@@ -1229,6 +1221,7 @@ You can browse and view without granting (`content://` files never need storage 
 | Rename / delete / properties | Tap the row's ⋮: rename, delete, or view **Properties** (name, path, type, size, lines, bytes, characters, modified time). **Tap any row** in the dialog to copy its value. Delete removes everything underneath and is **irreversible** |
 | Long-press / long names | **Long-press** any file or folder row = tapping its trailing ⋮, opening the same menu (rename / delete / properties), anchored at the ⋮. An over-long file name is **clipped to one line** with an ellipsis by default so the ⋮ always stays visible; turn on **File tree multi-line names** (see 18.8) in the editor settings to wrap the name across lines with an adaptive row height |
 | Long-press a tab | **Long-press** a file tab in the top tab strip to open that file's **full properties** dialog directly (same dialog as ⋮ → Properties); line/character counts are tallied on a background stream, and only byte size is reported for very large files |
+| Double-press a tab | **Double-press** a file tab in the top tab strip to open the left drawer, jump to its folder and highlight the file in the list; uri / draft tabs without a local path show a hint instead |
 | Switch files | Tapping a file opens it in a new tab; switching back and forth loses nothing |
 | Close tab | Tabs with unsaved changes prompt before closing |
 
@@ -1431,6 +1424,7 @@ The Files entry in the bottom bar is a built-in file manager: two panes side by 
 - Long-press any item to enter **selection mode**; the bottom bar becomes a selection bar with select all / invert / same type, and "Exit" in the top-right
 - The long-press menu (outside selection mode) adapts to the item: select / copy / move / rename / compress / extract / add to archive / open with / share / compare / hide or unhide / add bookmark / properties / delete. Actions that do not apply are not shown (for example folders have no "Open with", and entries inside an archive have no "Move")
 - **Copy and move**: in dual-pane mode a short tap sends the selection straight to the other pane's current directory; when the other side is not writable, you are in single-pane mode, or both panes share a directory, it falls back to "pick up → walk to the target and paste" (a paste button appears at the bottom right). Long-pressing copy / move always picks up, so you can choose the destination yourself
+- **Batch rename**: entering selection mode turns the same entry into a batch rename, with templates (`#p` stem, `#e` extension, `#n` number, `#z` padded number, `#f` full name, `##` literal hash), find/replace (regex with `$1` groups), case unification, and a preview before execution
 - "Properties" works on a whole selection; long-press any row to copy that value
 - Name collisions offer a three-way choice: skip / overwrite / keep both, with an "apply to all remaining"
 - A source identical to the destination is rejected outright and creates nothing
@@ -1560,7 +1554,7 @@ Q1: How to get more plugins?
 A: Install official plugins from the "Repository" page, or develop your own plugins.
 
 Q2: Are plugins safe?
-A: Plugins go through **SHA-256 TOFU verification** on install/update: the file fingerprint is recorded on first install, an **update within the same version** must match it exactly (a mismatch is treated as tampering and rejected), while a version upgrade records the new fingerprint (old bare-hash records migrate automatically). The check can be temporarily disabled in "Development Tools" (debugging only). Permissions are controlled per plugin; only obtain plugins from trusted sources.
+A: From 7.1.0 every TPK carries a **JAR v1 signature**, and the install identity is the fingerprint of the signing certificate rather than anything written inside the package. Official certificates, the local default key and keys or certificates you import are trusted; any other signature asks for confirmation before installing and can be trusted later on the plugin trust page. A signed plugin cannot be updated by an unsigned package, and replacing the signer shows a strong warning before the update is allowed. Installed files are checked as well: each plugin runs from a **private mirror** with an integrity fingerprint, so if any program file changes (including `plugin.json`), loading shows an Ignore / Uninstall / Exit prompt, and only Ignore loads the current files. Plugins have no declarative permission sandbox, so only obtain plugins from trusted sources.
 
 Q3: Where is the working directory?
 A: Default path: /storage/emulated/0/UIN_Tool/
@@ -1575,7 +1569,7 @@ Q6: Web plugin changes not taking effect?
 A: Close and reopen the plugin; no recompilation needed.
 
 Q7: How to manage plugin permissions?
-A: Plugins declare permissions in plugin.json. When opening the plugin, a permission prompt pops up first: Web plugins show ungranted permissions (OK/Don't Prompt Again/Manage Permissions); native plugins show required permissions (OK/Don't Show Again). The permission management page manages Web plugin permissions.
+A: Since 7.1.0 declarative plugin permissions are removed, and plugins have no separate permission page. When a plugin needs a system capability, the host requests the permission from the system; check the host authorization state in "Manage" > "App permissions".
 
 Q8: App crashes, what to do?
 A: Reopen the app (it will automatically display the crash log), check the runtime log to analyze the cause, or clear app data and reinstall.
@@ -1605,7 +1599,7 @@ Q16: What is force update?
 A: When the Release Tag format is {version code}-{version name}-1, users are forced to update and cannot skip.
 
 Q17: How to export development templates?
-A: Click "Export Template" on the "Dev" page; the 8 built-in packaged plugins are copied to `/storage/emulated/0/UIN_Tool/templates/` and a README.txt is generated.
+A: Click "Export Template" on the "Dev" page; the 7 built-in packaged plugins are copied to `/storage/emulated/0/UIN_Tool/templates/` and a README.txt is generated.
 
 Q18: What does the icon tint toggle do?
 A: When enabled, all icons use theme color tinting; when disabled, icons keep original colors.
@@ -1634,23 +1628,23 @@ A: Plugin data is stored in /storage/emulated/0/UIN_Tool/plugins/{pluginId}/data
 Q26: How to clear plugin data?
 A: Web plugins can use UINPlugin.clearStorage() and UINPlugin.clearCache(), or uninstall the plugin in "Plugin Management".
 
-Q27: Will permission status be persisted?
-A: Yes. Permission grant/block status is persisted per plugin; "Don't prompt/Don't show" selections are also persisted per plugin, stopping popups after selection (native plugins prompt each time they are opened, unless "Don't Show Again" is selected).
+Q27: Is plugin permission status persisted?
+A: There is no separate plugin permission status any more. What a plugin can use depends only on whether the host already holds the matching Android system permission.
 
 Q28: How to reset plugin permissions?
-A: Since v5.5.0, permission status is managed per permission (granted / blocked), and can be reset (grant / revoke / block) or the "Don't prompt/Don't show" setting removed for Web plugins on the "Plugin Management > Permissions" page; native plugin permissions are managed by the system. The old `clearPermissionState()` (permission_state single value) interface is deprecated.
+A: There is nothing left to reset. Since 7.1.0 declarative permissions are removed, and the old interfaces (`getPermissionState` / `setPermissionState` / `clearPermissionState` and so on) only remain for compatibility and no longer take effect. To revoke a system permission, change the host app permission in the system settings.
 
 Q29: How to create a CUI terminal plugin?
 A: "Dev" > "Create Plugin" > Select "CUI Terminal", the 4-step wizard auto-generates `scripts/script.py` example script and startup command configuration; it runs in a full-screen terminal after opening.
 
 Q30: How to declare permissions in plugin.json?
-A: Use **comma-separated strings or JSON arrays** (both formats are parsed for compatibility), e.g., `"permissions": "android.permission.INTERNET,android.permission.VIBRATE"` or `"permissions": ["android.permission.INTERNET", "READ_CLIPBOARD"]`. Pseudo-permissions (`READ_CLIPBOARD` / `WRITE_CLIPBOARD`) only need to be declared to take effect.
+A: You do not need to. Since 7.1.0 the `permissions` field is deprecated: it is still parsed for old plugins but no longer participates in any allow or deny decision, and the wizard no longer generates it.
 
 Q31: Why is there no backend after importing a "WebView + Backend" plugin?
 A: The old packager only packaged `web/` for Web plugins, not the `scripts/` backend files, requiring manual placement in the installation directory. Since v5.2.0, packaging recursively includes the entire project directory (`scripts/`, `scripts/backend/server.py`, `start.sh`, etc. all included in the TPK), no manual placement needed; also, the wizard-generated `entry` has correctly pointed to `web/index.html` since v5.1.0.
 
-Q32: Why does a permission prompt pop up when opening a plugin?
-A: Since v5.5.0, a permission prompt appears before opening a plugin: Web plugins list ungranted permissions (OK/Don't Prompt Again/Manage Permissions); native plugins list required permissions (OK/Don't Show Again). Selecting "Don't prompt/Don't show" stops the popups, and Web plugin permissions can be re-managed on the permission management page.
+Q32: Why is there no permission prompt when opening a plugin now?
+A: Since 7.1.0 declarative plugin permissions are removed, so no permission prompt appears when opening a plugin. If the plugin is not signed with the official certificate, the first run of a plugin with a backend still shows a risk notice.
 
 Q33: What is the neumorphism style?
 A: Neumorphism is a UI design style that makes interface elements appear to emerge from or sink into the background through soft concave-convex light-shadow effects. Enable it in "Manage" > "UI Personalization" > "Effects" page; mutually exclusive with glass effect (only one can be enabled at a time).
@@ -1681,9 +1675,9 @@ A: From 7.0.0 on the app uses a new signing key, which differs from older builds
 
 | Item | Info |
 |---|---|
-| Document Version | 7.0.0 |
-| Last Updated | November 19, 2026 |
-| Corresponding App Version | v7.0.0 (Build 27) |
+| Document Version | 7.1.0 |
+| Last Updated | November 27, 2026 |
+| Corresponding App Version | v7.1.0 (Build 28) |
 
 ---
 

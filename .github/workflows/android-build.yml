@@ -57,6 +57,19 @@ jobs:
       - name: Check strings.xml parity
         run: python3 scripts/check_strings_parity.py
 
+      # 7.1.0：host-sdk.jar 两份副本必须逐字节一致，否则插件作者拿到的 API
+      # 与 App 实际编译的 API 会悄悄分叉（历史上已经踩过一次）。
+      - name: Verify host-sdk.jar copies match
+        run: |
+          a=$(sha256sum app/libs/host-sdk.jar | cut -d' ' -f1)
+          b=$(sha256sum app/src/main/assets/compiler/host-sdk.jar | cut -d' ' -f1)
+          echo "libs:   $a"
+          echo "assets: $b"
+          if [ "$a" != "$b" ]; then
+            echo "::error::host-sdk.jar 两份副本不一致，执行 sh tools/build-host-sdk.sh 后同时提交"
+            exit 1
+          fi
+
       # A-54：gradlew/wrapper jar 被篡改是最常见的 CI 供应链攻击面，先校验再执行
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v4

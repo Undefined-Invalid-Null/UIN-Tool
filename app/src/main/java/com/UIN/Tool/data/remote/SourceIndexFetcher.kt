@@ -221,6 +221,7 @@ class SourceIndexFetcher(
             pluginMap["versionName"] = plugin.optString("versionName", "")
             pluginMap["tpkPath"] = plugin.optString("tpkPath", "")
             pluginMap["iconPath"] = plugin.optString("iconPath", "")
+            pluginMap["iconSha256"] = plugin.optString("iconSha256", "")
             pluginMap["uiType"] = plugin.optString("uiType", "")
             pluginMap["updateLog"] = plugin.optString("updateLog", "")
             pluginMap["size"] = plugin.optLong("size", 0)

@@ -4,80 +4,191 @@
     <meta charset="utf-8">
     <!-- C-13：禁止加载远程脚本（远程代码可拿到全部 UINPlugin 桥方法） -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob: http: https:; font-src 'self' data: https:; connect-src http: https: ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{{PLUGIN_NAME}}</title>
     <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
+        /* 颜色/圆角由宿主注入（--uin-*），此处只是浏览器预览的兜底 */
+        :root {
+            --uin-primary: #37474F;
+            --uin-text-primary: #1A1A1A;
+            --uin-text-secondary: #5F6368;
+            --uin-text-hint: #9AA0A6;
+            --uin-background: #F5F6F8;
+            --uin-surface: #FFFFFF;
+            --uin-surface-variant: #EEF1F4;
+            --uin-divider: #E0E3E7;
+            --uin-card-radius: 16px;
+            --uin-button-radius: 12px;
+            --uin-input-radius: 12px;
+            --uin-success: #4CAF50;
+            --uin-warning: #FF9800;
+            --uin-error: #F44336;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --uin-text-primary: #ECEDEF;
+                --uin-text-secondary: #A8ADB4;
+                --uin-text-hint: #7A8087;
+                --uin-background: #121417;
+                --uin-surface: #1C1F23;
+                --uin-surface-variant: #24282D;
+                --uin-divider: #33383E;
+            }
+        }
+        * { box-sizing: border-box; }
         body {
-            font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
-            background: #f5f6fa; color: #2f3542; padding: 16px;
+            margin: 0; padding: 16px;
+            font-family: -apple-system, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
+            background: var(--uin-background); color: var(--uin-text-primary);
+            font-size: 15px; line-height: 1.55;
         }
-        h1 { font-size: 20px; margin-bottom: 4px; }
-        .sub { color: #747d8c; font-size: 13px; margin-bottom: 16px; }
         .card {
-            background: #fff; border-radius: 12px; padding: 16px;
-            box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 12px;
+            background: var(--uin-surface); border-radius: var(--uin-card-radius);
+            padding: 16px; margin-bottom: 12px;
         }
-        button {
-            width: 100%; padding: 12px; border: none; border-radius: 10px;
-            background: #2ed573; color: #fff; font-size: 15px; font-weight: 600;
+        h1 { font-size: 20px; margin: 0 0 4px; }
+        .sub { color: var(--uin-text-secondary); font-size: 13px; margin-bottom: 16px; }
+        .field { margin-bottom: 12px; }
+        .label { font-size: 13px; font-weight: 600; color: var(--uin-text-secondary); }
+        .input {
+            width: 100%; margin-top: 6px; padding: 11px 14px;
+            font: inherit; font-size: 14px;
+            color: var(--uin-text-primary); background: var(--uin-surface-variant);
+            border: 1px solid transparent; border-radius: var(--uin-input-radius); outline: none;
         }
-        button:active { opacity: .8; }
+        .input:focus { border-color: var(--uin-primary); background: var(--uin-surface); }
+        .btn {
+            width: 100%; min-height: 42px; padding: 10px 18px;
+            border: 0; border-radius: var(--uin-button-radius);
+            background: var(--uin-primary); color: #fff;
+            font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+        }
+        .btn.secondary { background: var(--uin-surface-variant); color: var(--uin-text-primary); }
+        .btn.danger { background: var(--uin-error); }
+        .btn:active { opacity: .85; }
+        .row { display: flex; gap: 8px; }
+        .row .btn { flex: 1; }
         pre {
-            margin-top: 10px; padding: 10px; background: #f1f2f6; border-radius: 8px;
-            font-size: 12px; white-space: pre-wrap; word-break: break-all; min-height: 24px;
+            margin: 10px 0 0; padding: 10px; border-radius: 10px;
+            background: var(--uin-surface-variant);
+            font-family: ui-monospace, Menlo, Consolas, monospace;
+            font-size: 12px; color: var(--uin-text-secondary);
+            white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto;
         }
-        .status { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: 12px; }
-        .status.ready { background: #d1f2e0; color: #1e8449; }
-        .status.wait { background: #fdebd0; color: #b9770e; }
+        .status {
+            display: inline-block; padding: 2px 10px; border-radius: 999px;
+            font-size: 12px; font-weight: 600;
+            background: var(--uin-surface-variant); color: var(--uin-text-secondary);
+        }
+        .status.ready { color: var(--uin-success); }
+        .status.wait { color: var(--uin-warning); }
     </style>
 </head>
 <body>
-    <h1>{{PLUGIN_NAME}}</h1>
-    <div class="sub">{{PLUGIN_ID}} · 后端调用示例</div>
-
     <div class="card">
-        <span id="status" class="status wait">等待后端...</span>
-        <pre id="output">后端未就绪</pre>
-        <div style="margin-top:10px">
-            <button onclick="callBackend()">调用后端 /hello</button>
+        <h1>{{PLUGIN_NAME}}</h1>
+        <div class="sub">{{PLUGIN_ID}} · 最小可运行示例</div>
+
+        <div class="field">
+            <div class="label">打开方式</div>
+            <div id="mode" class="status">检测中…</div>
+        </div>
+
+        <div class="field">
+            <div class="label">投递文件</div>
+            <pre id="openData">（无投递数据）</pre>
+        </div>
+
+        <div class="field">
+            <div class="label" for="message">完成提示（可选）</div>
+            <input class="input" id="message" maxlength="200" placeholder="例如：已处理 12 个文件">
+        </div>
+
+        <div class="row" style="margin-bottom:8px">
+            <button class="btn" onclick="finishAndClose()">完成并返回</button>
+            <button class="btn secondary" onclick="testBackend()">测试后端</button>
+        </div>
+        <div class="row">
+            <button class="btn danger" onclick="closePlugin()">关闭</button>
+        </div>
+
+        <pre id="output">等待操作…</pre>
+        <div style="margin-top:8px">
+            <span id="backendStatus" class="status wait">后端未就绪</span>
         </div>
     </div>
 
     <script>
-    // {{PLUGIN_NAME}} 前端示例
-    // 后端通信统一走 UINPlugin.callBackendApi 代理，无需关心端口。
-    // 后端就绪时宿主会调用 window._onBackendReady(port)。
-    let backendPort = null;
+    // ==================== 最小示例 ====================
+    // 后端通信统一走 UINPlugin.callBackendApi 代理，插件不需要知道端口。
+    var backendPort = null;
+
     window._onBackendReady = function (port) {
         backendPort = port;
-        var status = document.getElementById('status');
-        if (status) {
-            status.textContent = '后端就绪 (port ' + port + ')';
-            status.className = 'status ready';
-        }
-        var output = document.getElementById('output');
-        if (output) output.textContent = '后端已就绪，端口 ' + port;
-        console.log('[plugin] backend ready on port', port);
+        var el = document.getElementById('backendStatus');
+        el.textContent = '后端就绪 (port ' + port + ')';
+        el.className = 'status ready';
+        console.log('[plugin] backend ready', port);
     };
-    function callBackend() {
-        var output = document.getElementById('output');
-        if (output) output.textContent = '请求中...';
-        // 回调契约：把回调注册到 window.UINPluginCallbacks[callbackId]，宿主以 JSON 字符串回传
-        var callbackId = 'cb_' + Date.now();
-        window.UINPluginCallbacks = window.UINPluginCallbacks || {};
-        window.UINPluginCallbacks[callbackId] = function (res) {
-            var data = JSON.parse(res);
-            var text = '后端响应: ' + JSON.stringify(data);
-            console.log('[plugin] backend response', data);
-            if (output) output.textContent = text;
-            delete window.UINPluginCallbacks[callbackId];
-        };
-        UINPlugin.callBackendApi('/hello', 'GET', '', callbackId);
+
+    function openData() {
+        try {
+            return JSON.parse(UINPlugin.getOpenData() || '{}');
+        } catch (e) {
+            return {};
+        }
     }
-    window.addEventListener('destroy', function () {
-        console.log('[plugin] destroyed');
+
+    function filePath() {
+        var d = openData();
+        return d.filePath || (d.files && d.files[0] && d.files[0].filePath) || null;
+    }
+
+    function closePlugin() {
+        UINPlugin.callHost('finish', '');
+    }
+
+    function finishAndClose() {
+        // 回执是建议：宿主刷新列表并把 focus 指向的文件滚进视野，不会自动打开它。
+        var payload = { refresh: true };
+        var msg = document.getElementById('message').value.trim();
+        if (msg) payload.message = msg;
+        var path = filePath();
+        if (path) payload.focus = path;
+        UINPlugin.finish(JSON.stringify(payload));
+        setTimeout(closePlugin, 120);
+    }
+
+    function testBackend() {
+        var out = document.getElementById('output');
+        out.textContent = '请求中…';
+        var id = 'cb_' + Date.now();
+        window.UINPluginCallbacks = window.UINPluginCallbacks || {};
+        window.UINPluginCallbacks[id] = function (raw) {
+            delete window.UINPluginCallbacks[id];
+            out.textContent = '后端响应: ' + raw;
+        };
+        UINPlugin.callBackendApi('/hello', 'GET', '', id);
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        var mode = document.getElementById('mode');
+        var path = filePath();
+        if (path) {
+            mode.textContent = '从文件管理器打开';
+            mode.className = 'status ready';
+        } else {
+            mode.textContent = '直接打开';
+            mode.className = 'status';
+        }
+        document.getElementById('openData').textContent =
+            path ? JSON.stringify(openData(), null, 2) : '（无投递数据）';
     });
+
+    // 生命周期事件（宿主在暂停/恢复/销毁时派发）
+    window.addEventListener('resume', function () { console.log('[plugin] resume'); });
+    window.addEventListener('pause', function () { console.log('[plugin] pause'); });
+    window.addEventListener('destroy', function () { console.log('[plugin] destroy'); });
     </script>
 </body>
 </html>

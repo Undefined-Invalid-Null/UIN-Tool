@@ -200,7 +200,7 @@ object PluginShortcutHelper {
 
     private fun getPluginIconBitmap(context: Context, plugin: PluginInfo): Bitmap? {
         return try {
-            val pluginDir = File(Constants.PLUGIN_DIR, plugin.pluginId)
+            val pluginDir = com.UIN.Tool.plugin.PluginPaths.bundleDir(plugin.pluginId)
             if (pluginDir.exists()) {
                 val iconPath = if (plugin.icon.isNotEmpty()) plugin.icon else "icon.png"
                 val iconFile = File(pluginDir, iconPath)

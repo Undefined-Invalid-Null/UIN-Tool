@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -16,6 +17,11 @@ import com.UIN.Tool.data.local.PreferenceManager
 import com.UIN.Tool.domain.model.PluginInfo
 import com.UIN.Tool.log.Logger
 import com.UIN.Tool.constants.AppConstants as Constants
+import com.UIN.Tool.plugin.signature.PluginSignatureResult
+import com.UIN.Tool.plugin.signature.PluginSignatureStatus
+import com.UIN.Tool.plugin.signature.PluginSignatureVerifier
+import com.UIN.Tool.plugin.signature.PluginTrustStore
+import com.UIN.Tool.plugin.signature.certificateCommonName
 import com.UIN.Tool.utils.SecurityUtils
 import com.UIN.Tool.utils.isValidPluginId
 import dalvik.system.DexClassLoader
@@ -132,14 +138,6 @@ class PluginManager private constructor(
 
     // ==================== 状态流 ====================
 
-    /**
-     * C-03：插件权限请求的待回执表（requestCode -> [宿主 Activity, 回调]）。
-     * 系统弹窗返回后由宿主 Activity 调用 [dispatchPermissionResult] 回填真实结果；
-     * 宿主销毁时由 [failPendingPermissionRequests] 仅清理自己发起的请求。
-     */
-    private val pendingPermissionRequests = java.util.concurrent.ConcurrentHashMap<
-        Int, Pair<WeakReference<android.app.Activity>, (Boolean) -> Unit>>()
-
     /** 原生插件当前存活宿主 Activity 的实例，用于默认单实例去重（pluginId -> instanceKey） */
     private val activeNativeInstances = mutableMapOf<String, String>()
 
@@ -202,6 +200,9 @@ class PluginManager private constructor(
     }
 
     init {
+        // P0-1：第一次升级到 7.1.0 时把现有目录一次性登记为「已安装」，
+        // 之后目录出现不再等于已安装；导入/安装才是唯一入口。
+        ensurePluginRegistry()
         refreshPlugins()
     }
 
@@ -222,31 +223,55 @@ class PluginManager private constructor(
         performRefreshPlugins()
     }
 
+    /**
+     * 10.txt 第 2 条：跳过防抖，立刻重读插件列表。
+     *
+     * 批量卸载时每个 `uninstallPlugin()` 都会调 [refreshPlugins]，500ms 内的后续调用
+     * 只会挂一个延迟任务；界面紧接着读 `plugins.value` 时读到的还是**删除前**的旧列表，
+     * 于是「全选删除」看起来只删掉了一部分。批量操作结束、或用户主动下拉刷新时
+     * 必须走这里，保证读到的是磁盘上的最终状态。
+     */
+    fun forceRefreshPlugins() {
+        refreshHandler.removeCallbacks(refreshRunnable)
+        refreshScheduled = false
+        refreshPending = false
+        lastRefreshTime = System.currentTimeMillis()
+        performRefreshPlugins()
+    }
+
     private fun performRefreshPlugins() {
         Logger.enter(TAG, "refreshPlugins")
+        // B4：刷新列表时重算完整性，用户在文件管理器里改过插件能立刻反映到角标。
+        PluginIntegrity.invalidateAll()
         _isLoading.value = true
         _error.value = null
 
         try {
             val pluginList = mutableListOf<PluginInfo>()
-            val pluginDir = File(Constants.PLUGIN_DIR)
 
-            if (pluginDir.exists() && pluginDir.isDirectory) {
-                pluginDir.listFiles()?.forEach { dir ->
-                    if (dir.isDirectory && !dir.name.startsWith(".")) {
-                        val jsonFile = File(dir, Constants.PLUGIN_CONFIG_FILE)
-                        if (jsonFile.exists()) {
-                            val json = try { jsonFile.readText() } catch (e: Exception) { null }
-                            json?.let {
-                                PluginInfo.fromJson(it)?.let { pluginInfo ->
-                                    // D-42A2：目录名回填改 copy（模型全 val）
-                                    pluginList.add(
-                                        if (pluginInfo.pluginId.isEmpty()) pluginInfo.copy(pluginId = dir.name)
-                                        else pluginInfo
-                                    )
-                                }
-                            }
-                        }
+            // P0-1：只认登记表里的 pluginId。共享目录里凭空出现的目录不会自动变成插件。
+            preferenceManager.getRegisteredPluginIds().sorted().forEach { pluginId ->
+                if (!pluginId.isValidPluginId()) return@forEach
+
+                // P0-3：宿主从私有镜像读清单/加载页面。镜像缺失时从共享目录补一次
+                // （旧版本升级、旧备份恢复），补不出来就跳过这个登记项。
+                if (!PluginPaths.hasBundle(pluginId)) {
+                    if (!PluginPaths.mirrorFromShared(pluginId)) {
+                        Logger.w(TAG, "registered plugin has no readable bundle: $pluginId")
+                        return@forEach
+                    }
+                    // 迁移时补写基线指纹；否则老插件第一次启动会被判成「无法验证」而拒载。
+                    PluginIntegrity.save(pluginId, preferenceManager)
+                }
+                val jsonFile = PluginPaths.manifestFile(pluginId)
+                val json = try { jsonFile.readText() } catch (e: Exception) { null }
+                json?.let {
+                    PluginInfo.fromJson(it)?.let { pluginInfo ->
+                        // D-42A2：目录名回填改 copy（模型全 val）
+                        pluginList.add(
+                            if (pluginInfo.pluginId.isEmpty()) pluginInfo.copy(pluginId = pluginId)
+                            else pluginInfo
+                        )
                     }
                 }
             }
@@ -264,6 +289,42 @@ class PluginManager private constructor(
         }
     }
 
+    /**
+     * P0-1：把共享目录里已有的插件一次性登记为「已安装」。
+     *
+     * 只在登记表从未初始化时执行。7.1.0 之前没有安装登记，目录存在即视为已安装，
+     * 这里把当时的现状原样承接下来；之后任何新目录都必须走导入/安装流程。
+     */
+    private fun ensurePluginRegistry() {
+        if (preferenceManager.isPluginRegistryInitialized()) return
+        val root = File(Constants.PLUGIN_DIR)
+        // 目录尚未创建、或暂时不可读时不要标记「已初始化」：
+        // 否则这一轮扫描到的空集合会被永久当成迁移结果，老插件全部消失。
+        if (!root.isDirectory) {
+            Logger.w(TAG, "plugin dir not ready, defer registry migration")
+            return
+        }
+        val children = try {
+            root.listFiles()
+        } catch (e: Exception) {
+            Logger.e(TAG, "failed to list plugin dir, defer registry migration", e)
+            null
+        }
+        if (children == null) {
+            Logger.w(TAG, "plugin dir not readable, defer registry migration")
+            return
+        }
+        val existing = children.asSequence()
+            .filter { it.isDirectory && !it.name.startsWith(".") }
+            .filter { it.name.isValidPluginId() }
+            .filter { File(it, Constants.PLUGIN_CONFIG_FILE).isFile }
+            .map { it.name }
+            .toSet()
+        preferenceManager.setRegisteredPluginIds(existing)
+        preferenceManager.markPluginRegistryInitialized()
+        Logger.i(TAG, "plugin registry initialized with ${existing.size} plugin(s)")
+    }
+
     fun getPluginInfo(pluginId: String): PluginInfo? {
         return _plugins.value.find { it.pluginId == pluginId }
     }
@@ -275,10 +336,16 @@ class PluginManager private constructor(
     // ==================== 插件安装 ====================
 
     /**
-     * 只读读取 tpk 内的 plugin.json，返回 pluginId + version，用于签名校验
-     * （按 pluginId 记「版本:哈希」—— 同版本钉哈希、跨版本放行更新，见 SecurityUtils）。
+     * 只读读取 tpk 内的 plugin.json，返回基础信息，用于签名校验与安装确认。
      */
-    private fun readPluginMetaFromTpk(file: File): Pair<String, Int>? {
+    private data class TpkMeta(
+        val pluginId: String,
+        val version: Int,
+        val versionName: String,
+        val name: String
+    )
+
+    private fun readPluginMetaFromTpk(file: File): TpkMeta? {
         return try {
             java.util.zip.ZipFile(file).use { zf ->
                 val entry = zf.getEntry(Constants.PLUGIN_CONFIG_FILE) ?: return null
@@ -287,7 +354,12 @@ class PluginManager private constructor(
                 val info = PluginInfo.fromJson(jsonContent) ?: return null
                 val pluginId = info.pluginId ?: ""
                 if (pluginId.isEmpty() || !pluginId.isValidPluginId()) null
-                else pluginId to info.version
+                else TpkMeta(
+                    pluginId = pluginId,
+                    version = info.version,
+                    versionName = info.versionName,
+                    name = info.name.ifEmpty { pluginId }
+                )
             }
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.invalid_plugin_json), e)
@@ -295,17 +367,54 @@ class PluginManager private constructor(
         }
     }
 
-    private suspend fun installPluginInternal(file: File, fileName: String): PluginInfo? {
-        val tempDir = File(Constants.TEMP_DIR, "plugin_install_${System.currentTimeMillis()}")
-        tempDir.mkdirs()
+    /**
+     * 9.txt 第 2 条：批量导入前先看清每个 TPK 的元数据与签名，再决定装哪些。
+     *
+     * 只读元数据与验签结果，不落盘安装。调用方拿到 [signerCategory] 后即可在
+     * 一个多选弹窗里集中询问用户，而不是每装一个弹一个风险提示。
+     */
+    data class TpkInspection(
+        val pluginId: String,
+        val name: String,
+        val version: Int,
+        val versionName: String,
+        val signature: PluginSignatureResult
+    )
 
+    suspend fun inspectTpk(file: File): TpkInspection? {
+        val meta = readPluginMetaFromTpk(file) ?: return null
+        val verification = PluginSignatureVerifier.verify(file)
+        return TpkInspection(
+            pluginId = meta.pluginId,
+            name = meta.name,
+            version = meta.version,
+            versionName = meta.versionName,
+            signature = verification
+        )
+    }
+
+    private suspend fun installPluginInternal(
+        file: File,
+        fileName: String,
+        expectedPluginId: String? = null
+    ): PluginInfo? {
+        // 7.1.0：先在私有目录暂存并校验，再发布到共享目录并建镜像。
+        // 暂存目录：filesDir/tpk_staging/<pluginId>_<timestamp>/
+        // 失败时整体回滚：镜像、共享目录、登记表都不留残留。
+        val stagingRoot = File(context.filesDir, "tpk_staging")
+        val stagingDir = File(stagingRoot, "install_${System.currentTimeMillis()}")
+        stagingDir.mkdirs()
+
+        var pluginId: String? = null
         return try {
-            if (!fileManager.unzipFile(file, tempDir)) {
+            // 1. 解压到私有暂存区
+            if (!fileManager.unzipFile(file, stagingDir)) {
                 Logger.e(TAG, Str.get(R.string.extraction_failed))
                 return null
             }
 
-            val jsonFile = File(tempDir, Constants.PLUGIN_CONFIG_FILE)
+            // 2. 读取并校验 plugin.json（在暂存区）
+            val jsonFile = File(stagingDir, Constants.PLUGIN_CONFIG_FILE)
             if (!jsonFile.exists()) {
                 Logger.e(TAG, Str.get(R.string.missing_plugin_json))
                 return null
@@ -322,9 +431,15 @@ class PluginManager private constructor(
                 Logger.e(TAG, Str.get(R.string.invalid_plugin_id_format_pluginid, info.pluginId))
                 return null
             }
+            // S4：验签基线按「验签前从同一个包里读出的 pluginId」记录；解压后再读一次
+            // plugin.json，必须与之一致，否则会把 A 的签名记到 B 上（或让 B 永远没基线）。
+            if (expectedPluginId != null && info.pluginId != expectedPluginId) {
+                Logger.e(TAG, "pluginId mismatch: expected=$expectedPluginId actual=${info.pluginId}")
+                return null
+            }
+            pluginId = info.pluginId
 
-            // C-25：minHostVersion 是「宿主应用版本号」，原先误比 Android API 级别
-            // （26>23 会把本该可用的插件全部拒装）。改比 BuildConfig.VERSION_CODE。
+            // C-25：minHostVersion 是「宿主应用版本号」
             if (info.minHostVersion > com.UIN.Tool.BuildConfig.VERSION_CODE) {
                 Logger.e(TAG, Str.get(R.string.android_version_too_old_info_minhost, info.minHostVersion, com.UIN.Tool.BuildConfig.VERSION_CODE))
                 return null
@@ -336,50 +451,78 @@ class PluginManager private constructor(
             }
 
             if (info.uiType == "native") {
-                val dexFile = File(tempDir, Constants.PLUGIN_DEX_FILE)
+                val dexFile = File(stagingDir, Constants.PLUGIN_DEX_FILE)
                 if (!dexFile.exists()) {
                     Logger.e(TAG, Str.get(R.string.native_plugin_missing_plugin_dex))
                     return null
                 }
             }
 
-            val pluginDir = File(Constants.PLUGIN_DIR, info.pluginId)
-
+            // 3. 备份旧插件的 data/（如果存在）
+            val sharedDir = File(Constants.PLUGIN_DIR, pluginId)
             var dataBackup: File? = null
-            if (pluginDir.exists()) {
-                val userDataDir = File(pluginDir, "data")
+            if (sharedDir.exists()) {
+                val userDataDir = File(sharedDir, "data")
                 if (userDataDir.exists()) {
-                    dataBackup = File(Constants.TEMP_DIR, "data_backup_${info.pluginId}_${System.currentTimeMillis()}")
+                    dataBackup = File(Constants.TEMP_DIR, "data_backup_${pluginId}_${System.currentTimeMillis()}")
                     dataBackup.mkdirs()
                     fileManager.copyDirectory(userDataDir, dataBackup)
                     Logger.d(TAG, Str.get(R.string.user_data_backed_up_userdatadir_abso, userDataDir.absolutePath))
                 }
-                fileManager.deleteRecursively(pluginDir)
-                Logger.i(TAG, Str.get(R.string.removing_old_plugin_info_pluginid, info.pluginId))
+                // 先不删共享目录，等镜像建好再原子替换
             }
 
-            pluginDir.mkdirs()
-            fileManager.copyDirectory(tempDir, pluginDir)
+            // 4. 从暂存区直接建私有镜像（不经过共享目录）
+            if (!PluginPaths.mirrorFromShared(pluginId, stagingDir)) {
+                Logger.e(TAG, "failed to create private plugin bundle from staging: $pluginId")
+                return null
+            }
 
+            // 5. 发布到共享工作区（保留 data/）
+            if (!sharedDir.exists()) {
+                sharedDir.mkdirs()
+            }
+            if (!fileManager.copyDirectory(stagingDir, sharedDir)) {
+                // 发布失败：回滚镜像
+                PluginPaths.deleteBundle(pluginId)
+                Logger.e(TAG, "failed to publish plugin to shared dir: $pluginId")
+                return null
+            }
+
+            // 6. 恢复 data/
             if (dataBackup != null && dataBackup.exists()) {
-                val userDataDir = File(pluginDir, "data")
+                val userDataDir = File(sharedDir, "data")
                 fileManager.copyDirectory(dataBackup, userDataDir)
                 fileManager.deleteRecursively(dataBackup)
                 Logger.success(TAG, Str.get(R.string.user_data_restored))
             }
 
+            // 7. 登记与指纹（全部成功才写）
+            preferenceManager.registerPluginId(pluginId)
+
             migratePluginDataVersion(info)
 
-            SecurityUtils.savePluginSignature(info.pluginId, info.version, file, preferenceManager)
+            SecurityUtils.savePluginSignature(pluginId, info.version, file, preferenceManager)
+            PluginIntegrity.save(pluginId, preferenceManager)
 
-            Logger.success(TAG, Str.get(R.string.installed_info_name_info_pluginid, info.name, info.pluginId))
+            Logger.success(TAG, Str.get(R.string.installed_info_name_info_pluginid, info.name, pluginId))
             info
 
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.install_failed_e_message, e.message), e)
+            // 异常回滚：插件 ID 已解析出时才能回滚镜像/共享目录
+            pluginId?.let { pid ->
+                PluginPaths.deleteBundle(pid)
+                val sd = File(Constants.PLUGIN_DIR, pid)
+                if (sd.exists()) fileManager.deleteRecursively(sd)
+            }
             null
         } finally {
-            fileManager.deleteRecursively(tempDir)
+            fileManager.deleteRecursively(stagingDir)
+            // 清理空的 staging 根目录
+            if (stagingRoot.exists() && stagingRoot.listFiles()?.isEmpty() == true) {
+                fileManager.deleteRecursively(stagingRoot)
+            }
         }
     }
 
@@ -405,25 +548,113 @@ class PluginManager private constructor(
     //（原先 UI 层只是禁用按钮，多入口并发仍可触发两次安装，第二次会覆盖第一次的结果）
     private val installingIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** 每个插件最近一次安装失败原因；用户主动取消不写入，仓库页据此决定是否弹 Toast。 */
+    private val installErrors = ConcurrentHashMap<String, String>()
+
+    fun lastInstallError(pluginId: String): String? = installErrors[pluginId]
+
     suspend fun installPlugin(file: File, fileName: String): PluginInfo? {
         Logger.enter(TAG, "installPlugin")
         Logger.param(TAG, Str.get(R.string.file), file.absolutePath)
 
         var inFlightId: String? = null
+        // S1：先复制到应用私有目录，验签与解压都只认这份副本。
+        // 共享存储上的 TPK 在「验签通过」与「解压」之间可能被其他应用替换，
+        // 那就会变成「验的是好包、装的是坏包」，后面还会把好包的指纹记到它头上。
+        val stableFile = stageTpkForVerification(file) ?: return null
         return try {
-            val meta = readPluginMetaFromTpk(file)
+            val meta = readPluginMetaFromTpk(stableFile)
             if (meta == null) {
                 Logger.e(TAG, Str.get(R.string.invalid_plugin_json))
                 _error.value = Str.get(R.string.invalid_plugin_json)
                 return null
             }
-            val (pluginId, tpkVersion) = meta
+            val pluginId = meta.pluginId
+            installErrors.remove(pluginId)
+            val devIgnore = preferenceManager.isDevIgnoreSignatureEnabled()
+            val verification = PluginSignatureVerifier.verify(stableFile)
 
-            if (!preferenceManager.isDevIgnoreSignatureEnabled() &&
-                !SecurityUtils.verifyFileSignature(pluginId, tpkVersion, file, preferenceManager)) {
-                Logger.e(TAG, Str.get(R.string.plugin_signature_verification_failed))
-                _error.value = Str.get(R.string.plugin_signature_verification_failed_2)
-                return null
+            var signatureToRecord = ""
+            var fingerprintToTrust = ""
+
+            if (!devIgnore) {
+                if (verification.status == PluginSignatureStatus.INVALID) {
+                    Logger.e(TAG, "tpk signature invalid: ${verification.reason}")
+                    _error.value = Str.get(
+                        R.string.plugin_install_rejected_invalid,
+                        verification.reason
+                    )
+                    installErrors[pluginId] = _error.value.orEmpty()
+                    return null
+                }
+
+                val installedSigner = PluginTrustStore.installedSigner(context, pluginId)
+                // 防降级：已签名插件不能用一个无签名包覆盖，否则验签边界可以被整体剥掉。
+                // 显式记录过的「无签名安装」用 sentinel 表示，避免和「没有记录」混为一谈：
+                // 后者（旧版本升级、向导直装、备份恢复）仍然必须走用户确认，不能静默放行。
+                if (verification.status == PluginSignatureStatus.UNSIGNED &&
+                    installedSigner.isNotEmpty() &&
+                    installedSigner != PluginTrustStore.UNSIGNED_SIGNER
+                ) {
+                    Logger.e(TAG, "refuse unsigned update of signed plugin: $pluginId")
+                    _error.value = Str.get(R.string.plugin_install_rejected_unsigned_update)
+                    installErrors[pluginId] = _error.value.orEmpty()
+                    return null
+                }
+
+                val signed = verification.status == PluginSignatureStatus.VALID
+                val category = if (signed) {
+                    PluginTrustStore.category(context, verification.fingerprint)
+                } else {
+                    PluginTrustStore.CATEGORY_UNKNOWN
+                }
+                val trusted = signed && PluginTrustStore.isTrusted(context, verification.fingerprint)
+                val signerChanged = signed && installedSigner.isNotEmpty() &&
+                    installedSigner != verification.fingerprint
+
+                if (!trusted || signerChanged) {
+                    val decision = PluginInstallApproval.request(
+                        context,
+                        PluginInstallApproval.Request(
+                            pluginId = pluginId,
+                            name = meta.name,
+                            versionName = meta.versionName,
+                            category = category,
+                            fingerprint = verification.fingerprint,
+                            subject = verification.subject,
+                            previousFingerprint = installedSigner,
+                            signed = signed,
+                            trusted = trusted,
+                            signerChanged = signerChanged,
+                            unsigned = verification.status == PluginSignatureStatus.UNSIGNED
+                        )
+                    )
+                    if (decision == PluginInstallApproval.Decision.CANCEL) {
+                        Logger.i(TAG, "install cancelled by user: $pluginId")
+                        // 用户主动取消不是失败：仓库页据此不弹错误 Toast。
+                        installErrors.remove(pluginId)
+                        return null
+                    }
+                    if (decision == PluginInstallApproval.Decision.TRUST_AND_INSTALL && signed) {
+                        fingerprintToTrust = verification.fingerprint
+                    }
+                }
+
+                if (signed) {
+                    signatureToRecord = verification.fingerprint
+                } else if (verification.status == PluginSignatureStatus.UNSIGNED) {
+                    // 首次安装就是无签名包：记 sentinel，之后任何签名包都要重新确认。
+                    signatureToRecord = PluginTrustStore.UNSIGNED_SIGNER
+                }
+            } else {
+                Logger.w(TAG, "dev signature check ignored for $pluginId")
+                if (verification.status == PluginSignatureStatus.VALID) {
+                    signatureToRecord = verification.fingerprint
+                } else if (verification.status == PluginSignatureStatus.UNSIGNED) {
+                    signatureToRecord = PluginTrustStore.UNSIGNED_SIGNER
+                }
+                // 无法验签时 signatureToRecord 保持为空：绝不能清除已有基线，
+                // 否则「忽略签名」一次就把防降级能力永久关掉了。
             }
 
             if (!installingIds.add(pluginId)) {
@@ -432,23 +663,68 @@ class PluginManager private constructor(
             }
             inFlightId = pluginId
 
-            val info = installPluginInternal(file, fileName)
+            val info = installPluginInternal(stableFile, fileName, expectedPluginId = pluginId)
 
             if (info != null) {
+                // 只有装成功了才写签名记录 / 信任，失败或取消不留下半条状态。
+                installErrors.remove(pluginId)
+                if (signatureToRecord.isNotEmpty()) {
+                    PluginTrustStore.recordInstalledSigner(context, pluginId, signatureToRecord)
+                }
+                if (fingerprintToTrust.isNotEmpty()) {
+                    // 8.txt 第 9 条：信任项按证书主体命名，而不是按某一个插件命名 ——
+                    // 同一证书签名的其他插件也会共用这条信任，避免看起来「只有它能信任」。
+                    val trustLabel = certificateCommonName(verification.subject)
+                        .ifEmpty { meta.name }
+                    PluginTrustStore.trust(
+                        context,
+                        fingerprintToTrust,
+                        trustLabel,
+                        PluginTrustStore.CATEGORY_CUSTOM
+                    )
+                }
                 checkPluginDependencies(info)
                 refreshPlugins()
                 notifyWidgetsRefresh()
                 Logger.success(TAG, Str.get(R.string.plugin_installed_info_name, info.name))
+            } else {
+                // 内部失败通常已有具体日志；给仓库页一个可展示的通用原因。
+                installErrors.putIfAbsent(pluginId, Str.get(R.string.install_failed))
             }
 
             info
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.plugin_install_error), e)
             _error.value = e.message
+            inFlightId?.let { installErrors[it] = e.message ?: Str.get(R.string.plugin_install_error) }
             null
         } finally {
             inFlightId?.let { installingIds.remove(it) }
+            runCatching { stableFile.delete() }
             Logger.exit(TAG, "installPlugin", System.currentTimeMillis())
+        }
+    }
+
+    /**
+     * 把待安装 TPK 复制到应用私有 cache 目录，作为「验签 + 解压」的唯一来源。
+     *
+     * 共享存储上的文件随时可能被第三方改写；私有目录只有本应用可写，
+     * 复制一次之后这份副本的内容就不会再变（TOCTOU 收口）。
+     */
+    private fun stageTpkForVerification(source: File): File? {
+        return try {
+            val dir = File(context.cacheDir, "tpk_verify")
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, "verify_${System.currentTimeMillis()}_${System.nanoTime()}.tpk")
+            source.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            Logger.d(TAG, "tpk staged for verification: ${target.absolutePath} (${target.length()} bytes)")
+            target
+        } catch (e: Exception) {
+            Logger.e(TAG, "failed to stage tpk for verification: ${e.message}", e)
+            _error.value = Str.get(R.string.install_failed)
+            null
         }
     }
 
@@ -509,19 +785,27 @@ class PluginManager private constructor(
             val result = fileManager.deleteRecursively(pluginDir)
             fileManager.deleteRecursively(optDir)
 
-            if (result) {
+            val removed = result || !pluginDir.exists()
+            if (removed) {
+                // P0-3/P0-1：私有镜像与安装登记一起清掉
+                PluginPaths.deleteBundle(pluginId)
+                preferenceManager.unregisterPluginId(pluginId)
+                installErrors.remove(pluginId)
                 classLoaders.remove(pluginId)
                 pluginInstances.remove(pluginId)
+                PluginIntegrity.invalidate(pluginId)
                 pluginInstancesByKey.entries.removeAll { pluginIdOfInstance(it.key) == pluginId }
                 removePluginWebViewsOf(pluginId)
                 // B-50：连带清掉该插件在事件总线上的监听器与粘性事件
                 com.UIN.Tool.core.plugin.PluginEventBus.removePlugin(pluginId)
                 preferenceManager.removePluginSignature(pluginId)
+                PluginTrustStore.forgetInstalledSigner(context, pluginId)
+                SecurityUtils.removePluginIntegrity(pluginId, preferenceManager)
                 refreshPlugins()
                 notifyWidgetsRefresh()
                 Logger.success(TAG, Str.get(R.string.plugin_uninstalled_pluginid, pluginId))
             }
-            result
+            removed
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.plugin_uninstall_failed), e)
             _error.value = e.message
@@ -570,8 +854,8 @@ class PluginManager private constructor(
             Logger.e(TAG, Str.get(R.string.invalid_plugin_id_format_pluginid, pluginId))
             return false
         }
-        val pluginDir = File(Constants.PLUGIN_DIR, pluginId)
-        if (!pluginDir.exists()) {
+        val pluginDir = getPluginDirFile(pluginId)
+        if (pluginDir == null || !pluginDir.exists()) {
             Logger.e(TAG, Str.get(R.string.plugin_dir_not_found))
             return false
         }
@@ -592,6 +876,25 @@ class PluginManager private constructor(
 
     // ==================== 插件运行 ====================
 
+    /** B4：plugin.json 与安装时不一致 → 详情页提示。 */
+    fun isPluginManifestChanged(pluginId: String): Boolean =
+        PluginIntegrity.isManifestChanged(pluginId, preferenceManager)
+
+    /**
+     * P0-2：当前是否阻止加载。任何文件变化/无法验证都阻止，
+     * 直到用户加载时选择「忽略」并记录当前指纹。
+     */
+    fun isPluginLoadBlocked(pluginId: String): Boolean =
+        PluginIntegrity.isLoadBlocked(pluginId, preferenceManager)
+
+    /** P0-2：用户确认「忽略」风险提示，记录当前指纹。 */
+    fun acceptPluginIntegrity(pluginId: String): Boolean =
+        PluginIntegrity.acceptCurrentState(pluginId, preferenceManager)
+
+    /** B4：插件文件在安装后被改过 → 列表/详情打「已修改」角标。 */
+    fun isPluginModified(pluginId: String): Boolean =
+        PluginIntegrity.isModified(pluginId, preferenceManager)
+
     fun openPlugin(pluginId: String, context: Context) {
         Logger.action(TAG, Str.get(R.string.open_plugin), pluginId)
         val info = getPluginInfo(pluginId)
@@ -600,6 +903,8 @@ class PluginManager private constructor(
             return
         }
 
+        // P0-2：不在入口处静默拒绝。统一由 PluginHostActivity 弹
+        //「忽略 / 卸载 / 退出」三选一，任何入口都能看到风险并自行决定。
         val intent = Intent(context, PluginHostActivity::class.java)
         intent.putExtra(PluginHostActivity.EXTRA_PLUGIN_ID, pluginId)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -608,7 +913,7 @@ class PluginManager private constructor(
 
     // ==================== 插件视图加载（原生插件） ====================
 
-    fun getPluginViewSync(pluginId: String, context: Context, container: ViewGroup?, forceNewInstance: Boolean = false, instanceKey: String? = null): View? {
+    fun getPluginViewSync(pluginId: String, context: Context, container: ViewGroup?, forceNewInstance: Boolean = false, instanceKey: String? = null, finishSink: ((Bundle) -> Unit)? = null): View? {
         Logger.enter(TAG, "getPluginViewSync")
         Logger.param(TAG, "pluginId", pluginId)
 
@@ -619,12 +924,17 @@ class PluginManager private constructor(
             return null
         }
 
+        if (PluginIntegrity.isLoadBlocked(pluginId, preferenceManager)) {
+            Logger.e(TAG, "plugin integrity check failed, refuse to load view: $pluginId")
+            return null
+        }
+
         try {
             var classLoader = classLoaders[pluginId]
 
             if (classLoader == null) {
-                val pluginDir = File(Constants.PLUGIN_DIR, pluginId)
-                val dexFile = File(pluginDir, Constants.PLUGIN_DEX_FILE)
+                // P0-3：dex 从应用私有镜像加载，共享目录里的 plugin.dex 被替换不影响宿主。
+                val dexFile = PluginPaths.dexFile(pluginId)
                 if (!dexFile.exists()) {
                     Logger.e(TAG, Str.get(R.string.dex_file_not_found_dexfile_absolutep, dexFile.absolutePath))
                     return null
@@ -660,8 +970,13 @@ class PluginManager private constructor(
                 pluginInstances[pluginId] = WeakReference(plugin)
             }
 
-            val pluginDir = File(Constants.PLUGIN_DIR, pluginId)
-            val pluginContext = PluginContext(context, pluginDir.absolutePath)
+            val pluginDir = PluginPaths.sharedDir(pluginId)
+            // 存储不再需要声明：相对路径锁在插件 data/，绝对路径由 PluginContext
+            // 限制在共享外部存储根目录内。
+            val pluginContext = PluginContext(context, pluginDir.absolutePath) { true }
+
+            // 会话回执：只在真正启动会话时注入，缓存/数据查询场景拿不到回调
+            pluginContext.onFinish = finishSink
 
             val view = plugin.onCreateView(pluginContext, container, null)
 
@@ -693,8 +1008,80 @@ class PluginManager private constructor(
         return pluginInstancesByKey[instanceKey]?.get() ?: pluginInstances[pluginIdOfInstance(instanceKey)]?.get()
     }
 
+    /** 详情页/文件树用：共享工作目录（脚本、数据、归档都在这里），没有时退回私有镜像。 */
     fun getPluginDirFile(pluginId: String): File? {
-        return File(Constants.PLUGIN_DIR, pluginId).takeIf { it.exists() }
+        val shared = PluginPaths.sharedDir(pluginId)
+        if (shared.exists()) return shared
+        val bundle = PluginPaths.bundleDir(pluginId)
+        return bundle.takeIf { it.exists() }
+    }
+
+    /** 详情页显示/编辑的权威清单（私有镜像优先）。 */
+    fun getPluginManifestFile(pluginId: String): File? =
+        PluginPaths.manifestFile(pluginId).takeIf { it.isFile }
+
+    /**
+     * 7.1.0 / P0-1 + P0-3：开发者向导重新生成项目后，等同一次本地安装。
+     *
+     * 向导把工程直接写在共享插件目录里（同时保留 `src/` 以便继续编辑），
+     * 不走 [installPlugin]（那会用 tpk 覆盖整个目录、删掉源码）。这里只做
+     * 安装该做的事：重建私有镜像、登记、重写基线指纹、刷新列表。
+     */
+    fun registerGeneratedPlugin(pluginId: String): Boolean {
+        if (!pluginId.isValidPluginId()) return false
+        if (!PluginPaths.mirrorFromShared(pluginId)) {
+            Logger.e(TAG, "failed to mirror generated plugin: $pluginId")
+            return false
+        }
+        preferenceManager.registerPluginId(pluginId)
+        PluginIntegrity.invalidate(pluginId)
+        PluginIntegrity.save(pluginId, preferenceManager)
+        refreshPlugins()
+        Logger.i(TAG, "generated plugin registered: $pluginId")
+        return true
+    }
+
+    /**
+     * 备份恢复完成后重建私有镜像并重写指纹。
+     *
+     * 恢复备份是用户主动动作，备份里的目录视为已安装；镜像重建失败的插件
+     * 不进入登记表，避免列表里出现一个加载不了的空壳。
+     */
+    fun syncPluginBundlesAfterRestore() {
+        val root = File(Constants.PLUGIN_DIR)
+        val children = try {
+            root.listFiles()
+        } catch (e: Exception) {
+            Logger.e(TAG, "failed to list restored plugin dir", e)
+            null
+        }
+        if (children == null) {
+            // 读不到目录就保持原登记表不动，避免一次失败的扫描把已装插件清空。
+            Logger.w(TAG, "restored plugin dir not readable, skip bundle sync")
+            refreshPlugins()
+            return
+        }
+        val fromBackup = children.asSequence()
+            .filter { it.isDirectory && !it.name.startsWith(".") }
+            .filter { it.name.isValidPluginId() }
+            .filter { File(it, Constants.PLUGIN_CONFIG_FILE).isFile }
+            .map { it.name }
+            .toSet()
+        val candidates = preferenceManager.getRegisteredPluginIds() + fromBackup
+        val ready = mutableSetOf<String>()
+        candidates.forEach { pluginId ->
+            PluginPaths.deleteBundle(pluginId)
+            if (PluginPaths.mirrorFromShared(pluginId)) {
+                PluginIntegrity.invalidate(pluginId)
+                PluginIntegrity.save(pluginId, preferenceManager)
+                ready.add(pluginId)
+            }
+        }
+        preferenceManager.setRegisteredPluginIds(ready)
+        preferenceManager.markPluginRegistryInitialized()
+        refreshPlugins()
+        notifyWidgetsRefresh()
+        Logger.i(TAG, "restored plugin bundles: ${ready.size}")
     }
 
     // ==================== 获取插件数据存储 ====================
@@ -704,7 +1091,7 @@ class PluginManager private constructor(
             Logger.w(TAG, Str.get(R.string.plugin_not_installed_pluginid, pluginId))
             return null
         }
-        val pluginDir = File(Constants.PLUGIN_DIR, pluginId)
+        val pluginDir = PluginPaths.sharedDir(pluginId)
         return PluginContext(context, pluginDir.absolutePath)
     }
 
@@ -751,10 +1138,17 @@ class PluginManager private constructor(
             newCategory
         }
         val updated = plugin.copy(category = normalizedCategory)
-        val pluginDir = File(Constants.PLUGIN_DIR, pluginId)
+        val pluginDir = PluginPaths.sharedDir(pluginId)
         val jsonFile = File(pluginDir, Constants.PLUGIN_CONFIG_FILE)
+        val bundleJson = PluginPaths.manifestFile(pluginId)
         return try {
-            jsonFile.writeText(updated.toJson())
+            // 私有镜像是权威副本；共享副本同步一份，后端/README 读到的仍是同一份声明。
+            bundleJson.writeText(updated.toJson())
+            if (pluginDir.exists()) {
+                jsonFile.writeText(updated.toJson())
+            }
+            // 分类属于宿主管理的元数据，写完要更新指纹，否则下次启动会被判成清单被改。
+            PluginIntegrity.save(pluginId, preferenceManager)
             refreshPlugins()
             true
         } catch (e: Exception) {
@@ -843,184 +1237,6 @@ class PluginManager private constructor(
             }
         }
         return false
-    }
-
-    // ==================== 插件权限管理（代理） ====================
-
-    fun getPluginDeclaredPermissions(pluginId: String): List<String> {
-        return PluginPermissionManager.getPluginDeclaredPermissions(context, pluginId)
-    }
-
-    fun getPluginPermissionStatus(pluginId: String): Map<String, Boolean> {
-        return PluginPermissionManager.getPluginPermissionStatus(context, pluginId)
-    }
-
-    fun arePluginPermissionsGranted(pluginId: String): Boolean {
-        return PluginPermissionManager.areAllPermissionsGranted(context, pluginId)
-    }
-
-    fun getPluginMissingPermissions(pluginId: String): List<String> {
-        return PluginPermissionManager.getMissingPermissions(context, pluginId)
-    }
-
-    fun getPluginPermissionSummary(pluginId: String): PluginPermissionManager.PermissionStatusSummary {
-        return PluginPermissionManager.getPermissionStatusSummary(context, pluginId)
-    }
-
-    @Deprecated("Deprecated: use per-permission check via PluginPermissionManager instead")
-    fun getPermissionState(pluginId: String): Int {
-        return PluginPermissionManager.getPermissionState(context, pluginId)
-    }
-
-    @Deprecated("Deprecated: use per-permission grant/block via PluginPermissionManager instead")
-    fun setPermissionState(pluginId: String, state: Int) {
-        PluginPermissionManager.setPermissionState(context, pluginId, state)
-    }
-
-    @Deprecated("Deprecated: use per-permission check via PluginPermissionManager instead")
-    fun shouldShowPermissionDialog(pluginId: String): Boolean {
-        return PluginPermissionManager.shouldShowPermissionDialog(context, pluginId)
-    }
-
-    /**
-     * C-03：当前发起权限请求的宿主 Activity。
-     * PluginManager 构造时持的是 applicationContext（[getInstance]），`context as? Activity`
-     * 恒为 null，导致权限弹窗从未真正发起；这里由 MainActivity.onResume/onDestroy 维护弱引用。
-     */
-    private var hostActivity: WeakReference<android.app.Activity>? = null
-
-    fun onHostActivityResumed(activity: android.app.Activity) {
-        hostActivity = WeakReference(activity)
-    }
-
-    fun onHostActivityDestroyed(activity: android.app.Activity) {
-        if (hostActivity?.get() === activity) hostActivity = null
-        failPendingPermissionRequests(activity)
-    }
-
-    /** 解析可用于弹系统权限窗的 Activity：优先 applicationContext（若真是 Activity），否则取登记的宿主。 */
-    private fun resolveRequestActivity(): android.app.Activity? {
-        val fromContext = context as? android.app.Activity
-        if (fromContext != null && !fromContext.isFinishing && !fromContext.isDestroyed) {
-            return fromContext
-        }
-        val host = hostActivity?.get()
-        return host?.takeUnless { it.isFinishing || it.isDestroyed }
-    }
-
-    fun requestPluginPermissions(pluginId: String, onResult: (Boolean) -> Unit) {
-        val activity = resolveRequestActivity()
-        if (activity == null) {
-            Logger.e(TAG, Str.get(R.string.context_is_not_an_activity_cannot))
-            onResult(false)
-            return
-        }
-        val permissions = getPluginMissingPermissions(pluginId)
-        if (permissions.isEmpty()) {
-            onResult(true)
-            return
-        }
-        val requestCode = 2000 + Math.floorMod(pluginId.hashCode(), 1000)
-        // C-03：先登记回调，由 Activity.onRequestPermissionsResult 回填真实授权结果
-        // （原先请求后立即 onResult(true)，属假异步，调用方以为已授予）。
-        pendingPermissionRequests[requestCode] = WeakReference(activity) to onResult
-        PluginPermissionManager.requestPermissions(
-            activity,
-            permissions.toTypedArray(),
-            requestCode
-        )
-    }
-
-    /**
-     * C-03：系统权限请求结果回填入口，由宿主 Activity 调用。
-     * @return true 表示该 requestCode 由插件权限流程消费（调用方无需再处理）。
-     */
-    fun dispatchPermissionResult(requestCode: Int, grantResults: IntArray): Boolean {
-        val (owner, callback) = pendingPermissionRequests.remove(requestCode) ?: return false
-        owner.clear()
-        val granted = grantResults.isNotEmpty() &&
-            grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
-        Logger.d(TAG, "permission request #$requestCode finished, granted=$granted")
-        callback(granted)
-        return true
-    }
-
-    /** 宿主 Activity 销毁时，仅中止由它发起的未决请求，避免回调持有 Compose 状态造成泄漏。 */
-    fun failPendingPermissionRequests(activity: android.app.Activity) {
-        if (pendingPermissionRequests.isEmpty()) return
-        pendingPermissionRequests.entries
-            .filter { it.value.first.get() === activity }
-            .map { it.key }
-            .forEach { code ->
-                pendingPermissionRequests.remove(code)?.second?.let { cb ->
-                    Logger.w(TAG, "pending permission request #$code aborted (activity destroyed)")
-                    cb(false)
-                }
-            }
-    }
-
-    fun requestPluginPermissionsByGroups(
-        pluginId: String,
-        onProgress: ((String, Int, Int) -> Unit)? = null,
-        onComplete: (Boolean) -> Unit
-    ) {
-        val activity = resolveRequestActivity()
-        if (activity == null) {
-            Logger.e(TAG, Str.get(R.string.context_is_not_an_activity_cannot))
-            onComplete(false)
-            return
-        }
-        
-        val permissions = getPluginMissingPermissions(pluginId)
-        if (permissions.isEmpty()) {
-            onComplete(true)
-            return
-        }
-        
-        val normal = permissions.filter { !PluginPermissionManager.isSpecialPermission(it) }
-        val special = permissions.filter { PluginPermissionManager.isSpecialPermission(it) }
-        val hasSpecial = special.isNotEmpty()
-        
-        if (normal.isNotEmpty()) {
-            onProgress?.invoke(Str.get(R.string.normal_permissions), 0, 2)
-            val requestCode = 3000 + Math.floorMod(pluginId.hashCode(), 1000)
-            // C-03：等系统真实回执后再报进度与完成，不再请求即刻报"已授予"
-            pendingPermissionRequests[requestCode] = WeakReference(activity) to { granted: Boolean ->
-                onProgress?.invoke(Str.get(R.string.normal_permissions_granted), 1, 2)
-                // 含特殊权限时必须手动在设置里开启，故整体结果恒为未完成
-                onComplete(granted && !hasSpecial)
-            }
-            PluginPermissionManager.requestPermissions(
-                activity,
-                normal.toTypedArray(),
-                requestCode
-            )
-        }
-
-        if (hasSpecial) {
-            onProgress?.invoke(Str.get(R.string.special_permissions), if (normal.isNotEmpty()) 1 else 0, 2)
-            PluginPermissionManager.openAppSettings(activity)
-            onProgress?.invoke(Str.get(R.string.please_enable_special_permissions), 2, 2)
-            if (normal.isEmpty()) {
-                // 只剩特殊权限：无法通过系统弹窗授权，引导用户手动开启，按未完成返回
-                onComplete(false)
-            }
-        } else if (normal.isEmpty()) {
-            onComplete(true)
-        }
-    }
-
-    fun savePluginPermissionConfig(pluginId: String, permission: String, granted: Boolean) {
-        val prefs = context.getSharedPreferences("${Constants.PREF_PLUGIN_DATA_PREFIX}$pluginId", Context.MODE_PRIVATE)
-        prefs.edit().putBoolean("perm_$permission", granted).apply()
-        Logger.d(TAG, Str.get(R.string.saving_permission_config_pluginid_pe, pluginId, permission, granted))
-    }
-
-    fun clearPluginPermissionConfigs(pluginId: String) {
-        val prefs = context.getSharedPreferences("${Constants.PREF_PLUGIN_DATA_PREFIX}$pluginId", Context.MODE_PRIVATE)
-        val keys = prefs.all.keys.filter { it.startsWith("perm_") }
-        keys.forEach { prefs.edit().remove(it).apply() }
-        Logger.d(TAG, Str.get(R.string.clearing_permission_config_pluginid, pluginId))
     }
 
     // ==================== Termux 后端管理 ====================
@@ -1196,18 +1412,6 @@ class PluginManager private constructor(
     fun clearAllPluginNoticeIgnored() {
         val prefs = context.getSharedPreferences("plugin_notices", Context.MODE_PRIVATE)
         prefs.edit().clear().apply()
-    }
-
-    // ==================== 权限提示忽略管理 ====================
-
-    fun isPluginPermissionPromptIgnored(pluginId: String): Boolean {
-        val prefs = context.getSharedPreferences("plugin_permission_prompts", Context.MODE_PRIVATE)
-        return prefs.getBoolean("prompt_$pluginId", false)
-    }
-
-    fun setPluginPermissionPromptIgnored(pluginId: String, ignored: Boolean) {
-        val prefs = context.getSharedPreferences("plugin_permission_prompts", Context.MODE_PRIVATE)
-        prefs.edit().putBoolean("prompt_$pluginId", ignored).apply()
     }
 
     // ==================== 清理 ====================

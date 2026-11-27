@@ -288,7 +288,11 @@ data class PluginInfo(
             put("category", category)
             put("uiType", uiType)
             put("entry", entry)
-            put("permissions", permissions.joinToString(","))
+            // 7.1.0：声明式权限已删除。仅当旧插件原本带该字段时原样写回，
+            // 新生成的插件不再写入 permissions。
+            if (permissions.isNotEmpty()) {
+                put("permissions", permissions.joinToString(","))
+            }
             put("dependencies", dependencies.joinToString(","))
             put("sourceId", sourceId)
             put("notice", notice)
@@ -344,8 +348,8 @@ data class PluginInfo(
          * 解析字符串列表字段，兼容两种声明格式：
          * - JSON 数组：`"permissions": ["a", "b"]`
          * - 逗号分隔字符串：`"permissions": "a,b"`
-         * 原实现只调 optString().split(",")，遇到数组格式会解析出带引号/方括号的错误项，
-         * 导致插件声明的权限永远匹配不上 → 权限管理页误报"权限被拒绝"。
+         * 原实现只调 optString().split(",")，遇到数组格式会解析出带引号/方括号的错误项。
+         * 7.1.0 起 permissions 仅作旧插件兼容解析，不再参与任何放行判断。
          */
         private fun parseStringList(obj: JSONObject, key: String): List<String> {
             return try {

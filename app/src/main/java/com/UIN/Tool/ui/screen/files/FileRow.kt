@@ -1,8 +1,10 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/FileRow.kt
 package com.UIN.Tool.ui.screen.files
 
+import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -23,13 +25,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +53,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 行密度三档（FilePrefs → 4.17「行密度」），改完即时生效。 */
 private fun densitySpec(density: String): Triple<Dp, TextUnit, TextUnit> = when (density) {
@@ -191,6 +198,13 @@ fun FileRow(
             !entry.isDir && !VirtualPath.isInArchive(it) && isImagePath(it)
         }
         val iconSize = if (rowHeight < 48.dp) 20.dp else 24.dp
+        // 10.txt 第 5 条：`.apk` 和应用自己的目录（Android/data/<pkg>、/data/app/…）
+        // 直接画**真实应用图标**。判据先由 [AppIconResolver] 快速挡掉普通文件，
+        // 解析在 IO 线程做，拿不到就退回类型图标，行永远有可辨识的占位。
+        val appIconPath = entry.path.takeIf {
+            // 归档内的虚拟路径（`x.zip!/a.apk`）不是真实文件，解析必然失败，直接跳过。
+            !VirtualPath.isInArchive(it) && AppIconResolver.maybeHasAppIcon(it, entry.isDir)
+        }
         if (thumbPath != null) {
             // 底层先画类型图标当 fallback：Coil 还在请求、解码失败、或这张图压根读不出来
             // （没权限/已删除）时它露出来 —— 行永远有可辨识的占位，不会空出一块白。
@@ -220,6 +234,74 @@ fun FileRow(
                         .fillMaxSize()
                         .clip(RoundedCornerShape(5.dp))
                 )
+            }
+        } else if (appIconPath != null) {
+            val context = LocalContext.current
+            // 11.txt 第 4 条：先用缓存里的图标当初值。目录扫描时 [AppIconResolver.prefetch]
+            // 已经预热过；快速滑动时第一帧就是对的，不会「文件夹先出来、软件图标后到」。
+            val appIcon by produceState<Bitmap?>(
+                initialValue = AppIconResolver.peek(appIconPath, entry.isDir, entry.modified),
+                appIconPath,
+                entry.isDir,
+                entry.modified
+            ) {
+                if (value == null) {
+                    value = withContext(Dispatchers.IO) {
+                        AppIconResolver.load(context, appIconPath, entry.isDir, entry.modified)
+                    }
+                }
+            }
+            if (entry.isDir) {
+                // 应用目录：**保留文件夹图标**，软件图标只当右下角徽标。
+                // 11.txt 第 4 条：直接换成应用图标会让目录看起来像应用快捷方式，
+                // 和旁边的真实 APK 混淆；文件夹 + 角标才是「这个目录属于某个应用」。
+                Box(modifier = Modifier.size(iconSize)) {
+                    FileTypeIcon(
+                        fileName = entry.name,
+                        isDir = true,
+                        size = iconSize
+                    )
+                    appIcon?.let { bitmap ->
+                        // 12.txt 第 1 条：去掉白底，角标稍小（0.6 倍），只圆角不加背景色。
+                        val badge = iconSize * 0.6f
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(badge)
+                                .clip(RoundedCornerShape(4.dp))
+                        ) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            } else {
+                // `.apk` 文件：直接显示安装包自己的图标 —— 这里用户找的就是应用本身。
+                Box(
+                    modifier = Modifier.size(iconSize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // 先铺类型图标：图标还在解析、或包已卸载/APK 损坏时它就是兜底。
+                    FileTypeIcon(
+                        fileName = entry.name,
+                        isDir = false,
+                        size = iconSize
+                    )
+                    appIcon?.let { bitmap ->
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(5.dp))
+                        )
+                    }
+                }
             }
         } else {
             FileTypeIcon(

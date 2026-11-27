@@ -2,14 +2,19 @@
 package com.UIN.Tool.ui.screen.manage
 
 import com.UIN.Tool.R
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.UIN.Tool.utils.UIConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +50,10 @@ import com.UIN.Tool.core.di.ServiceLocator
 import com.UIN.Tool.data.local.PreferenceManager
 import com.UIN.Tool.domain.model.PluginInfo
 import com.UIN.Tool.plugin.PluginManager
-import com.UIN.Tool.plugin.PluginPermissionManager
+import com.UIN.Tool.plugin.signature.PluginTrustStore
+import com.UIN.Tool.plugin.signature.PluginSignatureStatus
+import com.UIN.Tool.plugin.signature.formatFingerprint
+import com.UIN.Tool.plugin.signature.signerCategoryLabel
 import com.UIN.Tool.ui.components.unified.*
 import com.UIN.Tool.utils.*
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +74,21 @@ import com.UIN.Tool.ui.screen.files.InAppFilePicker
 private const val TAG = "PluginManageScreen"
 
 /**
+ * 9.txt 第 2 条：批量导入时先收集「非官方签名」的候选，集中到一个多选弹窗里询问。
+ * 文件已经复制到 cacheDir，用户确认后再交给 PluginManager 安装。
+ */
+private data class BatchRiskCandidate(
+    val file: File,
+    val fileName: String,
+    val pluginId: String,
+    val name: String,
+    val versionName: String,
+    val signerCategory: String,
+    val signerSubject: String,
+    val signerFingerprint: String
+)
+
+/**
  * 从插件目录异步加载图标，失败时显示首字母
  */
 @Composable
@@ -74,7 +98,7 @@ private fun PluginIcon(plugin: PluginInfo, size: Dp) {
 
     LaunchedEffect(plugin.pluginId) {
         withContext(Dispatchers.IO) {
-            val pluginDir = File(Constants.PLUGIN_DIR, plugin.pluginId)
+            val pluginDir = com.UIN.Tool.plugin.PluginPaths.bundleDir(plugin.pluginId)
             if (pluginDir.exists()) {
                 val iconPath = plugin.icon.ifEmpty { "icon.png" }
                 val iconFile = File(pluginDir, iconPath)
@@ -121,6 +145,8 @@ fun PluginManageScreen(
     val preferenceManager = com.UIN.Tool.core.di.ServiceLocator.getPreferenceManager()
 
     var plugins by remember { mutableStateOf<List<PluginInfo>>(emptyList()) }
+    // B4：安装后被改动过的插件（列表角标用），随 loadPlugins 一起刷新
+    var modifiedPluginIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedPluginIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isLoading by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
@@ -129,10 +155,19 @@ fun PluginManageScreen(
     var showDeleteDialog by remember { mutableStateOf<PluginInfo?>(null) }
     var batchDeleteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showDetailDialog by remember { mutableStateOf<PluginInfo?>(null) }
-    var showPermissionDialog by remember { mutableStateOf<PluginInfo?>(null) }
     var showResultDialog by remember { mutableStateOf<String?>(null) }
+    // B5：非官方插件安装后的风险提示；先弹它，关闭后再显示导入结果
+    var riskPlugin by remember { mutableStateOf<PluginInfo?>(null) }
+    var pendingResultAfterRisk by remember { mutableStateOf<String?>(null) }
+    // 8.txt 第 9 条：批量导入时每个非官方插件都要各自提示一次，不能只提示第一个。
+    var pendingRiskPlugins by remember { mutableStateOf(emptyList<PluginInfo>()) }
+    // 9.txt 第 2 条：批量导入集中询问。safeFiles 为官方签名、可直接安装的包；
+    // riskyCandidates 为需要用户多选确认的非官方包；失败计数先暂存，等确认后合并结果。
+    var batchRiskCandidates by remember { mutableStateOf(emptyList<BatchRiskCandidate>()) }
+    var pendingBatchSafeFiles by remember { mutableStateOf(emptyList<Pair<File, String>>()) }
+    var pendingBatchFailCount by remember { mutableStateOf(0) }
+    var pendingBatchFailNames by remember { mutableStateOf(emptyList<String>()) }
     var exportProgress by remember { mutableStateOf("") }
-    var showPermissionDetail by remember { mutableStateOf<PluginInfo?>(null) }
     var searchText by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(Str.get(R.string.all)) }
     var categoryTargetIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -141,9 +176,21 @@ fun PluginManageScreen(
     val drawerScope = rememberCoroutineScope()
 
     fun loadPlugins() {
-        pluginManager.refreshPlugins()
+        // 10.txt 第 2 条：这里必须强制刷新。批量卸载在 500ms 内会连续触发
+        // refreshPlugins()，防抖会吞掉后面的调用，界面就会停留在「只删了一部分」
+        // 的旧列表上。强制刷新后 plugins.value 才是磁盘上的最终结果。
+        pluginManager.forceRefreshPlugins()
         plugins = pluginManager.plugins.value
+        // B4：refreshPlugins 已让完整性缓存失效，这里顺手算出「已修改」集合，
+        // 列表项只读集合，不在 composition 里扫盘。
+        modifiedPluginIds = plugins
+            .filter { pluginManager.isPluginModified(it.pluginId) }
+            .map { it.pluginId }
+            .toSet()
         selectedPluginIds = emptySet()
+        // 11.txt 第 1 条：任何一次重新扫盘（删除 / 导出 / 改分类 / 下拉刷新 / 导入完成）
+        // 都意味着上一轮多选已经结束 —— 自动退出多选态，不留一排勾在旧数据上。
+        selectionMode = false
         AppLog.d(TAG, Str.get(R.string.loaded_plugins_size_plugin_s, plugins.size))
     }
 
@@ -188,7 +235,13 @@ fun PluginManageScreen(
                         AppLog.success(TAG, Str.get(R.string.import_successful_info_name, info.name))
                         loadPlugins()
                         refreshWidgets()
-                        showResultDialog = Str.get(R.string.import_successful_info_name, info.name)
+                        if (com.UIN.Tool.plugin.PluginRiskNotice.needsInstallWarning(context, info)) {
+                            pendingResultAfterRisk = Str.get(R.string.import_successful_info_name, info.name)
+                            pendingRiskPlugins = emptyList()
+                            riskPlugin = info
+                        } else {
+                            showResultDialog = Str.get(R.string.import_successful_info_name, info.name)
+                        }
                     } else {
                         showResultDialog = Str.get(R.string.import_failed_filename, fileName)
                     }
@@ -203,26 +256,34 @@ fun PluginManageScreen(
         }
     }
 
-    fun batchImportPlugins(uris: List<Uri>) {
+    /**
+     * 真正安装一批已经复制好的 TPK；[riskyIds] 里的插件装完后记为「已提示」，
+     * 后续单独打开时不再重复弹安装风险窗。
+     */
+    fun installBatchFiles(files: List<Pair<File, String>>, riskyIds: Set<String>) {
         scope.launch(Dispatchers.IO) {
+            var successCount = 0
+            var failCount = pendingBatchFailCount
+            val failNames = pendingBatchFailNames.toMutableList()
             try {
                 isLoading = true
-                var successCount = 0
-                var failCount = 0
-                val failNames = mutableListOf<String>()
-
-                uris.forEach { uri ->
+                files.forEach { (file, fileName) ->
                     try {
-                        val fileName = uri.lastPathSegment?.substringAfterLast("/") ?: "plugin.tpk"
-                        val tempFile = File(context.cacheDir, "temp_import_${System.currentTimeMillis()}.tpk")
-                        if (FileUtils.copyUriToFile(context, uri, tempFile)) {
-                            val info = pluginManager.installPlugin(tempFile, fileName)
-                            if (info != null) successCount++ else { failCount++; failNames.add(fileName) }
+                        val info = pluginManager.installPlugin(file, fileName)
+                        if (info != null) {
+                            successCount++
+                            if (riskyIds.contains(info.pluginId)) {
+                                com.UIN.Tool.plugin.PluginRiskNotice.markInstallSeen(context, info)
+                            }
+                        } else {
+                            failCount++
+                            failNames.add(fileName)
                         }
-                        tempFile.delete()
                     } catch (e: Exception) {
                         failCount++
-                        failNames.add(uri.lastPathSegment ?: Str.get(R.string.unknown))
+                        failNames.add(fileName)
+                    } finally {
+                        file.delete()
                     }
                 }
 
@@ -240,6 +301,92 @@ fun PluginManageScreen(
                 AppLog.e(TAG, Str.get(R.string.batch_import_failed), e)
                 showResultDialog = Str.get(R.string.batch_import_failed_e_message, e.message)
             } finally {
+                isLoading = false
+                pendingBatchSafeFiles = emptyList()
+                pendingBatchFailCount = 0
+                pendingBatchFailNames = emptyList()
+            }
+        }
+    }
+
+    /**
+     * 9.txt 第 2 条：批量导入分两段。
+     *
+     * 1. 先逐个复制到缓存并验签，官方签名的直接进 safeFiles；非官方签名的收进
+     *    riskyCandidates，不再逐个弹风险窗。
+     * 2. 有非官方候选就弹一个多选窗，用户勾选后才安装；没有就直接安装。
+     */
+    fun batchImportPlugins(uris: List<Uri>) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                isLoading = true
+                val safeFiles = mutableListOf<Pair<File, String>>()
+                val risky = mutableListOf<BatchRiskCandidate>()
+                var failCount = 0
+                val failNames = mutableListOf<String>()
+
+                uris.forEach { uri ->
+                    val fileName = uri.lastPathSegment?.substringAfterLast("/") ?: "plugin.tpk"
+                    val tempFile = File(
+                        context.cacheDir,
+                        "temp_import_${System.currentTimeMillis()}_${fileName.substringAfterLast('/')}"
+                    )
+                    try {
+                        if (!FileUtils.copyUriToFile(context, uri, tempFile)) {
+                            failCount++
+                            failNames.add(fileName)
+                            return@forEach
+                        }
+                        val inspection = pluginManager.inspectTpk(tempFile)
+                        if (inspection == null ||
+                            inspection.signature.status == PluginSignatureStatus.INVALID
+                        ) {
+                            failCount++
+                            failNames.add(fileName)
+                            tempFile.delete()
+                            return@forEach
+                        }
+                        val category = if (inspection.signature.status == PluginSignatureStatus.VALID) {
+                            PluginTrustStore.category(context, inspection.signature.fingerprint)
+                        } else {
+                            PluginTrustStore.CATEGORY_UNKNOWN
+                        }
+                        if (category == PluginTrustStore.CATEGORY_OFFICIAL) {
+                            safeFiles.add(tempFile to fileName)
+                        } else {
+                            risky.add(
+                                BatchRiskCandidate(
+                                    file = tempFile,
+                                    fileName = fileName,
+                                    pluginId = inspection.pluginId,
+                                    name = inspection.name,
+                                    versionName = inspection.versionName,
+                                    signerCategory = category,
+                                    signerSubject = inspection.signature.subject,
+                                    signerFingerprint = inspection.signature.fingerprint
+                                )
+                            )
+                        }
+                    } catch (e: Exception) {
+                        failCount++
+                        failNames.add(fileName)
+                        tempFile.delete()
+                    }
+                }
+
+                pendingBatchSafeFiles = safeFiles
+                pendingBatchFailCount = failCount
+                pendingBatchFailNames = failNames
+
+                if (risky.isEmpty()) {
+                    installBatchFiles(safeFiles, emptySet())
+                } else {
+                    isLoading = false
+                    batchRiskCandidates = risky
+                }
+            } catch (e: Exception) {
+                AppLog.e(TAG, Str.get(R.string.batch_import_failed), e)
+                showResultDialog = Str.get(R.string.batch_import_failed_e_message, e.message)
                 isLoading = false
             }
         }
@@ -391,6 +538,8 @@ fun PluginManageScreen(
                 AppToast.success(context, Str.get(R.string.successfully_exported_successcount_p, successCount))
 
                 selectedPluginIds = emptySet()
+                // 11.txt 第 1 条：导出完成 = 这轮多选结束，自动退出多选态。
+                selectionMode = false
 
             } catch (e: Exception) {
                 AppLog.e(TAG, Str.get(R.string.failed_to_export_plugin), e)
@@ -458,33 +607,6 @@ fun PluginManageScreen(
         }
     }
 
-    fun requestPluginPermissions(plugin: PluginInfo) {
-        scope.launch {
-            try {
-                isLoading = true
-                pluginManager.requestPluginPermissionsByGroups(
-                    plugin.pluginId,
-                    onProgress = { group, current, total ->
-                        AppLog.d(TAG, Str.get(R.string.permission_request_progress_current_, current, total, group))
-                    },
-                    onComplete = { allGranted ->
-                        isLoading = false
-                        if (allGranted) {
-                            AppToast.success(context, Str.get(R.string.all_permissions_granted))
-                        } else {
-                            AppToast.warning(context, Str.get(R.string.some_permissions_denied))
-                        }
-                        showPermissionDialog = null
-                    }
-                )
-            } catch (e: Exception) {
-                AppLog.e(TAG, Str.get(R.string.failed_to_request_permissions), e)
-                isLoading = false
-                AppToast.error(context, Str.get(R.string.failed_to_request_permissions_e_mess, e.message))
-            }
-        }
-    }
-
     val importLauncher = rememberLauncherForActivityResult(
         InAppFilePicker.OpenFile()
     ) { uri: Uri? ->
@@ -506,8 +628,22 @@ fun PluginManageScreen(
     }
 
     LaunchedEffect(Unit) {
-        loadPlugins()
+        // 10.txt 第 2 条：loadPlugins 现在是强制刷新（直接扫盘），必须放到 IO 线程。
+        // 首帧先挂骨架：否则扫描完成前 plugins 还是空列表，会闪一下「暂无插件」。
+        isLoading = true
+        try {
+            withContext(Dispatchers.IO) { loadPlugins() }
+        } finally {
+            isLoading = false
+        }
         AppLog.i(TAG, Str.get(R.string.plugin_management_ui_initialized))
+    }
+
+    // 10.txt 第 2 条：系统返回键在多选态下先退出多选，而不是直接离开页面。
+    // 顶部返回箭头走的是同一条逻辑；这里补上手势/实体返回键，行为才一致。
+    BackHandler(enabled = selectionMode && !drawerState.isOpen) {
+        selectionMode = false
+        selectedPluginIds = emptySet()
     }
 
     ModalNavigationDrawer(
@@ -610,8 +746,20 @@ fun PluginManageScreen(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
-                titleText = Str.get(R.string.plugin_management),
-                onBack = onBack,
+                titleText = if (selectionMode) {
+                    Str.get(R.string.selectedpluginids_size_selected, selectedPluginIds.size)
+                } else {
+                    Str.get(R.string.plugin_management)
+                },
+                onBack = {
+                    // 10.txt 第 2 条：多选态下返回键先退出多选，避免误退出整个页面。
+                    if (selectionMode) {
+                        selectionMode = false
+                        selectedPluginIds = emptySet()
+                    } else {
+                        onBack()
+                    }
+                },
                 actions = {
                     UnifiedIconButton(
                         icon = Icons.Default.Menu,
@@ -748,36 +896,85 @@ fun PluginManageScreen(
             }
         }
 
+        // 10.txt 第 2 条：多选态下把「导入」整行收起，操作区只留当前该做的事；
+        // 退出多选后导入按钮原样回来。这样列表上方的按钮不会同时出现两排。
+        if (!selectionMode) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    UnifiedButton(
+                        text = Str.get(R.string.import_label),
+                        icon = Icons.Default.FileUpload,
+                        onClick = { importLauncher.launch("*/*") },
+                        modifier = Modifier.weight(1f),
+                        enabled = !isLoading
+                    )
+                    UnifiedButton(
+                        text = Str.get(R.string.batch),
+                        icon = Icons.Default.Add,
+                        onClick = { batchImportLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.weight(1f),
+                        enabled = !isLoading,
+                        variant = ButtonVariant.Outlined
+                    )
+                    UnifiedButton(
+                        text = Str.get(R.string.plugin_set),
+                        icon = Icons.Default.Archive,
+                        onClick = { importZipLauncher.launch("application/zip") },
+                        modifier = Modifier.weight(1f),
+                        enabled = !isLoading,
+                        variant = ButtonVariant.Outlined
+                    )
+                }
+            }
+        }
+
+        // 计数 / 全选放在操作按钮**之前**：先回答「选了多少、还能选哪些」，
+        // 再给出「对这些选择做什么」。与文件管理器的多选栏同一顺序。
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                UnifiedButton(
-                    text = Str.get(R.string.import_label),
-                    icon = Icons.Default.FileUpload,
-                    onClick = { importLauncher.launch("*/*") },
-                    modifier = Modifier.weight(1f),
-                    enabled = !isLoading
+                Text(
+                    text = if (selectionMode) {
+                        Str.get(R.string.selectedpluginids_size_selected, selectedPluginIds.size)
+                    } else {
+                        Str.get(R.string.filteredplugins_size_plugin_s_in_tot, filteredPlugins.size)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                UnifiedButton(
-                    text = Str.get(R.string.batch),
-                    icon = Icons.Default.Add,
-                    onClick = { batchImportLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.weight(1f),
-                    enabled = !isLoading,
-                    variant = ButtonVariant.Outlined
-                )
-                UnifiedButton(
-                    text = Str.get(R.string.plugin_set),
-                    icon = Icons.Default.Archive,
-                    onClick = { importZipLauncher.launch("application/zip") },
-                    modifier = Modifier.weight(1f),
-                    enabled = !isLoading,
-                    variant = ButtonVariant.Outlined
-                )
+                if (selectionMode) {
+                    UnifiedButton(
+                        text = if (selectedPluginIds.size == filteredPlugins.size) {
+                            Str.get(R.string.deselect_all_2)
+                        } else {
+                            Str.get(R.string.select_all)
+                        },
+                        onClick = {
+                            // 11.txt 第 1 条：全选之后再点「取消全选」必须真的收掉整排勾。
+                            // 原先只清 selectedPluginIds、selectionMode 还留着，界面上只是
+                            // 勾没了，用户看着就像「点了不动」；这里连多选态一起退出，
+                            // 与右上角叉 / 返回键同一个结果。
+                            if (selectedPluginIds.size == filteredPlugins.size) {
+                                selectedPluginIds = emptySet()
+                                selectionMode = false
+                            } else {
+                                selectedPluginIds = filteredPlugins.map { it.pluginId }.toSet()
+                            }
+                        },
+                        variant = ButtonVariant.Text,
+                        size = ButtonSize.Small
+                    )
+                }
             }
         }
 
@@ -821,47 +1018,6 @@ fun PluginManageScreen(
             }
         }
 
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = Str.get(R.string.filteredplugins_size_plugin_s_in_tot, filteredPlugins.size),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (selectionMode) {
-                        UnifiedButton(
-                            text = if (selectedPluginIds.size == filteredPlugins.size) Str.get(R.string.deselect_all_2) else Str.get(R.string.select_all),
-                            onClick = {
-                                selectedPluginIds = if (selectedPluginIds.size == filteredPlugins.size) {
-                                    emptySet()
-                                } else {
-                                    filteredPlugins.map { it.pluginId }.toSet()
-                                }
-                            },
-                            variant = ButtonVariant.Text,
-                            size = ButtonSize.Small
-                        )
-                    }
-                    if (selectedPluginIds.isNotEmpty()) {
-                        Text(
-                            text = Str.get(R.string.selectedpluginids_size_selected, selectedPluginIds.size),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
         when {
             isLoading && plugins.isEmpty() -> item {
                 PluginListSkeleton(
@@ -890,6 +1046,7 @@ fun PluginManageScreen(
                     plugin = plugin,
                     isSelected = selectedPluginIds.contains(plugin.pluginId),
                     selectionMode = selectionMode,
+                    isModified = plugin.pluginId in modifiedPluginIds,
                     modifier = Modifier.animateItem(),
                     onToggle = {
                         selectedPluginIds = if (selectedPluginIds.contains(plugin.pluginId)) {
@@ -901,8 +1058,18 @@ fun PluginManageScreen(
                     onOpen = { PluginShortcutHelper.createShortcut(context, plugin) },
                     onDelete = { showDeleteDialog = plugin },
                     onDetail = { showDetailDialog = plugin },
-                    onManagePermissions = { showPermissionDialog = plugin },
-onViewPermissions = { showPermissionDetail = plugin }
+                    onLongPress = {
+                        if (selectionMode) {
+                            selectedPluginIds = if (selectedPluginIds.contains(plugin.pluginId)) {
+                                selectedPluginIds - plugin.pluginId
+                            } else {
+                                selectedPluginIds + plugin.pluginId
+                            }
+                        } else {
+                            selectionMode = true
+                            selectedPluginIds = setOf(plugin.pluginId)
+                        }
+                    }
                 )
             }
         }
@@ -940,6 +1107,61 @@ onViewPermissions = { showPermissionDetail = plugin }
         )
     }
 
+    // ==================== B5：非官方插件安装风险提示 ====================
+    if (riskPlugin != null) {
+        val plugin = riskPlugin!!
+        val signerCategory = com.UIN.Tool.plugin.PluginRiskNotice
+            .installedSignerCategory(context, plugin.pluginId)
+        com.UIN.Tool.ui.components.RiskNoticeDialog(
+            title = Str.get(R.string.risk_notice_install_title, plugin.name),
+            message = Str.get(R.string.risk_notice_body),
+            signerCategory = signerCategory,
+            onDismiss = {
+                com.UIN.Tool.plugin.PluginRiskNotice.markInstallSeen(context, plugin)
+                riskPlugin = null
+                val next = pendingRiskPlugins.firstOrNull()
+                if (next != null) {
+                    pendingRiskPlugins = pendingRiskPlugins.drop(1)
+                    riskPlugin = next
+                } else {
+                    pendingResultAfterRisk?.let {
+                        showResultDialog = it
+                        pendingResultAfterRisk = null
+                    }
+                }
+            }
+        )
+    }
+
+    // ==================== 9.txt 第 2 条：批量导入多选确认 ====================
+    if (batchRiskCandidates.isNotEmpty()) {
+        BatchImportRiskDialog(
+            candidates = batchRiskCandidates,
+            onDismiss = {
+                // 取消：官方包与候选包都还没装，清掉缓存文件，结果不再提示。
+                pendingBatchSafeFiles.forEach { it.first.delete() }
+                batchRiskCandidates.forEach { it.file.delete() }
+                batchRiskCandidates = emptyList()
+                pendingBatchSafeFiles = emptyList()
+                pendingBatchFailCount = 0
+                pendingBatchFailNames = emptyList()
+            },
+            onConfirm = { selectedPaths ->
+                val selected = batchRiskCandidates.filter {
+                    selectedPaths.contains(it.file.absolutePath)
+                }
+                val skipped = batchRiskCandidates.filterNot {
+                    selectedPaths.contains(it.file.absolutePath)
+                }
+                skipped.forEach { it.file.delete() }
+                val files = pendingBatchSafeFiles + selected.map { it.file to it.fileName }
+                val riskyIds = selected.map { it.pluginId }.toSet()
+                batchRiskCandidates = emptyList()
+                installBatchFiles(files, riskyIds)
+            }
+        )
+    }
+
     // ==================== 操作结果对话框 ====================
     if (showResultDialog != null) {
         UnifiedInfoDialog(
@@ -965,27 +1187,15 @@ onViewPermissions = { showPermissionDetail = plugin }
             targetPluginIds = categoryTargetIds,
             onDismiss = { categoryTargetIds = emptySet() },
             onCategoryUpdated = {
-                loadPlugins()
-                refreshWidgets()
+                // 10.txt 第 2 条：分类改完同样要重扫插件目录，别阻塞主线程。
+                scope.launch(Dispatchers.IO) {
+                    loadPlugins()
+                    refreshWidgets()
+                }
             }
         )
     }
 
-    // ==================== 权限管理对话框 ====================
-    if (showPermissionDialog != null) {
-        PermissionManagementDialog(
-            plugin = showPermissionDialog!!,
-            onDismiss = { showPermissionDialog = null }
-        )
-    }
-
-    // ==================== 权限详情对话框 ====================
-    if (showPermissionDetail != null) {
-        PermissionDetailDialog(
-            plugin = showPermissionDetail!!,
-            onDismiss = { showPermissionDetail = null }
-        )
-    }
 }
 
 // ==================== 辅助函数 ====================
@@ -1017,371 +1227,6 @@ private fun addPluginDirToZip(
     }
 }
 
-// ==================== 权限管理对话框 ====================
-
-@Composable
-fun PermissionManagementDialog(
-    plugin: PluginInfo,
-    onDismiss: () -> Unit
-) {
-    val pluginManager = ServiceLocator.getPluginManager()
-    val context = LocalContext.current
-    var permissions by remember {
-        mutableStateOf(pluginManager.getPluginPermissionStatus(plugin.pluginId))
-    }
-    var isRequesting by remember { mutableStateOf(false) }
-    var progressMessage by remember { mutableStateOf("") }
-    val allGranted = permissions.values.all { it }
-
-    fun refreshPermissions() {
-        permissions = pluginManager.getPluginPermissionStatus(plugin.pluginId)
-    }
-
-    LaunchedEffect(Unit) {
-        refreshPermissions()
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        UnifiedCard(
-            modifier = Modifier
-                // e22：先封顶再铺比例（顺序反了上限就白设），与其它弹窗同一宽度口径
-                .widthIn(max = AppDimens.dialogMaxWidth)
-                .fillMaxWidth(AppDimens.dialogWidthFraction)
-                .wrapContentHeight()
-                .heightIn(max = 450.dp),
-            containerColor = if (AppColors.glassEnabled()) AppColors.glassBackground() else MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(AppDimens.dialogCornerRadius)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 12.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Security,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Text(
-                        Str.get(R.string.permission_management),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    )
-                    if (allGranted && permissions.isNotEmpty()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(AppDimens.radiusSmall)
-                        ) {
-                            Text(
-                                Str.get(R.string.granted),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = Str.get(R.string.plugin_plugin_name, plugin.name),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-
-                if (permissions.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = Str.get(R.string.permissions_permissions_values_count, permissions.values.count { it }, permissions.size),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        UnifiedIconButton(
-                            icon = Icons.Default.Refresh,
-                            onClick = { refreshPermissions() },
-                            modifier = Modifier.size(28.dp),
-                            contentDescription = Str.get(R.string.refresh),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (permissions.isEmpty()) {
-                    Text(
-                        text = Str.get(R.string.this_plugin_declares_no_permissions),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(permissions.entries.toList()) { (permission, granted) ->
-                            PermissionItemCompact(
-                                permission = permission,
-                                granted = granted,
-                                onRequest = {
-                                    if (!granted && !isRequesting) {
-                                        isRequesting = true
-                                        pluginManager.requestPluginPermissionsByGroups(
-                                            plugin.pluginId,
-                                            onProgress = { group, current, total ->
-                                                progressMessage = Str.get(R.string.requesting_group_current_total, group, current, total)
-                                            },
-                                            onComplete = { allGranted ->
-                                                isRequesting = false
-                                                progressMessage = ""
-                                                refreshPermissions()
-                                                if (allGranted) {
-                                                    AppToast.success(context, Str.get(R.string.all_permissions_granted))
-                                                } else {
-                                                    AppToast.warning(context, Str.get(R.string.some_permissions_denied))
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-
-                if (progressMessage.isNotEmpty()) {
-                    Text(
-                        text = progressMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(AppDimens.cardSpacing)
-                ) {
-                    if (permissions.isNotEmpty() && !allGranted) {
-                        UnifiedButton(
-                            text = if (isRequesting) Str.get(R.string.requesting) else Str.get(R.string.grant_all_permissions),
-                            onClick = {
-                                isRequesting = true
-                                pluginManager.requestPluginPermissionsByGroups(
-                                    plugin.pluginId,
-                                    onProgress = { group, current, total ->
-                                        progressMessage = Str.get(R.string.requesting_group_current_total, group, current, total)
-                                    },
-                                    onComplete = { allGranted ->
-                                        isRequesting = false
-                                        progressMessage = ""
-                                        refreshPermissions()
-                                        if (allGranted) {
-                                            AppToast.success(context, Str.get(R.string.all_permissions_granted))
-                                        } else {
-                                            AppToast.warning(context, Str.get(R.string.some_permissions_denied))
-                                        }
-                                    }
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp),
-                            icon = if (isRequesting) null else Icons.Default.Check,
-                            loading = isRequesting,
-                            enabled = !isRequesting
-                        )
-                    }
-
-                    val hasSpecial = permissions.keys.any {
-                        PluginPermissionManager.isSpecialPermission(it) && !(permissions[it] ?: false)
-                    }
-                    if (hasSpecial) {
-                        UnifiedButton(
-                            text = Str.get(R.string.go_to_system_settings_to_enable_special),
-                            onClick = {
-                                try {
-                                    val intent = android.content.Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                                    intent.data = Uri.parse("package:${context.packageName}")
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    AppToast.error(context, Str.get(R.string.failed_to_open_settings))
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp),
-                            variant = ButtonVariant.Secondary,
-                            icon = Icons.Outlined.Settings
-                        )
-                    }
-
-                    UnifiedButton(
-                        text = Str.get(R.string.close),
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp),
-                        variant = ButtonVariant.Outlined
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ==================== 权限详情对话框 ====================
-
-@Composable
-fun PermissionDetailDialog(
-    plugin: PluginInfo,
-    onDismiss: () -> Unit
-) {
-    val pluginManager = ServiceLocator.getPluginManager()
-    val context = LocalContext.current
-    var permissions by remember {
-        mutableStateOf(pluginManager.getPluginPermissionStatus(plugin.pluginId))
-    }
-    var isRequesting by remember { mutableStateOf(false) }
-
-    fun refreshPermissions() {
-        permissions = pluginManager.getPluginPermissionStatus(plugin.pluginId)
-    }
-
-    LaunchedEffect(Unit) {
-        refreshPermissions()
-    }
-
-    UnifiedConfirmDialog(
-        title = Str.get(R.string.permission_details_plugin_name, plugin.name),
-        message = buildString {
-            val grantedCount = permissions.values.count { it }
-            val totalCount = permissions.size
-            append(Str.get(R.string.granted_grantedcount_totalcount_n_n, grantedCount, totalCount))
-            if (permissions.isEmpty()) {
-                append(Str.get(R.string.this_plugin_declares_no_permissions))
-            } else {
-                permissions.entries.forEach { (permission, granted) ->
-                    val status = if (granted) Str.get(R.string.granted_2) else Str.get(R.string.not_granted)
-                    append("• ${PluginPermissionManager.getPermissionDisplayName(permission)}: $status\n")
-                }
-            }
-        },
-        confirmText = if (permissions.values.any { !it }) Str.get(R.string.grant_all) else Str.get(R.string.ok_2),
-        dismissText = Str.get(R.string.close),
-        onConfirm = {
-            if (permissions.values.any { !it }) {
-                isRequesting = true
-                pluginManager.requestPluginPermissionsByGroups(
-                    plugin.pluginId,
-                    onComplete = { allGranted ->
-                        isRequesting = false
-                        refreshPermissions()
-                        if (allGranted) {
-                            AppToast.success(context, Str.get(R.string.all_permissions_granted))
-                        } else {
-                            AppToast.warning(context, Str.get(R.string.some_permissions_denied))
-                        }
-                    }
-                )
-            } else {
-                onDismiss()
-            }
-        },
-        onDismiss = onDismiss
-    )
-}
-
-// ==================== 权限项紧凑版 ====================
-
-@Composable
-fun PermissionItemCompact(
-    permission: String,
-    granted: Boolean,
-    onRequest: () -> Unit
-) {
-    val bgColor = if (AppColors.glassEnabled())
-        AppColors.glassBackground()
-    else
-        if (granted) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.errorContainer
-
-    UnifiedCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onRequest
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = if (granted) Icons.Default.CheckCircle else Icons.Outlined.Warning,
-                contentDescription = null,
-                tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp)
-            )
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = PluginPermissionManager.getPermissionDisplayName(permission),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (granted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (PluginPermissionManager.isSpecialPermission(permission)) {
-                    Text(
-                        text = Str.get(R.string.special_permission_requires_enabling),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-
-            if (granted) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(AppDimens.radiusSmall)
-                ) {
-                    Text(
-                        text = Str.get(R.string.granted_2),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-            } else {
-                UnifiedButton(
-                    text = Str.get(R.string.grant),
-                    onClick = onRequest,
-                    modifier = Modifier.height(28.dp),
-                    size = ButtonSize.Small
-                )
-        }
-    }
-    }
-}
-
 // ==================== 插件列表项 ====================
 
 @Composable
@@ -1390,31 +1235,38 @@ fun PluginManageItem(
     isSelected: Boolean,
     selectionMode: Boolean,
     modifier: Modifier = Modifier,
+    isModified: Boolean = false,
     onToggle: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onDetail: () -> Unit,
-    onManagePermissions: () -> Unit,
-    onViewPermissions: () -> Unit
+    /** 10.txt 第 2 条：长按 = 进入多选并选中这一项（已在多选态则切换）。 */
+    onLongPress: () -> Unit = onToggle
 ) {
-    val pluginManager = ServiceLocator.getPluginManager()
-
-    val permissionSummary = remember(plugin.pluginId) {
-        pluginManager.getPluginPermissionSummary(plugin.pluginId)
+    val context = LocalContext.current
+    // 签名分类是唯一的来源证据：官方锚点只认证书指纹，不看 sourceId / trustLevel。
+    val signerCategory = remember(plugin.pluginId) {
+        com.UIN.Tool.plugin.PluginRiskNotice.installedSignerCategory(context, plugin.pluginId)
     }
-    val hasMissingPermissions = permissionSummary.hasMissing
-    val hasPermissions = plugin.permissions.isNotEmpty()
 
     UnifiedCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (isSelected) Modifier.background(
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f),
-                    RoundedCornerShape(12.dp)
-                ) else Modifier
-            ),
-        onClick = { onDetail() }
+        modifier = modifier.fillMaxWidth(),
+        // 10.txt 第 2 条：选中态必须画在卡片**自己的底**上。
+        // 原先用 `Modifier.background(...)` 叠在 UnifiedCard 外面，会被 Card 的
+        // 不透明 surface 整个盖住（只有玻璃模式下隐约透一点），等于「选了看不出来」。
+        // 这里直接把底色换成「surface 混入 18% primary」，明暗主题都能一眼分辨，
+        // 且不透明底在玻璃模式下同样成立。
+        containerColor = if (isSelected) {
+            lerp(
+                MaterialTheme.colorScheme.surface,
+                MaterialTheme.colorScheme.primary,
+                0.18f
+            )
+        } else null,
+        // 10.txt 第 2 条：多选态下点整行 = 勾选/取消，不再弹详情；
+        // 长按任意一行 = 进入多选并选中它。这是列表多选最常见的思维模型。
+        onClick = { if (selectionMode) onToggle() else onDetail() },
+        onLongClick = onLongPress
     ) {
         Row(
             modifier = Modifier
@@ -1462,56 +1314,37 @@ fun PluginManageItem(
                         modifier = Modifier.weight(1f, fill = false)
                     )
 
-                    if (hasPermissions) {
-                        if (hasMissingPermissions) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                shape = RoundedCornerShape(AppDimens.radiusSmall)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Warning,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(10.dp),
-                                        tint = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Text(
-                                        text = "${permissionSummary.denied}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        } else if (permissionSummary.isAllGranted) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(AppDimens.radiusSmall)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(10.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Text(
-                                        text = "${permissionSummary.granted}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
+                    // B4：安装后文件被改过 —— 常驻角标，不拦加载
+                    if (isModified) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(AppDimens.radiusSmall)
+                        ) {
+                            Text(
+                                text = Str.get(R.string.modified),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
+
+                    // B5：非官方签名常驻角标（官方签名不显示，避免视觉噪音）
+                    if (signerCategory != com.UIN.Tool.plugin.signature.PluginTrustStore.CATEGORY_OFFICIAL) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(AppDimens.radiusSmall)
+                        ) {
+                            Text(
+                                text = com.UIN.Tool.plugin.signature.signerCategoryLabel(signerCategory),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
                 }
 
                 Text(
@@ -1575,66 +1408,45 @@ fun PluginManageItem(
                         }
                     }
 
-                    if (hasPermissions) {
-                        Surface(
-                            color = if (hasMissingPermissions)
-                                MaterialTheme.colorScheme.errorContainer
-                            else
-                                MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(AppDimens.radiusSmall)
-                        ) {
-                            Text(
-                                text = Str.get(R.string.plugin_permissions_size_permission_s, plugin.permissions.size),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (hasMissingPermissions)
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                else
-                                    MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (hasPermissions) {
+            // 11.txt 第 1 条：多选态下右侧的「加号（创建快捷方式）/ 删除」整排收起。
+            // 多选时整行点击的语义是勾选，旁边再挂两个单条操作既容易误触，
+            // 也和底部「批量删除」重复；退出多选后原样回来。
+            if (!selectionMode) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     UnifiedIconButton(
-                        icon = if (hasMissingPermissions)
-                            Icons.Default.Security
-                        else
-                            Icons.Default.Verified,
-                        onClick = onManagePermissions,
-                        tint = if (hasMissingPermissions)
-                            MaterialTheme.colorScheme.error
-                        else
-                            MaterialTheme.colorScheme.onSurfaceVariant,
+                        icon = Icons.Default.Add,
+                        onClick = onOpen,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        contentDescription = Str.get(R.string.add_shortcut),
+                        modifier = Modifier.size(32.dp)
+                    )
+
+                    UnifiedIconButton(
+                        icon = Icons.Default.Delete,
+                        onClick = onDelete,
+                        tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(32.dp)
                     )
                 }
-
-                UnifiedIconButton(
-                    icon = Icons.Default.Add,
-                    onClick = onOpen,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    contentDescription = Str.get(R.string.add_shortcut),
-                    modifier = Modifier.size(32.dp)
-                )
-
-                UnifiedIconButton(
-                    icon = Icons.Default.Delete,
-                    onClick = onDelete,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(32.dp)
-                )
             }
         }
     }
 }
 
-// ==================== 插件详情对话框（plugin.json 字段 + 文件结构 + 大小） ====================
+/** 详情弹窗底部的网格按钮：标签 / 语义色 / 图标 / 点击。 */
+private data class PluginDetailAction(
+    val label: String,
+    val variant: ButtonVariant,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    val onClick: () -> Unit
+)
+
+// ==================== 插件详情对话框（插件信息 + 文件结构 + 大小） ====================
 
 @Composable
 fun PluginDetailDialog(
@@ -1649,31 +1461,35 @@ fun PluginDetailDialog(
 
     // 读 plugin.json + 三趟目录遍历都是 IO，且每次开详情都重跑 —— 原来写在 remember
     // 里，组合期在主线程跑，插件目录一大打开就卡（d20 横向排查）。整段挪到 IO。
-    var rawJson by remember { mutableStateOf("") }
     var dirSize by remember { mutableStateOf(0L) }
     var fileCount by remember { mutableStateOf(0) }
     var fileTree by remember { mutableStateOf("") }
+    var loadBlocked by remember { mutableStateOf(false) }
+    var manifestChanged by remember { mutableStateOf(false) }
+    var signerFingerprint by remember(plugin.pluginId) { mutableStateOf("") }
+    var signerCategory by remember(plugin.pluginId) { mutableStateOf("") }
     LaunchedEffect(plugin.pluginId) {
         withContext(Dispatchers.IO) {
-            val jsonFile = File(pluginDir, Constants.PLUGIN_CONFIG_FILE)
-            rawJson = if (jsonFile.exists()) {
-                try {
-                    JSONObject(jsonFile.readText()).toString(2)
-                } catch (e: Exception) {
-                    jsonFile.readText()
-                }
+            manifestChanged = pluginManager.isPluginManifestChanged(plugin.pluginId)
+            loadBlocked = pluginManager.isPluginLoadBlocked(plugin.pluginId)
+            val fingerprint = PluginTrustStore.installedSigner(context, plugin.pluginId)
+            signerFingerprint = fingerprint
+            signerCategory = if (fingerprint.isEmpty()) {
+                PluginTrustStore.CATEGORY_UNKNOWN
             } else {
-                try {
-                    JSONObject(plugin.toJson()).toString(2)
-                } catch (e: Exception) {
-                    plugin.toJson()
-                }
+                PluginTrustStore.category(context, fingerprint)
             }
+        }
+    }
+    LaunchedEffect(plugin.pluginId) {
+        withContext(Dispatchers.IO) {
             // 大小与文件数一次遍历拿全（原来是两趟 walkTopDown，白走一遍）
-            val (size, count) = dirStats(pluginDir)
-            dirSize = size
-            fileCount = count
-            fileTree = buildFileTree(pluginDir)
+            if (pluginDir != null) {
+                val (size, count) = dirStats(pluginDir)
+                dirSize = size
+                fileCount = count
+                fileTree = buildFileTree(pluginDir)
+            }
         }
     }
 
@@ -1689,7 +1505,8 @@ fun PluginDetailDialog(
                 // e22：先封顶再铺比例（顺序反了上限就白设），与其它弹窗同一宽度口径
                 .widthIn(max = AppDimens.dialogMaxWidth)
                 .fillMaxWidth(AppDimens.dialogWidthFraction)
-                .heightIn(max = 480.dp)
+                // 6.txt：详情字段多，弹窗加高；内容本身在 LazyColumn 里滚动
+                .heightIn(max = 620.dp)
                 .dialogBackgroundOf(RoundedCornerShape(AppDimens.dialogCornerRadius)),
             containerColor = Color.Transparent,
             shape = RoundedCornerShape(AppDimens.dialogCornerRadius)
@@ -1732,8 +1549,29 @@ fun PluginDetailDialog(
                     verticalArrangement = Arrangement.spacedBy(AppDimens.cardSpacing)
                 ) {
                     item {
+                        DetailKeyValue(
+                            Str.get(R.string.plugin_install_signature_info),
+                            when {
+                                signerFingerprint == PluginTrustStore.UNSIGNED_SIGNER ->
+                                    Str.get(R.string.plugin_signer_unsigned)
+                                signerFingerprint.isEmpty() -> Str.get(R.string.plugin_signer_unknown)
+                                else -> signerCategoryLabel(signerCategory)
+                            }
+                        )
+                        if (signerFingerprint.isNotEmpty() &&
+                            signerFingerprint != PluginTrustStore.UNSIGNED_SIGNER
+                        ) {
+                            DetailKeyValue(
+                                "",
+                                formatFingerprint(signerFingerprint),
+                                isMonospace = true
+                            )
+                        }
+                    }
+
+                    item {
                         SectionHeader(
-                            Str.get(R.string.plugin_config_fields),
+                            Str.get(R.string.plugin_info), // 改为"插件信息"
                             MaterialTheme.colorScheme.primary
                         )
                         DetailKeyValue(
@@ -1784,12 +1622,6 @@ fun PluginDetailDialog(
                                 plugin.dependencies.joinToString(", ")
                             )
                         }
-                        if (plugin.permissions.isNotEmpty()) {
-                            DetailKeyValue(
-                                Str.get(R.string.permissions),
-                                plugin.permissions.joinToString("\n")
-                            )
-                        }
                         if (plugin.backendStartCommand.isNotEmpty()) {
                             DetailKeyValue(
                                 Str.get(R.string.start_command_required),
@@ -1809,24 +1641,6 @@ fun PluginDetailDialog(
                         )
                         Text(
                             text = fileTree.ifEmpty { Str.get(R.string.plugin_details_dir_not_found) },
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    item {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        SectionHeader(
-                            Str.get(R.string.plugin_json_raw),
-                            MaterialTheme.colorScheme.tertiary
-                        )
-                        Text(
-                            text = rawJson,
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                             ),
@@ -1875,60 +1689,141 @@ fun PluginDetailDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                UnifiedButton(
-                    text = Str.get(R.string.run),
-                    onClick = {
-                        ServiceLocator.getPluginManager().openPlugin(plugin.pluginId, context)
-                        onDismiss()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp),
-                    icon = Icons.Default.PlayArrow
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (onChangeCategory != null) {
+                // 文件被改/无法验证：详情页给出提示和「忽略并加载」快捷方式；
+                // 直接点「运行」时仍由 PluginHostActivity 弹三选一（忽略/卸载/退出）。
+                if (loadBlocked) {
+                    val container = if (manifestChanged) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    }
+                    val onContainer = if (manifestChanged) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onTertiaryContainer
+                    }
+                    Surface(
+                        color = container,
+                        shape = RoundedCornerShape(AppDimens.radiusMedium),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = Str.get(R.string.plugin_integrity_modified_title),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = onContainer
+                            )
+                            Text(
+                                text = if (manifestChanged) {
+                                    Str.get(R.string.plugin_integrity_manifest_changed)
+                                } else {
+                                    Str.get(R.string.plugin_integrity_modified_hint)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = onContainer
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     UnifiedButton(
-                        text = Str.get(R.string.btn_change_category),
+                        text = Str.get(R.string.load_anyway),
                         onClick = {
-                            onChangeCategory()
-                            onDismiss()
+                            if (pluginManager.acceptPluginIntegrity(plugin.pluginId)) {
+                                loadBlocked = false
+                                AppToast.warning(context, Str.get(R.string.plugin_integrity_accept_hint))
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(40.dp),
                         variant = ButtonVariant.Secondary,
-                        icon = Icons.Default.Category
+                        icon = Icons.Outlined.Warning
                     )
-
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
+                // 6.txt 第 1 条：底部按钮改网格（两列均分），新增「更新」，去掉「关闭」。
+                // 7.txt 第 3 条：文字按钮再小一档（12sp / 36dp），并左右收进 8dp、
+                // 底部多留 8dp —— 叠上弹窗自身的 dialogPadding，按钮不再贴屏幕边缘。
+                val actions = ArrayList<PluginDetailAction>()
+                actions.add(
+                    PluginDetailAction(
+                        label = Str.get(R.string.run),
+                        variant = ButtonVariant.Primary,
+                        icon = Icons.Default.PlayArrow
+                    ) {
+                        ServiceLocator.getPluginManager().openPlugin(plugin.pluginId, context)
+                        onDismiss()
+                    }
+                )
+                actions.add(
+                    PluginDetailAction(
+                        label = Str.get(R.string.update),
+                        variant = ButtonVariant.Secondary,
+                        icon = Icons.Default.Refresh
+                    ) {
+                        // 已安装插件不在仓库索引里，更新地址由 plugin.json 的 updateUrl 提供；
+                        // 没写地址就明确告诉用户，而不是给一个点了没反应的按钮。
+                        val url = plugin.updateUrl.trim()
+                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                            context.openUrl(url)
+                            onDismiss()
+                        } else {
+                            AppToast.warning(context, Str.get(R.string.plugin_no_update_url))
+                        }
+                    }
+                )
+                if (onChangeCategory != null) {
+                    actions.add(
+                        PluginDetailAction(
+                            label = Str.get(R.string.btn_change_category),
+                            variant = ButtonVariant.Secondary,
+                            icon = Icons.Default.Category
+                        ) {
+                            onChangeCategory()
+                            onDismiss()
+                        }
+                    )
+                }
                 if (onUninstall != null) {
-                    UnifiedButton(
-                        text = Str.get(R.string.btn_uninstall),
-                        onClick = {
+                    actions.add(
+                        PluginDetailAction(
+                            label = Str.get(R.string.btn_uninstall),
+                            variant = ButtonVariant.Destructive,
+                            icon = Icons.Default.Delete
+                        ) {
                             onUninstall()
                             onDismiss()
-                        },
+                        }
+                    )
+                }
+
+                actions.chunked(2).forEach { rowActions ->
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp),
-                        variant = ButtonVariant.Destructive,
-                        icon = Icons.Default.Delete
-                    )
-
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowActions.forEach { action ->
+                            UnifiedButton(
+                                text = action.label,
+                                onClick = action.onClick,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp),
+                                variant = action.variant,
+                                size = ButtonSize.Small,
+                                icon = action.icon
+                            )
+                        }
+                        if (rowActions.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                 }
-
-                UnifiedDialogTextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(Str.get(R.string.close), fontSize = AppDimens.bodyTextSize.sp)
-                }
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
@@ -2044,11 +1939,23 @@ private fun SectionHeader(
 @Composable
 private fun DetailKeyValue(
     label: String,
-    value: String
+    value: String,
+    isMonospace: Boolean = false
 ) {
     if (value.isBlank()) return
+    val context = LocalContext.current
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { /* 单击无操作 */ },
+                onLongClick = {
+                    val clip = ClipData.newPlainText("PluginDetail", value)
+                    clipboard.setPrimaryClip(clip)
+                    AppToast.show(context, Str.get(R.string.copied_to_clipboard, value.take(30) + "…"))
+                }
+            ),
         verticalAlignment = Alignment.Top
     ) {
         Text(
@@ -2059,11 +1966,141 @@ private fun DetailKeyValue(
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = if (isMonospace) androidx.compose.ui.text.font.FontFamily.Monospace else null
+            ),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f)
         )
     }
+}
+
+// ==================== 9.txt 第 2 条：批量导入多选风险确认 ====================
+
+@Composable
+private fun BatchImportRiskDialog(
+    candidates: List<BatchRiskCandidate>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit
+) {
+    // 默认全选：用户想装哪些就取消哪些；路径作键，避免同名/同 ID 的包互相覆盖。
+    var selected by remember(candidates) {
+        mutableStateOf(candidates.map { it.file.absolutePath }.toSet())
+    }
+    val allSelected = selected.size == candidates.size
+
+    UnifiedAlertDialog(
+        onDismissRequest = onDismiss,
+        widthFraction = 0.94f,
+        maxWidth = 640.dp,
+        title = { UnifiedTitleText(Str.get(R.string.batch_import_risk_title)) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = Str.get(R.string.batch_import_risk_warning),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            selected = if (allSelected) {
+                                emptySet()
+                            } else {
+                                candidates.map { it.file.absolutePath }.toSet()
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = allSelected,
+                        onCheckedChange = { checked ->
+                            selected = if (checked) {
+                                candidates.map { it.file.absolutePath }.toSet()
+                            } else {
+                                emptySet()
+                            }
+                        }
+                    )
+                    Text(
+                        text = Str.get(R.string.select_all),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    candidates.forEach { candidate ->
+                        val path = candidate.file.absolutePath
+                        val checked = selected.contains(path)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selected = if (checked) selected - path else selected + path
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    selected = if (isChecked) selected + path else selected - path
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = candidate.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = Str.get(
+                                        R.string.risk_notice_signature,
+                                        signerCategoryLabel(candidate.signerCategory)
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (candidate.signerSubject.isNotEmpty()) {
+                                    Text(
+                                        text = candidate.signerSubject,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (candidate.signerFingerprint.isNotEmpty()) {
+                                    Text(
+                                        text = formatFingerprint(candidate.signerFingerprint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            UnifiedButton(
+                text = Str.get(R.string.install_selected),
+                onClick = { onConfirm(selected) },
+                enabled = selected.isNotEmpty()
+            )
+        },
+        dismissButton = {
+            UnifiedDialogTextButtonDismiss(onClick = onDismiss) {
+                Text(Str.get(R.string.cancel))
+            }
+        }
+    )
 }
 
 // ==================== 插件目录统计辅助函数 ====================

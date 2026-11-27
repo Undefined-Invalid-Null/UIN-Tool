@@ -40,7 +40,9 @@ import com.UIN.Tool.ui.theme.AppColors
 data class OnboardingItem(
     val title: String,
     val description: String,
-    val icon: ImageVector
+    val icon: ImageVector,
+    /** 需要单独强调的一段提示（例如容器后台安装）。 */
+    val notice: String? = null
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -72,12 +74,21 @@ fun OnboardingScreen(
             OnboardingItem(Str.get(R.string.get_started), Str.get(R.string.now_explore_the_new_features_of_uin_tool), Icons.Outlined.RocketLaunch)
         )
     } else {
+        // 8.txt 第 2 条：终端提示从首页移除；「为节省时间」那段放到容器页；
+        // 其余页面覆盖文件管理、编辑器/插件开发、文档、插件仓库与管理等主要特色。
         listOf(
             OnboardingItem(Str.get(R.string.welcome_to_uin_tool), Str.get(R.string.uin_tool_is_a_powerful_plugin_platform), Icons.Outlined.RocketLaunch),
-            OnboardingItem(Str.get(R.string.plugin_management), Str.get(R.string.one_tap_import_export_plugins_n_supp_2), Icons.Outlined.Folder),
-            OnboardingItem(Str.get(R.string.plugin_development_tools), Str.get(R.string.visual_plugin_creation_wizard_n_buil_2), Icons.Outlined.DeveloperMode),
-            OnboardingItem(Str.get(R.string.web_plugin_support), Str.get(R.string.develop_with_html_css_js_n_no_compil), Icons.Outlined.Language),
-            OnboardingItem(Str.get(R.string.all_set), Str.get(R.string.now_explore_more_features_of_uin_tool), Icons.Outlined.CheckCircle)
+            OnboardingItem(
+                Str.get(R.string.onboarding_container_title),
+                Str.get(R.string.onboarding_container_desc),
+                Icons.Outlined.Terminal,
+                notice = Str.get(R.string.environment_init_notice)
+            ),
+            OnboardingItem(Str.get(R.string.onboarding_files_title), Str.get(R.string.onboarding_files_desc), Icons.Outlined.Folder),
+            OnboardingItem(Str.get(R.string.onboarding_editor_title), Str.get(R.string.onboarding_editor_desc), Icons.Outlined.DeveloperMode),
+            OnboardingItem(Str.get(R.string.onboarding_docs_title), Str.get(R.string.onboarding_docs_desc), Icons.Outlined.Description),
+            OnboardingItem(Str.get(R.string.onboarding_plugins_title), Str.get(R.string.onboarding_plugins_desc), Icons.Outlined.Language),
+            OnboardingItem(Str.get(R.string.all_set), Str.get(R.string.onboarding_ready_desc), Icons.Outlined.CheckCircle)
         )
     }
 
@@ -116,7 +127,7 @@ fun OnboardingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // 首页显示作者的话 + 终端提示
+                // 首页：只保留作者的话（8.txt 第 2 条：终端提示不再放在开屏首页）
                 if (page == 0 && !isVersionUpdate) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -158,7 +169,7 @@ fun OnboardingScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // ✅ 作者的话 + 终端环境提示卡片
+                        // ✅ 作者的话
                         UnifiedCard(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -190,59 +201,6 @@ fun OnboardingScreen(
                                     text = Str.get(R.string.onboarding_author_words),
                                     color = MaterialTheme.colorScheme.primary
                                 )
-
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 12.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Terminal,
-                                        contentDescription = null,
-                                        tint = AppColors.warning(),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    UnifiedSectionTitle(
-                                        text = Str.get(R.string.terminal_environment_notice),
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-
-                                UnifiedBodyText(
-                                    text = Str.get(R.string.onboarding_terminal_notice),
-                                    color = MaterialTheme.colorScheme.error
-                                )
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 0.dp),
-                                    color = AppColors.success().copy(alpha = 0.15f)
-                                )
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Info,
-                                        contentDescription = null,
-                                        tint = AppColors.success(),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    UnifiedSectionTitle(
-                                        text = Str.get(R.string.environment_init_notice),
-                                        color = AppColors.success()
-                                    )
-                                }
                             }
                         }
 
@@ -254,39 +212,76 @@ fun OnboardingScreen(
                         )
                     }
                 } else {
-                    // 其他页面
-                    Box(
+                    // 功能页：图标 + 标题 + 说明；容器页额外展示后台安装提示。
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .size(80.dp)
-                            .clip(RoundedCornerShape(AppDimens.radiusXXLarge))
-                            .background(
-                                colorScheme.primaryContainer.copy(alpha = 0.15f)
-                            ),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        Icon(
-                            imageVector = items[page].icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(40.dp),
-                            tint = colorScheme.primary.copy(alpha = 0.7f)
+                        Box(
+                            modifier = Modifier
+                                .size(80.dp)
+                                .clip(RoundedCornerShape(AppDimens.radiusXXLarge))
+                                .background(
+                                    colorScheme.primaryContainer.copy(alpha = 0.15f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = items[page].icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(40.dp),
+                                tint = colorScheme.primary.copy(alpha = 0.7f)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(24.dp))
+
+                        UnifiedTitleText(
+                            text = items[page].title,
+                            color = colorScheme.onBackground,
+                            textAlign = TextAlign.Center
                         )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        UnifiedBodyText(
+                            text = items[page].description,
+                            color = colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+
+                        items[page].notice?.let { notice ->
+                            Spacer(modifier = Modifier.height(20.dp))
+                            UnifiedCard(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Info,
+                                        contentDescription = null,
+                                        tint = AppColors.warning(),
+                                        modifier = Modifier
+                                            .padding(top = 1.dp)
+                                            .size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        UnifiedSectionTitle(
+                                            text = Str.get(R.string.onboarding_container_init_title),
+                                            color = AppColors.warning()
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        UnifiedCaptionText(notice)
+                                    }
+                                }
+                            }
+                        }
                     }
-
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    UnifiedTitleText(
-                        text = items[page].title,
-                        color = colorScheme.onBackground,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    UnifiedBodyText(
-                        text = items[page].description,
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
                 }
             }
         }

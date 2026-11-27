@@ -69,7 +69,7 @@ fun PluginIcon(plugin: PluginInfo, size: Dp, modifier: Modifier = Modifier) {
 
     LaunchedEffect(plugin.pluginId) {
         withContext(Dispatchers.IO) {
-            val pluginDir = File(Constants.PLUGIN_DIR, plugin.pluginId)
+            val pluginDir = com.UIN.Tool.plugin.PluginPaths.bundleDir(plugin.pluginId)
             if (pluginDir.exists()) {
                 val iconPath = plugin.icon.ifEmpty { "icon.png" }
                 val iconFile = File(pluginDir, iconPath)

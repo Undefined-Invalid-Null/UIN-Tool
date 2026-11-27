@@ -30,11 +30,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.UIN.Tool.compiler.JavaToDexCompiler
 import com.UIN.Tool.domain.model.PluginInfo
 import com.UIN.Tool.log.Logger
+import com.UIN.Tool.plugin.signature.PluginSigningKeys
+import com.UIN.Tool.plugin.signature.PluginTrustStore
 import com.UIN.Tool.ui.components.unified.*
 import com.UIN.Tool.utils.AppLog
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.constants.AppConstants as Constants
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.theme.AppDimens
@@ -67,6 +70,42 @@ fun BasePluginWizardScreen(
     )
 
     var currentStep by rememberSaveable { mutableStateOf(0) }
+
+    // ==================== 签名密钥（7.1.0）====================
+    var signingMode by rememberSaveable { mutableStateOf(PluginSigningKeys.DEFAULT_ID) }
+    var selectedSigningKeyId by rememberSaveable { mutableStateOf("") }
+    var defaultSigningKey by remember { mutableStateOf<PluginSigningKeys.KeySummary?>(null) }
+    var customSigningKeys by remember { mutableStateOf(emptyList<PluginSigningKeys.KeySummary>()) }
+    var signingGenerating by remember { mutableStateOf(true) }
+    var signingUnavailable by remember { mutableStateOf(false) }
+    var signingError by remember { mutableStateOf("") }
+    var signingRevision by remember { mutableIntStateOf(0) }
+
+    var pendingSigningJksUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingSigningJksName by remember { mutableStateOf("") }
+    var signingJksPassword by remember { mutableStateOf("") }
+    var signingJksAlias by remember { mutableStateOf("") }
+    var showSigningJksDialog by remember { mutableStateOf(false) }
+
+    var pendingSigningExportUri by remember { mutableStateOf<Uri?>(null) }
+    var signingExportPassword by remember { mutableStateOf("") }
+    var signingExportConfirm by remember { mutableStateOf("") }
+    var showSigningExportDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(signingRevision) {
+        signingGenerating = true
+        val pair = withContext(Dispatchers.IO) {
+            val generated = PluginSigningKeys.ensureDefault(appContext)
+            generated to PluginSigningKeys.customSummaries(appContext)
+        }
+        defaultSigningKey = pair.first
+        customSigningKeys = pair.second
+        signingUnavailable = pair.first == null
+        if (selectedSigningKeyId.isEmpty()) {
+            selectedSigningKeyId = pair.second.firstOrNull()?.id.orEmpty()
+        }
+        signingGenerating = false
+    }
 
     // 编辑 JSON 对话框状态
     var showJsonEditor by rememberSaveable { mutableStateOf(false) }
@@ -124,6 +163,29 @@ fun BasePluginWizardScreen(
         }
     }
 
+    val signingJksLauncher = rememberLauncherForActivityResult(
+        InAppFilePicker.OpenFile()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingSigningJksUri = uri
+            pendingSigningJksName = uri.lastPathSegment?.substringAfterLast('/') ?: "key.jks"
+            signingJksPassword = ""
+            signingJksAlias = ""
+            showSigningJksDialog = true
+        }
+    }
+
+    val signingExportLauncher = rememberLauncherForActivityResult(
+        InAppFilePicker.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingSigningExportUri = uri
+            signingExportPassword = ""
+            signingExportConfirm = ""
+            showSigningExportDialog = true
+        }
+    }
+
     fun openCodeEditor() {
         viewModel.initDefaultFiles()
         // 6.2.0：草稿先落盘，Intent 只传路径，规避 TransactionTooLarge
@@ -161,7 +223,6 @@ fun BasePluginWizardScreen(
                 put("mainClass", if (uiType == "native") viewModel.mainClass.value else "")
                 put("uiType", uiType)
                 put("entry", if (uiType == "web") viewModel.entryPath.value else "")
-                put("permissions", viewModel.permissions.value.joinToString(","))
                 put("notice", viewModel.pluginNotice.value)
                 put("category", viewModel.category.value)
                 put("updateUrl", viewModel.updateUrl.value)
@@ -209,8 +270,6 @@ fun BasePluginWizardScreen(
             viewModel.minHostVersion.value = json.optInt("minHostVersion", viewModel.minHostVersion.value.toIntOrNull() ?: 1).toString()
             viewModel.category.value = json.optString("category", viewModel.category.value)
             viewModel.updateUrl.value = json.optString("updateUrl", viewModel.updateUrl.value)
-            val parsedPermissions = PluginInfo.parseStringListCompat(json, "permissions")
-            viewModel.permissions.value = parsedPermissions.ifEmpty { viewModel.permissions.value }
             viewModel.backendRuntime.value = json.optString("backendRuntime", viewModel.backendRuntime.value)
             viewModel.backendPreCommand.value = json.optString("backendPreCommand", viewModel.backendPreCommand.value)
             viewModel.backendStartCommand.value = json.optString("backendStartCommand", viewModel.backendStartCommand.value)
@@ -237,6 +296,37 @@ fun BasePluginWizardScreen(
                 viewModel.isCompiling.value = true
                 viewModel.compileMessage.value = Str.get(R.string.preparing_build_environment)
                 viewModel.compileProgress.value = 0
+
+                // 先解析签名密钥：没有可用密钥就不打包，避免产物能生成却装不上。
+                signingError = ""
+                viewModel.compileMessage.value = Str.get(R.string.wizard_signing_generating)
+                viewModel.compileProgress.value = 5
+                val signer = withContext(Dispatchers.IO) {
+                    when {
+                        signingMode == PluginSigningKeys.DEFAULT_ID ->
+                            PluginSigningKeys.loadDefault(appContext)
+                        selectedSigningKeyId.isNotEmpty() ->
+                            PluginSigningKeys.loadCustom(appContext, selectedSigningKeyId)
+                        else -> null
+                    }
+                }
+                if (signer == null) {
+                    signingError = if (signingMode != PluginSigningKeys.DEFAULT_ID &&
+                        selectedSigningKeyId.isEmpty()
+                    ) {
+                        // 选到「自定义」却没挑密钥，说清楚比笼统报「密钥不可用」有用。
+                        Str.get(R.string.wizard_signing_no_custom)
+                    } else {
+                        Str.get(R.string.wizard_signing_unavailable)
+                    }
+                    viewModel.compileMessage.value = signingError
+                    viewModel.compileProgress.value = 0
+                    viewModel.isCompiling.value = false
+                    AppToast.error(context, signingError)
+                    return@launch
+                }
+                defaultSigningKey = PluginSigningKeys.defaultSummary(appContext)
+                customSigningKeys = PluginSigningKeys.customSummaries(appContext)
 
                 val safePluginId = viewModel.pluginId.value
                     .replace("/", "_")
@@ -273,6 +363,14 @@ fun BasePluginWizardScreen(
                         destFile.setExecutable(true)
                         AppLog.d(TAG, Str.get(R.string.binary_file_copied_destfile_absolute, destFile.absolutePath))
                     }
+                }
+
+                // P0-1/P0-3：向导生成的项目等同一次本地安装 —— 重建私有镜像、
+                // 登记到已安装表、写基线指纹；否则新插件不会出现在列表里。
+                // 原生插件当前编译流程会直接报错（B-65），没有可用 dex，先不登记。
+                if (uiType != "native") {
+                    com.UIN.Tool.core.di.ServiceLocator.getPluginManager()
+                        .registerGeneratedPlugin(safePluginId)
                 }
 
                 if (uiType == "native") {
@@ -316,7 +414,8 @@ fun BasePluginWizardScreen(
                         projectDir = workDir,
                         outputTpk = outputTpk,
                         uiType = uiType,
-                        mainClass = mainClass
+                        mainClass = mainClass,
+                        signer = signer
                     )
 
                 } else {
@@ -349,12 +448,22 @@ fun BasePluginWizardScreen(
                         compiler.clearListeners()
                     }
 
-                    compiler.packageTpk(
+                    val packaged = compiler.packageTpk(
                         projectDir = workDir,
                         outputTpk = outputTpk,
                         uiType = uiType,
-                        hasDex = false
+                        hasDex = false,
+                        signer = signer
                     )
+                    // 向导打出的包已经登记进「已安装」表，签名指纹也要一起记下；
+                    // 否则后续换签名 / 无签名包更新时没有基线可比。
+                    if (packaged) {
+                        PluginTrustStore.recordInstalledSigner(
+                            appContext,
+                            safePluginId,
+                            signer.fingerprint
+                        )
+                    }
                 }
 
             } catch (e: Exception) {
@@ -588,8 +697,6 @@ fun BasePluginWizardScreen(
                         onBackendPreCommandChange = { viewModel.backendPreCommand.value = it },
                         backendStartCommand = viewModel.backendStartCommand.value,
                         onBackendStartCommandChange = { viewModel.backendStartCommand.value = it },
-                        permissions = viewModel.permissions.value,
-                        onPermissionsChange = { viewModel.permissions.value = it },
                         minHostVersion = viewModel.minHostVersion.value,
                         onMinHostVersionChange = { viewModel.minHostVersion.value = it },
                         category = viewModel.category.value,
@@ -644,19 +751,51 @@ fun BasePluginWizardScreen(
                     }
                     3 -> {
                         if (uiType == "web" && (backendType == "binary" || backendType.isEmpty())) {
-                            PackageStep(
-                                isCompiling = viewModel.isCompiling.value,
-                                compileMessage = viewModel.compileMessage.value,
-                                compileProgress = viewModel.compileProgress.value,
-                                tpkFile = viewModel.tpkFile.value
-                            )
+                            Column {
+                                SigningKeyStep(
+                                    mode = signingMode,
+                                    onModeChange = { newMode -> signingMode = newMode; signingError = "" },
+                                    defaultKey = defaultSigningKey,
+                                    customKeys = customSigningKeys,
+                                    selectedKeyId = selectedSigningKeyId,
+                                    onSelectKey = { signingError = ""; selectedSigningKeyId = it },
+                                    generating = signingGenerating,
+                                    error = if (signingUnavailable) Str.get(R.string.wizard_signing_unavailable) else signingError,
+                                    onGenerateDefault = { signingError = ""; signingRevision++ },
+                                    onImportKey = { signingJksLauncher.launch("*/*") },
+                                    onExportDefault = { signingExportLauncher.launch("uin-plugin-default.jks") }
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                PackageStep(
+                                    isCompiling = viewModel.isCompiling.value,
+                                    compileMessage = viewModel.compileMessage.value,
+                                    compileProgress = viewModel.compileProgress.value,
+                                    tpkFile = viewModel.tpkFile.value
+                                )
+                            }
                         } else if (uiType == "cui") {
-                            PackageStep(
-                                isCompiling = viewModel.isCompiling.value,
-                                compileMessage = viewModel.compileMessage.value,
-                                compileProgress = viewModel.compileProgress.value,
-                                tpkFile = viewModel.tpkFile.value
-                            )
+                            Column {
+                                SigningKeyStep(
+                                    mode = signingMode,
+                                    onModeChange = { newMode -> signingMode = newMode; signingError = "" },
+                                    defaultKey = defaultSigningKey,
+                                    customKeys = customSigningKeys,
+                                    selectedKeyId = selectedSigningKeyId,
+                                    onSelectKey = { signingError = ""; selectedSigningKeyId = it },
+                                    generating = signingGenerating,
+                                    error = if (signingUnavailable) Str.get(R.string.wizard_signing_unavailable) else signingError,
+                                    onGenerateDefault = { signingError = ""; signingRevision++ },
+                                    onImportKey = { signingJksLauncher.launch("*/*") },
+                                    onExportDefault = { signingExportLauncher.launch("uin-plugin-default.jks") }
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                PackageStep(
+                                    isCompiling = viewModel.isCompiling.value,
+                                    compileMessage = viewModel.compileMessage.value,
+                                    compileProgress = viewModel.compileProgress.value,
+                                    tpkFile = viewModel.tpkFile.value
+                                )
+                            }
                         } else {
                             ResourcesStep(
                                 resourcePaths = viewModel.resourcePaths.value,
@@ -669,12 +808,28 @@ fun BasePluginWizardScreen(
                         }
                     }
                     4 -> {
-                        PackageStep(
-                            isCompiling = viewModel.isCompiling.value,
-                            compileMessage = viewModel.compileMessage.value,
-                            compileProgress = viewModel.compileProgress.value,
-                            tpkFile = viewModel.tpkFile.value
-                        )
+                        Column {
+                            SigningKeyStep(
+                                mode = signingMode,
+                                onModeChange = { newMode -> signingMode = newMode; signingError = "" },
+                                defaultKey = defaultSigningKey,
+                                customKeys = customSigningKeys,
+                                selectedKeyId = selectedSigningKeyId,
+                                onSelectKey = { signingError = ""; selectedSigningKeyId = it },
+                                generating = signingGenerating,
+                                error = if (signingUnavailable) Str.get(R.string.wizard_signing_unavailable) else signingError,
+                                onGenerateDefault = { signingError = ""; signingRevision++ },
+                                onImportKey = { signingJksLauncher.launch("*/*") },
+                                onExportDefault = { signingExportLauncher.launch("uin-plugin-default.jks") }
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            PackageStep(
+                                isCompiling = viewModel.isCompiling.value,
+                                compileMessage = viewModel.compileMessage.value,
+                                compileProgress = viewModel.compileProgress.value,
+                                tpkFile = viewModel.tpkFile.value
+                            )
+                        }
                     }
                 }
             }
@@ -796,6 +951,149 @@ fun BasePluginWizardScreen(
                     text = Str.get(R.string.cancel),
                     onClick = { showJsonEditor = false }
                 )
+            }
+        )
+    }
+
+    if (showSigningJksDialog) {
+        UnifiedDialog(
+            onDismissRequest = { showSigningJksDialog = false },
+            title = Str.get(R.string.wizard_signing_import_jks),
+            content = {
+                UnifiedBodyText(pendingSigningJksName)
+                Spacer(modifier = Modifier.height(12.dp))
+                UnifiedTextField(
+                    value = signingJksPassword,
+                    onValueChange = { signingJksPassword = it },
+                    label = Str.get(R.string.wizard_signing_password),
+                    isPassword = true
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                UnifiedTextField(
+                    value = signingJksAlias,
+                    onValueChange = { signingJksAlias = it },
+                    label = Str.get(R.string.wizard_signing_alias),
+                    placeholder = Str.get(R.string.wizard_signing_alias_hint)
+                )
+            },
+            dismissButton = {
+                UnifiedDialogTextButton(onClick = { showSigningJksDialog = false }) {
+                    Text(Str.get(R.string.wizard_signing_cancel))
+                }
+            },
+            confirmButton = {
+                UnifiedDialogTextButton(
+                    onClick = {
+                        val uri = pendingSigningJksUri ?: return@UnifiedDialogTextButton
+                        if (signingJksPassword.isEmpty()) return@UnifiedDialogTextButton
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    PluginSigningKeys.importCustomFromUri(
+                                        appContext,
+                                        uri,
+                                        signingJksPassword,
+                                        signingJksAlias
+                                    )
+                                }
+                            }
+                            val imported = result.getOrNull()
+                            if (imported != null) {
+                                showSigningJksDialog = false
+                                signingMode = "custom"
+                                selectedSigningKeyId = imported.id
+                                signingError = ""
+                                signingRevision++
+                                AppToast.success(
+                                    context,
+                                    Str.get(R.string.wizard_signing_key_imported)
+                                )
+                            } else {
+                                AppToast.error(
+                                    context,
+                                    Str.get(
+                                        R.string.wizard_signing_key_import_failed,
+                                        result.exceptionOrNull()?.message.orEmpty()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    Text(Str.get(R.string.wizard_signing_confirm))
+                }
+            }
+        )
+    }
+
+    if (showSigningExportDialog) {
+        UnifiedDialog(
+            onDismissRequest = { showSigningExportDialog = false },
+            title = Str.get(R.string.wizard_signing_export_jks),
+            content = {
+                UnifiedCaptionText(Str.get(R.string.wizard_signing_export_password_hint))
+                Spacer(modifier = Modifier.height(12.dp))
+                UnifiedTextField(
+                    value = signingExportPassword,
+                    onValueChange = { signingExportPassword = it },
+                    label = Str.get(R.string.wizard_signing_export_password),
+                    isPassword = true
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                UnifiedTextField(
+                    value = signingExportConfirm,
+                    onValueChange = { signingExportConfirm = it },
+                    label = Str.get(R.string.wizard_signing_export_password_confirm),
+                    isPassword = true
+                )
+            },
+            dismissButton = {
+                UnifiedDialogTextButton(onClick = { showSigningExportDialog = false }) {
+                    Text(Str.get(R.string.wizard_signing_cancel))
+                }
+            },
+            confirmButton = {
+                UnifiedDialogTextButton(
+                    onClick = {
+                        val uri = pendingSigningExportUri ?: return@UnifiedDialogTextButton
+                        if (signingExportPassword.length < 6) return@UnifiedDialogTextButton
+                        if (signingExportPassword != signingExportConfirm) {
+                            AppToast.warning(
+                                context,
+                                Str.get(R.string.wizard_signing_password_mismatch)
+                            )
+                            return@UnifiedDialogTextButton
+                        }
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    PluginSigningKeys.exportDefault(
+                                        appContext,
+                                        uri,
+                                        signingExportPassword.toCharArray()
+                                    )
+                                }
+                            }
+                            if (result.isSuccess) {
+                                showSigningExportDialog = false
+                                AppToast.success(
+                                    context,
+                                    Str.get(R.string.wizard_signing_export_done)
+                                )
+                            } else {
+                                AppToast.error(
+                                    context,
+                                    Str.get(
+                                        R.string.wizard_signing_export_failed,
+                                        result.exceptionOrNull()?.message.orEmpty()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    Text(Str.get(R.string.wizard_signing_confirm))
+                }
             }
         )
     }

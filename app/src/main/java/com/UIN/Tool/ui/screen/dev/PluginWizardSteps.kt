@@ -26,12 +26,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.UIN.Tool.plugin.PluginPermissionManager
 import com.UIN.Tool.ui.components.unified.*
+import com.UIN.Tool.plugin.signature.PluginSigningKeys
+import com.UIN.Tool.plugin.signature.formatFingerprint
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.FileUtils
-import com.UIN.Tool.utils.PermissionUtils
 import com.UIN.Tool.utils.formatFileSize
 import java.io.File
 import com.UIN.Tool.ui.theme.AppDimens
@@ -113,8 +113,6 @@ fun PluginConfigStep(
     onBackendPreCommandChange: (String) -> Unit = {},
     backendStartCommand: String = "",
     onBackendStartCommandChange: (String) -> Unit = {},
-permissions: List<String> = emptyList(),
-    onPermissionsChange: (List<String>) -> Unit = {},
     minHostVersion: String = "1",
     onMinHostVersionChange: (String) -> Unit = {},
     category: String = "",
@@ -138,8 +136,6 @@ permissions: List<String> = emptyList(),
     openWithAcceptFile: Boolean = true,
     onOpenWithAcceptFileChange: (Boolean) -> Unit = {}
 ) {
-    var showPermissionDialog by remember { mutableStateOf(false) }
-
     Column {
         UnifiedTextField(
             value = pluginId,
@@ -250,13 +246,6 @@ error = if (mainClass.isNotEmpty() && !mainClass.contains(".")) {
             label = Str.get(R.string.update_url),
             placeholder = "https://example.com/plugin.json",
             modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // ==================== 权限选择（弹窗） ====================
-        PermissionPickerField(
-            selected = permissions,
-            onOpenDialog = { showPermissionDialog = true }
         )
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -426,153 +415,7 @@ error = if (mainClass.isNotEmpty() && !mainClass.contains(".")) {
         }
     }
 
-    // ==================== 权限选择弹窗 ====================
-    if (showPermissionDialog) {
-        PermissionSelectionDialog(
-            selected = permissions,
-            onConfirm = { updated ->
-                onPermissionsChange(updated)
-                showPermissionDialog = false
-            },
-            onDismiss = { showPermissionDialog = false }
-        )
-    }
 }
-
-/** 权限字段：点击后打开权限选择弹窗，仅显示摘要，不占空间 */
-@Composable
-private fun PermissionPickerField(
-    selected: List<String>,
-    onOpenDialog: () -> Unit
-) {
-    val summary = if (selected.isEmpty()) {
-        Str.get(R.string.no_permission_selected)
-    } else {
-        selected.take(3).joinToString(" / ") { PermissionUtils.getPermissionDisplayName(it) } +
-            if (selected.size > 3) Str.get(R.string.permissions_more_count, selected.size - 3) else ""
-    }
-    UnifiedButton(
-        text = summary,
-        onClick = onOpenDialog,
-        modifier = Modifier.fillMaxWidth(),
-        variant = ButtonVariant.Outlined
-    )
-}
-
-/** 权限多选弹窗：列表 + 复选框，确定后生效 */
-@Composable
-private fun PermissionSelectionDialog(
-    selected: List<String>,
-    onConfirm: (List<String>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var draft by remember { mutableStateOf(selected.toSet()) }
-
-    UnifiedAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                Str.get(R.string.select_permissions),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        },
-        text = {
-            LazyColumn(
-                modifier = Modifier.heightIn(max = 320.dp)
-            ) {
-                items(KNOWN_PERMISSIONS) { permission ->
-                    val displayName = PermissionUtils.getPermissionDisplayName(permission)
-                    val description = PluginPermissionManager.getPermissionDescription(permission)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                draft = if (permission in draft) draft - permission else draft + permission
-                            }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = permission in draft,
-                            onCheckedChange = { checked ->
-                                draft = if (checked) draft + permission else draft - permission
-                            }
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                displayName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-UnifiedButton(
-                    variant = ButtonVariant.Text,
-                    text = Str.get(R.string.ok_2),
-                    onClick = { onConfirm(draft.toList()) }
-                )
-        },
-        dismissButton = {
-            UnifiedButton(
-                variant = ButtonVariant.Text,
-                text = Str.get(R.string.cancel),
-                onClick = onDismiss
-            )
-        }
-    )
-}
-
-/** 已知插件权限清单（用于配置页多选） */
-private val KNOWN_PERMISSIONS = listOf(
-    "android.permission.READ_EXTERNAL_STORAGE",
-    "android.permission.WRITE_EXTERNAL_STORAGE",
-    "MANAGE_EXTERNAL_STORAGE",
-    "android.permission.INTERNET",
-    "android.permission.ACCESS_NETWORK_STATE",
-    "android.permission.ACCESS_WIFI_STATE",
-    "android.permission.CAMERA",
-    "android.permission.RECORD_AUDIO",
-    "android.permission.ACCESS_FINE_LOCATION",
-    "android.permission.ACCESS_COARSE_LOCATION",
-    "android.permission.ACCESS_BACKGROUND_LOCATION",
-    "android.permission.CALL_PHONE",
-    "android.permission.READ_PHONE_STATE",
-    "android.permission.SEND_SMS",
-    "android.permission.READ_SMS",
-    "android.permission.RECEIVE_SMS",
-    "android.permission.READ_CONTACTS",
-    "android.permission.WRITE_CONTACTS",
-    "android.permission.READ_CALENDAR",
-    "android.permission.WRITE_CALENDAR",
-    "SYSTEM_ALERT_WINDOW",
-    "WRITE_SETTINGS",
-    "POST_NOTIFICATIONS",
-    "android.permission.VIBRATE",
-    "android.permission.WAKE_LOCK",
-    "FLASHLIGHT",
-    "android.permission.BLUETOOTH",
-    "android.permission.BLUETOOTH_ADMIN",
-    "android.permission.NFC",
-    "ACCESSIBILITY",
-    "REQUEST_INSTALL_PACKAGES",
-    "PACKAGE_USAGE_STATS",
-    "android.permission.KILL_BACKGROUND_PROCESSES",
-    "android.permission.READ_LOGS",
-    "READ_CLIPBOARD",
-    "WRITE_CLIPBOARD",
-    "ROOT",
-    "SHIZUKU",
-    "DHIZUKU"
-)
 
 @Composable
 fun PluginIconStep(
@@ -833,6 +676,106 @@ fun ResourcesStep(
             onClick = { resourcePickerLauncher.launch("*/*") },
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+fun SigningKeyStep(
+    mode: String,
+    onModeChange: (String) -> Unit,
+    defaultKey: PluginSigningKeys.KeySummary?,
+    customKeys: List<PluginSigningKeys.KeySummary>,
+    selectedKeyId: String,
+    onSelectKey: (String) -> Unit,
+    generating: Boolean,
+    error: String,
+    onGenerateDefault: () -> Unit,
+    onImportKey: () -> Unit,
+    onExportDefault: () -> Unit
+) {
+    Column {
+        UnifiedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                UnifiedTitleText(Str.get(R.string.wizard_signing_title))
+                Spacer(modifier = Modifier.height(4.dp))
+                UnifiedCaptionText(Str.get(R.string.wizard_signing_desc))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    UnifiedChip(
+                        label = Str.get(R.string.wizard_signing_default),
+                        selected = mode == PluginSigningKeys.DEFAULT_ID,
+                        onClick = { onModeChange(PluginSigningKeys.DEFAULT_ID) }
+                    )
+                    UnifiedChip(
+                        label = Str.get(R.string.wizard_signing_custom),
+                        selected = mode != PluginSigningKeys.DEFAULT_ID,
+                        onClick = { onModeChange("custom") }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (mode == PluginSigningKeys.DEFAULT_ID) {
+                    UnifiedCaptionText(Str.get(R.string.wizard_signing_default_desc))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (generating) {
+                        UnifiedCaptionText(Str.get(R.string.wizard_signing_generating))
+                    } else {
+                        val key = defaultKey
+                        if (key == null) {
+                            UnifiedCaptionText(
+                                Str.get(R.string.wizard_signing_unavailable),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            UnifiedButton(
+                                text = Str.get(R.string.plugin_trust_generate_default),
+                                variant = ButtonVariant.Outlined,
+                                onClick = onGenerateDefault
+                            )
+                        } else {
+                            UnifiedCaptionText(Str.get(R.string.wizard_signing_fingerprint_label))
+                            UnifiedCaptionText(formatFingerprint(key.fingerprint))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    UnifiedButton(
+                        text = Str.get(R.string.wizard_signing_export_jks),
+                        variant = ButtonVariant.Outlined,
+                        onClick = onExportDefault
+                    )
+                } else {
+                    UnifiedCaptionText(Str.get(R.string.wizard_signing_custom_desc))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (customKeys.isEmpty()) {
+                        UnifiedCaptionText(Str.get(R.string.wizard_signing_no_custom))
+                    } else {
+                        customKeys.forEach { key ->
+                            UnifiedChip(
+                                label = key.label,
+                                selected = selectedKeyId == key.id,
+                                onClick = { onSelectKey(key.id) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            UnifiedCaptionText(formatFingerprint(key.fingerprint))
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    UnifiedButton(
+                        text = Str.get(R.string.wizard_signing_import_jks),
+                        variant = ButtonVariant.Outlined,
+                        onClick = onImportKey
+                    )
+                }
+
+                if (error.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    UnifiedCaptionText(error, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
     }
 }
 

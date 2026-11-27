@@ -224,8 +224,11 @@ object FileSearch {
                 // 先报进度，再判定命中：命中与否都要让用户看到「还在扫」。
                 reportProgress()
                 // p.txt 第 9 条（用户）：搜索命中要**同时看名称和完整路径**。
+                // 9.txt 第 7 条：路径匹配用去掉零宽字符的展示路径，
+                // 否则用户搜 `Android/data` 永远匹配不到 `Android/​data`。
+                val matchPath = StorageBypass.toDisplayPath(path)
                 val hit = matchesNameOrContent(
-                    name, path, isDir, size, content, options, pattern
+                    name, matchPath, isDir, size, content, options, pattern
                 )
                     ?: return
                 out += SearchResult(
@@ -258,7 +261,9 @@ object FileSearch {
                 currentCoroutineContext().ensureActive()
                 // u.txt 第 2 条：深度闸门 —— 符号链接成环时不能无限递归（否则闪退）。
                 if (depth >= MAX_WALK_DEPTH) return
-                val kids = dir.listFiles() ?: return
+                // 9.txt 第 7 条：递归经过 Android/data、Android/obb 时换成零宽字符路径，
+                // 否则深搜在受限目录一刀切断。
+                val kids = StorageBypass.file(dir.path).listFiles() ?: return
                 for (k in kids) {
                     currentCoroutineContext().ensureActive()
                     if (k.isDirectory) {

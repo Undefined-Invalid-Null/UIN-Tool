@@ -44,13 +44,13 @@ jobs:
 
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      # 配置期 app/build.gradle 会取 debug 签名口令，缺了直接抛异常；
-      # 这里给 release 用的那份，只为让配置阶段过得去（本 job 不产 debug 包）。
-      UIN_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-      UIN_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
+      # debug 包用仓库自带的 testkey_untrusted.jks 签名，口令由
+      # ci-signing.properties → keystore.properties 提供（见下方 Prepare 步骤）。
+      # 这里不要再把 UIN_STORE_PASSWORD 设成 release 口令，否则 assembleDebug
+      # 会拿 release 口令去开 test key 而失败。
       UIN_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
       UIN_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.RELEASE_STORE_PASSWORD }}
-      UIN_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || 'uin_tool' }}
+      UIN_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || 'uin-tool' }}
 
     steps:
       - name: Checkout repository
@@ -63,6 +63,9 @@ jobs:
           fetch-depth: 1
 
       # ---- 前置校验：不通过就别浪费一次完整构建 ----
+      - name: Prepare signing properties (debug test key)
+        run: cp ci-signing.properties keystore.properties
+
       - name: Validate tag format
         run: |
           if ! [[ "$TAG" =~ ^([0-9]+)-([0-9]+\.[0-9]+\.[0-9]+)-([01])$ ]]; then
@@ -167,25 +170,38 @@ jobs:
             exit 1
           fi
 
-      - name: Build release APK
-        run: ./gradlew assembleRelease
+      - name: Build release and debug APKs
+        run: ./gradlew assembleRelease assembleDebug
 
-      - name: Verify APK signature
+      # 7.0.0 release 首启 AbstractMethodError 的回归闸门：
+      # ARSCLib 等库如果把 android.jar 的类副本打进自己的 jar，R8 会改名，
+      # 导致框架回调方法在运行时找不到实现。这里直接检查 mapping。
+      - name: Verify R8 kept framework class names
+        run: python3 scripts/check_release_mapping.py
+
+      - name: Verify APK signatures
         env:
-          EXPECTED_CERT: ${{ secrets.RELEASE_CERT_SHA256 }}
+          EXPECTED_CERT: ${{ secrets.RELEASE_CERT_SHA256 || '76:65:2E:F9:E5:1D:9C:45:CF:D2:67:15:61:5B:70:B1:FE:E8:34:DE:65:7B:FE:3A:F9:A8:5E:FD:E2:11:E0:2C' }}
         run: |
-          apk=$(ls app/build/outputs/apk/release/*.apk | grep -v unsigned | head -1)
-          if [ -z "$apk" ]; then
+          rel=$(ls app/build/outputs/apk/release/*.apk | grep -v unsigned | head -1)
+          dbg=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          if [ -z "$rel" ]; then
             echo "::error::没有找到 release APK"
             exit 1
           fi
+          if [ -z "$dbg" ]; then
+            echo "::error::没有找到 debug APK"
+            exit 1
+          fi
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          echo "apk=$apk"
+          echo "release=$rel"
+          echo "debug=$dbg"
           echo "apksigner=$apksigner"
-          "$apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/certs.txt"
+          "$apksigner" verify --print-certs "$rel" | tee "$RUNNER_TEMP/certs-release.txt"
+          "$apksigner" verify --print-certs "$dbg" | tee "$RUNNER_TEMP/certs-debug.txt"
           if [ -n "$EXPECTED_CERT" ]; then
-            if ! grep -qi "$EXPECTED_CERT" "$RUNNER_TEMP/certs.txt"; then
-              echo "::error::签名证书指纹与 RELEASE_CERT_SHA256 不符"
+            if ! grep -qi "$EXPECTED_CERT" "$RUNNER_TEMP/certs-release.txt"; then
+              echo "::error::release 签名证书指纹与 RELEASE_CERT_SHA256 不符"
               exit 1
             fi
           fi
@@ -193,14 +209,21 @@ jobs:
       # 产物名与 GitHub Release 里的资产名保持一致，用户下载下来就能认出是哪个版本
       - name: Package artifacts
         run: |
-          src=$(ls app/build/outputs/apk/release/*.apk | grep -v unsigned | head -1)
+          rel_src=$(ls app/build/outputs/apk/release/*.apk | grep -v unsigned | head -1)
+          dbg_src=$(ls app/build/outputs/apk/debug/*.apk | head -1)
           out="UIN-Tool-${VERSION_NAME}-${VERSION_CODE}.apk"
-          cp "$src" "$RUNNER_TEMP/$out"
+          out_dbg="UIN-Tool-${VERSION_NAME}-${VERSION_CODE}-debug.apk"
+          cp "$rel_src" "$RUNNER_TEMP/$out"
+          cp "$dbg_src" "$RUNNER_TEMP/$out_dbg"
           cd "$RUNNER_TEMP"
-          sha256sum "$out" | tee "$out.sha256"
+          sha256sum "$out" > "$out.sha256"
+          sha256sum "$out_dbg" > "$out_dbg.sha256"
+          cat "$out.sha256" "$out_dbg.sha256"
           echo "APK_NAME=$out" >> "$GITHUB_ENV"
+          echo "DBG_NAME=$out_dbg" >> "$GITHUB_ENV"
           echo "SHA=$(sha256sum "$out" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-          echo "size=$(stat -c %s "$out") bytes"
+          echo "SHA_DEBUG=$(sha256sum "$out_dbg" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "release=$(stat -c %s "$out") bytes, debug=$(stat -c %s "$out_dbg") bytes"
 
       # 正文优先取 release-notes/<versionName>.md（想单独排版就放一份），
       # 否则从中文 CHANGELOG 里摘出对应版本的小节 —— 不额外维护第二份清单。
@@ -215,13 +238,19 @@ jobs:
           forced = os.environ["FORCE_UPDATE"] == "1"
 
           sha = os.environ["SHA"]
+          sha_dbg = os.environ["SHA_DEBUG"]
+          dbg_name = os.environ["DBG_NAME"]
+          debug_note = (
+              f"Debug 包：`{dbg_name}`（`android:debuggable`，签名与 Release 不同，"
+              "不能直接覆盖安装，仅供排查问题）"
+          )
           override = pathlib.Path(f"release-notes/{ver}.md")
           if override.exists():
-              # 有专门排版的更新说明就整份用它（自己写标题与分节），只补一行校验值
+              # 有专门排版的更新说明就整份用它（自己写标题与分节），只补校验值
               body = override.read_text(encoding="utf-8").strip()
               if not body.endswith("---"):
                   body += "\n\n---\n"
-              body += f"\nSHA-256: {sha}\n"
+              body += f"\nRelease SHA-256: {sha}\n\nDebug SHA-256: {sha_dbg}\n\n{debug_note}\n"
           else:
               # 否则从中文 CHANGELOG 摘出该版本小节，不额外维护第二份清单
               text = pathlib.Path("app/src/main/assets/docs/zh-cn/CHANGELOG.md").read_text(encoding="utf-8")
@@ -237,7 +266,14 @@ jobs:
                   f"> 版本代码 {code} · {'强制更新' if forced else '普通更新'} · Tag `{tag}`",
                   "",
               ]
-              tail = ["", "---", "", f"SHA-256: {sha}", ""]
+              tail = [
+                  "", "---", "",
+                  f"Release SHA-256: {sha}",
+                  f"Debug SHA-256: {sha_dbg}",
+                  "",
+                  debug_note,
+                  "",
+              ]
               body = "\n".join(head + ([section, ""] if section else []) + tail)
           pathlib.Path(os.environ["RUNNER_TEMP"], "body.md").write_text(body, encoding="utf-8")
           print(body)
@@ -252,6 +288,8 @@ jobs:
           files: |
             ${{ runner.temp }}/${{ env.APK_NAME }}
             ${{ runner.temp }}/${{ env.APK_NAME }}.sha256
+            ${{ runner.temp }}/${{ env.DBG_NAME }}
+            ${{ runner.temp }}/${{ env.DBG_NAME }}.sha256
           fail_on_unmatched_files: true
           make_latest: true
           draft: false

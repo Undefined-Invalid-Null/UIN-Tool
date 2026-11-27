@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.content.res.AssetManager
 import android.content.res.Resources
+import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.view.LayoutInflater
@@ -28,11 +29,11 @@ class PluginContext(
     base: Context,
     private val pluginDir: String,
     /**
-     * v.txt 第 3 条（用户）：插件能否按**原路径**读写共享外部存储。
+     * 插件能否按**原路径**读写共享外部存储。
      *
-     * 默认 false（只有插件自己的 data/ 沙箱）；Web 插件桥按 `storage` 能力
-     * （声明了读写外部存储、且宿主已授予「所有文件访问」）动态传入 true。
-     * 用 lambda 而不是布尔值：权限可能在会话中被授予/撤销，必须每次解析都问一次。
+     * 7.1.0 起存储不再需要声明：Web / 原生插件都传入 `{ true }`，相对路径仍锁在
+     * 插件自己的 data/，绝对路径由 [getSafeFile] 限制在共享存储根目录内。
+     * 用 lambda 而不是布尔值：保留后续按会话动态收紧的能力。
      */
     private val allowExternalPaths: () -> Boolean = { false }
 ) : ContextWrapper(base) {
@@ -49,6 +50,38 @@ class PluginContext(
 
     private val lock = ReentrantReadWriteLock()
     private val fileLock = Any()
+
+    // ==================== 会话回执（插件 → 宿主）====================
+
+    /**
+     * 会话结束时的回执回调。**只由 [PluginHostActivity] 在会话启动时注入** ——
+     * PluginContext 在缓存 / 数据查询等场景也会被构造（PluginManager 多处），
+     * 那些实例拿不到回调，插件调用 [finish] 即静默无效，不会误关别的界面。
+     */
+    @Volatile
+    var onFinish: ((Bundle) -> Unit)? = null
+
+    /**
+     * 原生插件告诉宿主「这个文件已经处理完」。
+     *
+     * ```java
+     * Bundle r = new Bundle();
+     * r.putString("focus", "/storage/emulated/0/Download/a.zip");
+     * r.putString("message", "已压缩 20 项");
+     * ((PluginContext) context).finish(r);
+     * ```
+     *
+     * 参数含义与 Web 侧 `UINPlugin.finish()` 完全一致（见 [PluginSession]）。
+     * 不调也没关系：返回时宿主照样刷新。
+     */
+    fun finish(result: Bundle?) {
+        val sink = onFinish
+        if (sink == null) {
+            Logger.d(TAG, "finish ignored: no session sink bound")
+            return
+        }
+        sink(result ?: Bundle())
+    }
 
     // 迁移标记
     private var isMigrated = false
@@ -466,24 +499,24 @@ class PluginContext(
 
     // ==================== 权限状态管理 ====================
 
-    @Deprecated("Deprecated: use per-permission check via PluginPermissionManager instead")
+    @Deprecated("插件声明式权限已删除；保留此方法仅为二进制兼容")
     fun getPermissionState(): Int {
         return getInt("permission_state", 0)
     }
 
-    @Deprecated("Deprecated: use per-permission grant/block via PluginPermissionManager instead")
+    @Deprecated("插件声明式权限已删除；保留此方法仅为二进制兼容，写入不再参与任何判断")
     fun setPermissionState(state: Int) {
         putInt("permission_state", state)
         putLong("permission_state_timestamp", System.currentTimeMillis())
         Logger.d(TAG, Str.get(R.string.permission_state_updated_state_plugi, state, getPluginId()))
     }
 
-    @Deprecated("Deprecated: use per-permission check via PluginPermissionManager instead")
+    @Deprecated("插件声明式权限已删除；保留此方法仅为二进制兼容")
     fun shouldShowPermissionDialog(): Boolean {
         return getPermissionState() == 0
     }
 
-    @Deprecated("Deprecated: use per-permission check via PluginPermissionManager instead")
+    @Deprecated("插件声明式权限已删除；保留此方法仅为二进制兼容")
     fun getPermissionStateDescription(): String {
         return when (getPermissionState()) {
             0 -> Str.get(R.string.not_granted)
@@ -493,7 +526,7 @@ class PluginContext(
         }
     }
 
-    @Deprecated("Deprecated: use per-permission grant/block via PluginPermissionManager instead")
+    @Deprecated("插件声明式权限已删除；保留此方法仅为二进制兼容")
     fun clearPermissionState() {
         remove("permission_state")
         remove("permission_state_timestamp")

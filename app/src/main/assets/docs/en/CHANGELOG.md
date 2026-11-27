@@ -12,6 +12,64 @@ This document records all important version updates and feature changes of UIN T
 
 ---
 
+## [7.1.0] - 2026-11-27
+
+> Plugin security and file management release: TPK now uses JAR v1 signing with a trust store, integrity checks and a private mirror; native plugins move to the host UinViews controls; the file picker is rewritten as a single pane with swipe multi-select.
+
+### Plugin Security
+
+- TPK supports JAR v1 signing: install and update trust only the signing certificate fingerprint, and only official certificates enter the trust store; unsigned or untrusted signatures require explicit confirmation before install
+- An installed signed plugin can only be updated by a TPK with the same certificate; unsigned packages or a different certificate cannot replace it
+- New plugin integrity check: install records fingerprints for `plugin.json`, entry files and backend scripts, then compares them before load; changed files offer Ignore / Uninstall / Exit, and Ignore records the new fingerprint and lets the plugin load
+- New private mirror: install stages and verifies files in a private directory, then publishes to the shared directory and builds a mirror; at runtime the manifest, dex and web assets load from the mirror, so replacing shared files does not affect the installed plugin
+- Failed installs roll back completely, leaving no mirror, shared directory or install record behind
+- Removed the plugin declarative permission system together with `PluginPermissionManager` and its permission screens. Plugins and the host run under the same UID, so signatures and trust only prove origin and do not provide a runtime sandbox
+- Risk notices now appear in three places: first launch of each major version (shown after entering the main page), install of an untrusted plugin, and first run of an untrusted plugin with a backend; batch import supports multi-select with one confirmation per plugin
+
+### Plugin UI
+
+- Native plugins use host UinViews controls: card, button, input, checkbox, switch, slider, progress, dropdown, segmented, divider, chip, list item and text, all with working taps
+- Dropdowns use `dropdown` (PopupWindow based) and Spinner is no longer exported; built-in templates and sample plugins are updated to match
+- The plugin detail dialog is taller, its bottom actions use a two-column grid, adds Update and drops Close
+- Long press enters multi-select on the plugin list, tap toggles a row, and Back exits multi-select; batch delete and export are supported
+- Fixed a stale direct-open state: when a retained session or reused instance receives a second file from the file manager, the new payload is injected instead of leaving the old page on screen
+- Fixed a white screen where the plugin finished loading but never rendered: `onResume` now checks the WebView or native view state and restarts the launch flow
+- The plugin trust page is redesigned: grouped by signing type, details collapsed by default and expandable, and the local default key and my keys can be deleted
+- Plugin receipt: web and native plugins report through `PluginSession`, and the host refreshes lists, focuses files and shows messages from it
+- Real Termux guidance: missing RUN_COMMAND permission opens App Info for granting; when `allow-external-apps` is off, the host opens Termux and suggests the built-in proot as a workaround
+
+### Plugin Repository
+
+- Downloads support pause, resume and cancel: pause and cancel abort the blocking OkHttp call, and resume continues with a Range request from the downloaded offset
+- Failed and paused installs can be started again, so the install button no longer stays disabled
+- The repository list shows download and install progress live
+
+### File Management
+
+- The file picker is rewritten in the single-pane style and reuses the file manager icons, sorting, bookmarks and swipe multi-select
+- Swipe multi-select matches the file manager: swiping A and then B selects the continuous range starting from the previous end point; entering or leaving a directory resets only the range anchor, so selected files stay across directories
+- Fixed the first swipe doing nothing after returning to a parent directory: the range anchor from the previous directory is cleared on navigation
+- Changing the sort order reloads from the top instead of jumping back to the previous position, in both the file manager and the picker
+- New root browsing for `/`, `/data` and `/data/app`: restricted directories are synthesized from registered app directories, and random `data/app` folders can be opened directly
+- `Android/data` and `Android/obb` use zero-width paths to bypass FUSE limits and allow direct read and write
+- App directories and APK files show real app icons, including first-level random folders under `/data/app`: icons use a memory cache and a directory map cache, and rows load asynchronously while scrolling instead of blocking the whole screen
+- App directories keep the folder icon and show the app icon as a bottom-right badge with no white background and a slightly smaller size
+- The swipe multi-select hint appears only on first use and never again after the gesture is used
+- Fixed a stale scroll position when returning to the top of a list
+
+### UI and Interaction
+
+- Dialog bottom text buttons share one corner radius, and uneven widths are fixed (for example the delete confirmation dialog)
+- Onboarding is consolidated: duplicate terminal environment notes are removed, the time saving note moves to the next page, and the main features are covered
+- The storage permission dialog uses the unified components, with equal-width Grant / Exit buttons
+- The plugin risk notice moves from onboarding to the main page
+
+### Build and Quality
+
+- CI now verifies that both host-sdk.jar copies match and checks the R8 mapping
+- The build chain stays on compileSdk 37 / AGP 9.1.1 / Gradle 9.3.1 / Kotlin 2.4.21 / Compose BOM 2026.09.00
+- Chinese and English string keys grow from 2797 to 2889 with zero placeholder differences
+
 ## [7.0.0] - 2026-11-19
 
 > Major release: a fully enabled Files tab and the system "Open with" dialog collapsed into a single entry; the code editor, document reader, home-screen widgets, container management and the overall UI are upgraded alongside it.

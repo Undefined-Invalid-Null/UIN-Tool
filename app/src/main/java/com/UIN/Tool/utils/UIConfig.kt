@@ -913,10 +913,20 @@ object UIConfig {
     /**
      * 生成 Web 插件可用的主题 CSS 变量（--uin-*），
      * 供插件网页通过 var(--uin-primary) 等使用当前主题配色。
+     *
+     * 7.1.0（B2）：颜色与圆角之外补齐排版、间距、层次与风格参数。
+     * 插件只依赖变量名，不依赖具体数值；换主题/换风格时重注入即可。
      */
     fun getThemeCssVariables(): String {
         val dark = shouldUseDarkTheme(isSystemDark())
         fun color(key: String): String = hexColor(getColorStringForMode(key, dark))
+        val divider = "#" + color("divider")
+        val fontFamily = getFontFamily()
+        val cssFont = when (fontFamily) {
+            "monospace" -> "ui-monospace, \"SFMono-Regular\", Menlo, Consolas, monospace"
+            "serif" -> "Georgia, \"Noto Serif SC\", serif"
+            else -> "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Noto Sans SC\", sans-serif"
+        }
         return buildString {
             append(":root{")
             append("--uin-primary:#").append(color("primary")).append(';')
@@ -933,39 +943,176 @@ object UIConfig {
             append("--uin-background:#").append(color("background")).append(';')
             append("--uin-surface:#").append(color("surface")).append(';')
             append("--uin-surface-variant:#").append(color("surface_variant")).append(';')
-            append("--uin-divider:#").append(color("divider")).append(';')
+            append("--uin-divider:").append(divider).append(';')
             append("--uin-glass-background:#").append(color("glass_background")).append(';')
             append("--uin-disabled:#").append(color("disabled")).append(';')
             append("--uin-button-radius:").append(getShape("buttonCornerRadius").toInt()).append("px;")
             append("--uin-card-radius:").append(getShape("cardCornerRadius").toInt()).append("px;")
             append("--uin-input-radius:").append(getShape("inputCornerRadius").toInt()).append("px;")
+            // 排版：与 uin.css / 模板 style.css 共用同一套名字（xs..xl）
+            append("--uin-font:").append(cssFont).append(';')
+            append("--uin-font-mono:ui-monospace, \"SFMono-Regular\", Menlo, Consolas, monospace;")
+            append("--uin-font-weight-bold:").append(if (isBoldEnabled()) "600" else "400").append(';')
+            append("--uin-text-xs:11px;")
+            append("--uin-text-sm:13px;")
+            append("--uin-text-md:15px;")
+            append("--uin-text-lg:18px;")
+            append("--uin-text-xl:22px;")
+            // 兼容旧别名（老插件可能已经用了这几个名字）
+            append("--uin-text-title:18px;")
+            append("--uin-text-body:15px;")
+            append("--uin-text-caption:12px;")
+            append("--uin-line-height:1.5;")
+            // 间距：1..6 与 uin.css 一致，sm/md/lg 是旧别名
+            append("--uin-space-1:4px;")
+            append("--uin-space-2:8px;")
+            append("--uin-space-3:12px;")
+            append("--uin-space-4:16px;")
+            append("--uin-space-5:20px;")
+            append("--uin-space-6:24px;")
+            append("--uin-space-sm:8px;")
+            append("--uin-space-md:12px;")
+            append("--uin-space-lg:16px;")
+            // 层次
+            val shadowLight = if (dark) ".4" else ".08"
+            val shadowStrong = if (dark) ".5" else ".12"
+            append("--uin-shadow-1:0 1px 2px rgba(0,0,0,").append(shadowLight).append(");")
+            append("--uin-shadow-2:0 4px 12px rgba(0,0,0,").append(shadowStrong).append(");")
+            append("--uin-elevation-1:0 1px 2px rgba(0,0,0,").append(shadowLight).append(");")
+            append("--uin-elevation-2:0 4px 12px rgba(0,0,0,").append(shadowStrong).append(");")
+            append("--uin-border-width:1px;")
+            append("--uin-border:1px solid ").append(divider).append(';')
+            // 风格参数：插件据此选择组件形态，而不是只改颜色
+            append("--uin-style:").append(getCurrentStyle()).append(';')
+            append("--uin-glass-alpha:0.72;")
+            append("--uin-neumo-shadow-light:#").append(color("surface_variant")).append(';')
+            append("--uin-neumo-shadow-dark:#").append(if (dark) "0A0C0E" else "D1D9E6").append(';')
             append('}')
         }
     }
 
     /**
+     * 内置组件样式（assets/uin/uin.css）。
+     * 读失败返回空串：插件用自己的样式也能跑，不阻断加载。
+     */
+    fun getUinBaseCss(): String {
+        if (!isInitialized()) return ""
+        return try {
+            context.assets.open("uin/uin.css").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            Logger.w(TAG, "load uin/uin.css failed: ${e.message}")
+            ""
+        }
+    }
+
+    /**
+     * 把任意文本包成合法的 JS 字符串字面量。
+     * 主题 CSS 里包含引号、换行和中文注释，直接拼字符串会语法错误。
+     */
+    private fun jsString(value: String): String = JSONObject.quote(value)
+
+    /**
+     * B2：首屏注入脚本。
+     *
+     * 在 onPageStarted 执行，此时 document.head 可能还不存在，
+     * 用 MutationObserver 等到它出现再插入，避免「先按硬编码样式画一遍」的闪动。
+     * 注入分两步：基础组件样式 → 主题变量，保证变量优先级高于兜底值。
+     */
+    fun getThemeBootstrapScript(): String = """
+        (function() {
+            if (window.__uinThemeBootstrapped) return;
+            window.__uinThemeBootstrapped = true;
+            function apply(themeCss, baseCss) {
+                if (!document.head) return false;
+                var base = document.getElementById('uin-base-style');
+                if (!base) {
+                    base = document.createElement('style');
+                    base.id = 'uin-base-style';
+                    document.head.appendChild(base);
+                }
+                base.textContent = baseCss || '';
+                var theme = document.getElementById('uin-theme-style');
+                if (!theme) {
+                    theme = document.createElement('style');
+                    theme.id = 'uin-theme-style';
+                    document.head.appendChild(theme);
+                }
+                theme.textContent = themeCss || '';
+                try {
+                    window.dispatchEvent(new CustomEvent('uin:theme', {
+                        detail: { style: window.__uinThemeStyle || 'default' }
+                    }));
+                } catch (e) {}
+                if (window.__uinThemeApplied) window.__uinThemeApplied();
+                return true;
+            }
+            window.__uinApplyTheme = apply;
+            var pending = window.__uinPendingTheme;
+            if (document.head) {
+                if (pending) apply(pending[0], pending[1]);
+            } else {
+                var observer = new MutationObserver(function() {
+                    if (!document.head) return;
+                    observer.disconnect();
+                    var p = window.__uinPendingTheme;
+                    if (p) apply(p[0], p[1]);
+                });
+                observer.observe(document.documentElement || document, { childList: true, subtree: true });
+            }
+        })();
+    """.trimIndent()
+
+    /**
      * 生成将主题 CSS 注入到 WebView 页面的 JS 脚本。
-     * 通过 document 注入 <style> 并更新 :root 变量。
+     * 通过 document 注入 <style> 并更新 :root 变量；页面若尚未就绪则暂存待用。
      */
     fun getThemeCssInjectionScript(): String {
-        val css = getThemeCssVariables().replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
+        val themeCss = jsString(getThemeCssVariables())
+        val baseCss = jsString(getUinBaseCss())
+        val style = jsString(getCurrentStyle())
         return """
             (function() {
-                var css = '$css';
-                var styleId = 'uin-theme-style';
-                var el = document.getElementById(styleId);
-                if (!el) {
-                    el = document.createElement('style');
-                    el.id = styleId;
-                    document.head.appendChild(el);
+                window.__uinThemeStyle = $style;
+                var payload = [$themeCss, $baseCss];
+                window.__uinPendingTheme = payload;
+                if (typeof window.__uinApplyTheme === 'function' && window.__uinApplyTheme(payload[0], payload[1])) {
+                    return;
                 }
-                el.textContent = css;
-                if (window.__uinThemeApplied) {
-                    window.__uinThemeApplied();
+                // 页面还没装 bootstrap（例如插件自行跳转），就地装一次
+                var install = function() {
+                    if (!document.head) return false;
+                    var base = document.getElementById('uin-base-style');
+                    if (!base) {
+                        base = document.createElement('style');
+                        base.id = 'uin-base-style';
+                        document.head.appendChild(base);
+                    }
+                    base.textContent = payload[1];
+                    var theme = document.getElementById('uin-theme-style');
+                    if (!theme) {
+                        theme = document.createElement('style');
+                        theme.id = 'uin-theme-style';
+                        document.head.appendChild(theme);
+                    }
+                    theme.textContent = payload[0];
+                    try {
+                        window.dispatchEvent(new CustomEvent('uin:theme', {
+                            detail: { style: window.__uinThemeStyle || 'default' }
+                        }));
+                    } catch (e) {}
+                    return true;
+                };
+                if (!install()) {
+                    var observer = new MutationObserver(function() {
+                        if (install()) observer.disconnect();
+                    });
+                    observer.observe(document.documentElement || document, { childList: true, subtree: true });
                 }
+                if (window.__uinThemeApplied) window.__uinThemeApplied();
             })();
         """.trimIndent()
     }
+
 
     private fun hexColor(colorStr: String): String {
         return try {

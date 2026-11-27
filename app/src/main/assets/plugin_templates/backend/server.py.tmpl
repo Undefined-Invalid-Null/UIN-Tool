@@ -1,6 +1,24 @@
 #!/usr/bin/env python3
-# {{PLUGIN_NAME}} 后端服务示例
-# 读取宿主注入的 $PORT 动态端口，暴露 /health 健康检查端点
+# -*- coding: utf-8 -*-
+"""
+{{PLUGIN_NAME}} 后端服务示例。
+
+宿主会用 sh -lc 执行 scripts/start.sh，并注入环境变量：
+  PORT         动态端口（必须监听 127.0.0.1:PORT）
+  PLUGIN_ID    插件 ID
+  PLUGIN_DIR   插件目录
+  WORK_DIR     宿主工作目录
+  UIN_TOKEN    停止令牌（/stop 需要带 X-UIN-Token 头）
+
+约定：
+  GET  /health   健康检查，宿主据此判断「后端已就绪」
+  GET  /hello    给自己的前端做示例
+  POST /echo     回显请求体
+  POST /stop     停止后端（必须带令牌）
+
+前端不要自己拼端口，统一走 UINPlugin.callBackendApi(path, method, body, callbackId)。
+"""
+
 import json
 import os
 import threading
@@ -14,22 +32,32 @@ UIN_TOKEN = os.environ.get("UIN_TOKEN", "")
 
 
 class Handler(BaseHTTPRequestHandler):
+    server_version = "UINPluginBackend/1.0"
+
     def do_GET(self):
-        if self.path == "/health":
+        path = self.path.split("?", 1)[0]
+        if path == "/health":
             return self._json({"status": "ok", "plugin": PLUGIN_ID})
-        if self.path == "/stop":
+        if path == "/hello":
+            return self._json({"message": "hello from {{PLUGIN_NAME}}", "plugin": PLUGIN_ID})
+        if path == "/stop":
             return self._stop()
-        return self._json({"path": self.path, "method": "GET"})
+        return self._json({"path": path, "method": "GET"})
 
     def do_POST(self):
-        if self.path == "/stop":
+        path = self.path.split("?", 1)[0]
+        if path == "/stop":
             return self._stop()
         length = int(self.headers.get("Content-Length", 0) or 0)
         body = self.rfile.read(length).decode("utf-8", "ignore") if length else ""
-        return self._json({"path": self.path, "method": "POST", "body": body})
+        if path == "/echo":
+            return self._json({"method": "POST", "body": body})
+        return self._json({"path": path, "method": "POST", "body": body})
+
+    # ---------- 内部 ----------
 
     def _authorized(self):
-        # 宿主未注入令牌时保持兼容（老启动方式），注入了则必须匹配
+        # 宿主未注入令牌时保持兼容（手工调试），注入了则必须匹配
         if not UIN_TOKEN:
             return True
         return self.headers.get("X-UIN-Token", "") == UIN_TOKEN
@@ -48,10 +76,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def log_message(self, *args):
-        pass
+    def log_message(self, fmt, *args):
+        # 日志走 stderr，宿主会把它们收进运行日志
+        print("[backend] " + (fmt % args), flush=True)
 
 
 if __name__ == "__main__":
-    print(f"[server.py] listening on 127.0.0.1:{PORT}")
+    print(f"[server.py] listening on 127.0.0.1:{PORT} (plugin={PLUGIN_ID})", flush=True)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

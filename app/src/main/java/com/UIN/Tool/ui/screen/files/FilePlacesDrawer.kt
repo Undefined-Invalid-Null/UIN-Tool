@@ -150,7 +150,7 @@ fun FilePlacesDrawer(
                             items(list, key = { "bm:${it.path}" }) { b ->
                                 PlaceRow(
                                     title = b.name,
-                                    sub = b.path,
+                                    sub = StorageBypass.toDisplayPath(b.path),
                                     onClick = { onBookmarkClick(b) },
                                     // §4.9：长按 = 改名 / 移动分组 / 删除
                                     onLongClick = { bmMenu = b }
@@ -167,7 +167,7 @@ fun FilePlacesDrawer(
                     items(hiList, key = { "hi:${it.path}" }) { h ->
                         PlaceRow(
                             title = h.name,
-                            sub = h.path,
+                            sub = StorageBypass.toDisplayPath(h.path),
                             // 访问时间挂右上：单行省略只管路径，时间不能被它挤掉（用户反馈 c9）
                             trailing = remember(h.at) { placeTimeFormat.format(Date(h.at)) },
                             onClick = { onHistoryClick(h) },

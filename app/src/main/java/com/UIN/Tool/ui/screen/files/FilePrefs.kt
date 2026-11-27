@@ -197,7 +197,8 @@ object FilePrefs {
      * 与 [startDir] 同一个键 —— 设置页里那个「默认起始目录」输入框显示的就是它，
      * 两处共用一条存储，不会出现「菜单设了、设置页却还是空」的两头不一致。
      */
-    fun setStartDir(v: String) = p().edit().putString(KEY_START_DIR, v.trim()).apply()
+    fun setStartDir(v: String) =
+        p().edit().putString(KEY_START_DIR, StorageBypass.toDisplayPath(v.trim())).apply()
 
     fun dualPane(): Boolean = p().getBoolean(KEY_DUAL_PANE, true)
 

@@ -47,7 +47,6 @@
     <string name="all_files_access_permission_granted">All files access permission granted</string>
     <string name="all_files_access_permission_required">All files access permission required</string>
     <string name="all_mirrors_are_unavailable">All mirrors are unavailable</string>
-    <string name="all_permissions_granted">All permissions granted</string>
     <string name="all_plugin_data_cleared">All plugin data cleared</string>
     <string name="all_set">All Set</string>
     <string name="all_storage_permissions_granted">All storage permissions granted</string>
@@ -109,6 +108,7 @@
     <string name="editor_block_line">Block guide</string>
     <string name="editor_bracket_match">Bracket matching</string>
     <string name="editor_close_tab">Close tab</string>
+    <string name="editor_tab_no_local_file">This tab has no local file path, so it cannot be located in the sidebar</string>
     <string name="editor_copy">Copy</string>
     <string name="editor_create">Create</string>
     <string name="editor_current_line">Highlight current line</string>
@@ -180,10 +180,8 @@
     <!-- 批次63：选中菜单增强（打开链接 / 翻译） -->
     <string name="editor_open_link">Open link</string>
     <string name="editor_paste">Paste</string>
-    <string name="editor_permission_button">Grant file access</string>
     <string name="editor_permission_denied_readonly">Permission not granted — browsing read-only</string>
     <string name="editor_permission_launch_failed">Could not open the system permission page</string>
-    <string name="editor_permission_title">File access required</string>
     <string name="editor_pinch_zoom">Pinch to zoom</string>
     <string name="editor_properties">Properties</string>
     <string name="editor_readonly_badge">Read-only</string>
@@ -321,13 +319,16 @@
     <string name="skipping_lingering_cleanup_real_termux">Skipping lingering backend cleanup (Real Termux, cross-app cannot kill)</string>
     <string name="backend_dead_idle_recycled_pluginid">Backend dead, state recycled: %1$s</string>
     <string name="backend_idle_recycling_pluginid">Backend idle for too long, recycling: %1$s</string>
+    <string name="real_termux_recent_log">Recent backend log:</string>
+    <string name="real_termux_switch_builtin_retry">Switch to built-in and retry</string>
+    <string name="real_termux_switched_builtin">Switched to the built-in proot environment, starting...</string>
     <string name="real_termux_not_ready">Real Termux Not Ready</string>
     <string name="setup_code_copied_to_clipboard">Run the following commands in Termux to fix it (already copied to clipboard):</string>
     <string name="real_termux_not_installed">Termux (com.termux) is not installed</string>
     <string name="real_termux_supervisor_not_ready">Shared supervisor is not ready: no alive marker received, nowhere to dispatch the start command</string>
     <string name="backend_cmd_dispatch_failed">Failed to dispatch backend start command: %1$s</string>
-    <string name="real_termux_run_command_permission_denied">UIN Tool was denied the com.termux.permission.RUN_COMMAND permission (declared by Termux, not UIN Tool). Open the Termux app: Termux Settings -> "Allow external apps" / "Run commands", then retry.</string>
-    <string name="real_termux_run_command_permission_grant_guide">To run commands in Real Termux, UIN Tool needs the "com.termux.permission.RUN_COMMAND" permission.\n\nThis permission is declared by the Termux app itself, not by UIN Tool, so grant it from inside Termux:\n1. Open the Termux app.\n2. Long-press the terminal area -> More -> Allow external apps (or Termux Settings -> Allow external apps).\n3. Confirm "Allow run commands" when prompted, then return and retry.\n\nAlso make sure "allow-external-apps=true" is set in ~/.termux/termux.properties.</string>
+    <string name="real_termux_run_command_permission_denied">UIN Tool was not granted the com.termux.permission.RUN_COMMAND permission. Grant it in the system app permissions for UIN Tool: Settings -> Apps -> UIN Tool -> Permissions -> Run commands, then retry.</string>
+    <string name="real_termux_run_command_permission_grant_guide">To run commands in Real Termux, UIN Tool needs the "com.termux.permission.RUN_COMMAND" permission.\n\nThis is an Android app permission for UIN Tool, not a Termux setting. Grant it from the system app permissions:\n1. Open system Settings -> Apps -> UIN Tool -> Permissions (or long-press the UIN Tool icon -> App info -> Permissions).\n2. Find "Run commands" (com.termux.permission.RUN_COMMAND) and allow it.\n3. Return to UIN Tool and retry.\n\nNote: "allow external apps" is a separate Termux setting, not this permission. If Termux still reports that external apps are not allowed, set allow-external-apps=true in ~/.termux/termux.properties as well.</string>
     <string name="failed_to_start_real_termux_probe_e">Failed to probe Real Termux: %1$s</string>
     <string name="allow_external_apps_not_enabled">allow-external-apps is not enabled. Add "allow-external-apps=true" to ~/.termux/termux.properties</string>
     <string name="real_termux_not_initialized">Termux not initialized. Open Termux once and let it install the base packages</string>
@@ -428,6 +429,7 @@
     <string name="choose_a_png_image_as_the_icon_optional">Choose a PNG image as the icon (optional)</string>
     <string name="choose_file_manager">Choose file manager</string>
     <string name="choose_frontend_type">Choose Frontend Type</string>
+    <string name="choose_plugin_type">Choose Plugin Type</string>
     <string name="choose_plugins_to_display_applied_to">Choose plugins to display; applied to all widgets</string>
     <string name="choose_plugins_to_show_up_to_9_shown">Choose plugins to show (up to 9, one per slot)</string>
     <string name="widget_plugin_position">Position %1$d</string>
@@ -446,7 +448,6 @@
     <string name="clear_2">Clear</string>
     <string name="clear_all_historical_log_files">Clear all historical log files?</string>
     <string name="clearing_all_kv_data">Clearing all KV data</string>
-    <string name="clearing_permission_config_pluginid">Clearing permission config: %1$s</string>
     <string name="click_me">Click me</string>
     <string name="clipboard_api_failed_js">Clipboard API failed: </string>
     <string name="close">Close</string>
@@ -491,7 +492,7 @@
     <string name="context_is_not_an_activity_cannot">Context is not an Activity, cannot request permission</string>
     <string name="contributors">Contributors</string>
     <string name="copied_js">✓ Copied</string>
-    <string name="copied_to_clipboard">Copied to clipboard</string>
+    <string name="copied_to_clipboard">Copied to clipboard: %1$s</string>
     <string name="copy">Copy</string>
     <string name="copy_failed">Copy failed</string>
     <string name="copy_failed_e_message">Copy failed: %1$s</string>
@@ -528,20 +529,18 @@
     <string name="cui_terminal_session_started">✅ Started</string>
     <string name="cui_terminal_start_error_e_message">❌ CUI terminal start error: %1$s</string>
     <string name="cui_terminal_start_failed_e_message">CUI terminal start failed: %1$s</string>
+    <string name="cui_plugin_dir_unavailable">Plugin directory is not available inside the container (shared storage mount may be disabled). Opening an interactive terminal instead.</string>
     <string name="current_theme">Current Theme</string>
     <string name="current_version">Current version</string>
     <string name="currently_selected_selected">Currently selected: %1$s</string>
     <string name="currentversionname_code_currentversi">%1$s (code: %2$s)</string>
-    <string name="custom_backend_plugin_example_other_mode">Custom backend plugin example (other mode, manual start via pre-command)</string>
+    <string name="custom_backend_plugin_example_other_mode">Custom backend plugin example (other mode, auto-started by start.sh)</string>
     <string name="dark_mode">Dark</string>
     <string name="dark_palette">Dark Colors</string>
     <string name="dark_primary">Dark Primary</string>
     <string name="dark_theme">Dark Theme</string>
     <string name="data_migration_currentversion_info_v">Data migration: %1$s -> %2$s</string>
     <string name="data_version_check_failed">Data version check failed</string>
-    <string name="declared_permissions_plugin_permissi">Declared permissions: %1$s</string>
-    <string name="declared_permissions_plugin_permissi_2">Declared permissions: %1$s</string>
-    <string name="permissions_granted_summary">Granted %1$d of %2$d</string>
     <string name="default_label">Default</string>
     <string name="default_theme_one_dark_pro">🎨 Default theme: one-dark-pro</string>
     <string name="delete">Delete</string>
@@ -625,7 +624,6 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="empty">empty</string>
     <string name="empty_doc_h1">📄 Empty document</string>
     <string name="empty_doc_p">The document is empty</string>
-    <string name="enable_special_permissions_manually_in">Enable special permissions manually in system settings</string>
     <string name="end_of_crash_report_n">================== END OF CRASH REPORT ==================\n</string>
     <string name="entry_file">Entry File</string>
     <string name="entry_file_not_found_using_default_page">⚠️ Entry file not found, using default page</string>
@@ -759,8 +757,6 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="failed_to_refresh_widget">Failed to refresh widget</string>
     <string name="failed_to_refresh_widget_e_message">Failed to refresh widget: %1$s</string>
     <string name="failed_to_remove_shortcut">Failed to remove shortcut</string>
-    <string name="failed_to_request_permissions">Failed to request permissions</string>
-    <string name="failed_to_request_permissions_e_mess">Failed to request permissions: %1$s</string>
     <string name="failed_to_restore_ui_config">Failed to restore UI config</string>
     <string name="failed_to_save_screenshot">Failed to save screenshot</string>
     <string name="failed_to_save_screenshot_e_message">Failed to save screenshot: %1$s</string>
@@ -1081,6 +1077,7 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="files_open_builtin">Built-in</string>
     <string name="files_open_builtin_section">Built-in actions</string>
     <string name="files_open_plugins">Plugins</string>
+    <string name="files_plugin_saved_to">Saved to %1$s</string>
     <string name="files_open_plugin_search">Search plugins that can open this file</string>
     <string name="files_open_plugin_none">No plugin can open this file</string>
     <string name="files_open_plugin_no_match">No matching plugins</string>
@@ -1191,6 +1188,7 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="files_sidebar_bookmarks">Bookmarks</string>
     <string name="files_sidebar_common">Common places</string>
     <string name="files_sidebar_internal">Internal storage</string>
+    <string name="files_sidebar_app_private">App private data</string>
     <string name="files_sidebar_download">Downloads</string>
     <string name="files_sidebar_dcim">Camera</string>
     <string name="files_sidebar_pictures">Pictures</string>
@@ -1252,6 +1250,7 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="files_search_stop">Stop</string>
     <string name="files_archive_in_badge">In archive</string>
     <string name="files_located_status">Located: %1$s</string>
+    <string name="files_plugin_receipt_done">Plugin finished</string>
     <string name="files_located_status_copied">%1$s (copied to cache)</string>
     <string name="files_archive_extract_first">Files inside an archive have to be extracted before they can be opened</string>
     <string name="files_extract_target">Target folder</string>
@@ -1564,9 +1563,6 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="renamed_successfully">Renamed successfully</string>
     <string name="rename_failed_name_invalid_or_exists">Rename failed: name is empty or already exists</string>
     <string name="renaming_file_oldname_newname">Renaming file: %1$s -> %2$s</string>
-    <string name="no_permission_selected">No permission selected, tap to choose</string>
-    <string name="permissions_more_count"> +%1$d more</string>
-    <string name="select_permissions">Select Permissions</string>
     <string name="fill_in_the_plugin_basic_configuration">Fill in the plugin basic configuration</string>
     <string name="view_field_overview">View field overview</string>
     <string name="plugin_basic_info_overview">Here is a brief introduction to each field:\n\n• Plugin ID: unique identifier, in reversed domain format, e.g. com.example.myplugin, immutable after creation.\n• Plugin Name: display name, e.g. My Plugin.\n• Author: developer name.\n• Description: brief functionality description.\n• Version Code / Version Name: integer code and readable version for updates.\n• Main Class: entry point class for native plugins, must include the package.\n• Entry File: the script/class loaded at startup.\n• Plugin Notice: description shown in the plugin list.\n• Permissions: permissions the plugin declares, shown to the user before enabling.\n• Dependencies: comma-separated plugin IDs this plugin relies on.\n• Min Host Version / API Level: minimum host version and Android API level required.\n• Category: plugin category.\n• Update URL: remote address for plugin update checks.\n• Backend (web + backend): start command, keep-alive, timeout, health check path.\n• Resource limits: max memory / CPU time / concurrent tasks (reserved, not enforced).\n• External content (openWith): share-menu / open-with receiver for text, links and files.</string>
@@ -1646,12 +1642,7 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="grant">Grant</string>
     <string name="grant_2">Grant</string>
     <string name="grant_all">Grant All</string>
-    <string name="grant_all_2">Grant All</string>
-    <string name="grant_all_permissions">Grant All</string>
     <string name="granted">Granted</string>
-    <string name="granted_2">Granted</string>
-    <string name="granted_grantedcount_totalcount_n_n">Granted: %1$s / %2$s\n\n</string>
-    <string name="grantedcount_totalcount_granted">%1$s / %2$s granted</string>
     <string name="gyroscope">Gyroscope</string>
     <string name="hasbackend_returns_false">   -> hasBackend() returns false</string>
     <string name="health_check_attempts_attempt_s_last">📡 Health check %1$s attempt(s): %2$s</string>
@@ -1773,7 +1764,7 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="make_phone_calls">Make phone calls</string>
     <string name="manage">Manage</string>
     <string name="manage_all_files">Manage all files</string>
-    <string name="manage_app_and_plugin_permissions">Manage app and plugin permissions</string>
+    <string name="manage_app_and_plugin_permissions">View and request Android permissions for this app</string>
     <string name="mandatory_update">Mandatory Update</string>
     <string name="manual_download">Manual Download</string>
     <string name="medium_icon">Medium Icon</string>
@@ -1802,6 +1793,24 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="missing_pluginid">Missing pluginId</string>
     <string name="missing_targetplugin_or_method">Missing targetPlugin or method</string>
     <string name="modified">Modified</string>
+    <string name="plugin_integrity_manifest_changed">The plugin.json of this plugin has changed. The plugin may have been tampered with and may be a security risk.</string>
+    <string name="plugin_integrity_tampered_title">Plugin files have been tampered with</string>
+    <string name="plugin_integrity_tampered_message">Files of this plugin changed after installation, or the installed fingerprint is missing. The plugin may have been tampered with and may be a security risk.\n\nIgnore: load the current files and trust the current fingerprint. Loading will be blocked again if the files change once more.\nUninstall: remove this plugin and its data.\nExit: stop loading and close this plugin.</string>
+    <string name="plugin_integrity_accept_failed">Could not trust the current files. The plugin was not loaded.</string>
+    <string name="load_anyway">Load anyway</string>
+    <string name="plugin_integrity_accept_hint">The current files are now trusted for loading. Any further change will block the plugin again.</string>
+    <string name="plugin_integrity_modified_hint">Plugin files changed after installation; the running code differs from the installed package.</string>
+    <string name="plugin_integrity_modified_title">Plugin files changed</string>
+    <string name="risk_notice_title">Plugin safety</string>
+    <string name="risk_notice_body">Plugins signed with the official certificate are maintained by the developer of this app.\nPlugins without an official signature are not reviewed. Once installed, a plugin can access all shared storage, run arbitrary commands, and a plugin with a backend is not limited by any capability checks.\nInstall only when you trust the signing certificate. Damage caused by a bad plugin may be irreversible.</string>
+    <string name="risk_notice_install_title">Plugin safety: %1$s</string>
+    <string name="risk_notice_first_run_body">This plugin is not signed with the official certificate and has a backend. It can access all shared storage, run arbitrary commands, and is not limited by any capability checks.\nContinue only if you trust it.</string>
+    <string name="risk_notice_ack">Got it</string>
+    <string name="risk_notice_continue">Continue</string>
+    <string name="risk_notice_signature">Signature: %1$s</string>
+    <string name="batch_import_risk_title">Unofficial plugins</string>
+    <string name="batch_import_risk_warning">The following plugins are not officially signed and may be unsafe. Select the plugins you allow to install.</string>
+    <string name="install_selected">Install selected</string>
     <string name="modify_system_settings">Modify system settings</string>
     <string name="more">More</string>
     <string name="must_be_a_reversed_domain_name_e_g_com">Must be a reversed domain name, e.g. com.example.myplugin</string>
@@ -1856,8 +1865,6 @@ Plugin data will be cleared and cannot be recovered.</string>
     <string name="no_widgets_added_yet">No widgets added yet</string>
     <string name="none">None</string>
     <string name="none_2">-- None --</string>
-    <string name="normal_permissions">Normal permissions</string>
-    <string name="normal_permissions_granted">Normal permissions granted</string>
     <string name="not_connected_js">Not connected</string>
     <string name="not_granted">Not granted</string>
     <string name="not_now">Not Now</string>
@@ -1910,29 +1917,19 @@ New features, improvements and fixes are ready!</string>
     <string name="path_escape_file_canonicalpath">Path escape: %1$s</string>
     <string name="path_resolution_failed_e_message">Path resolution failed: %1$s</string>
     <string name="permission_denied">Permission denied</string>
-    <string name="plugin_not_declared_permission_pluginid">Plugin %1$s did not declare permission: %2$s</string>
-    <string name="plugin_capability_denied_pluginid_method">Plugin %1$s denied bridge method %2$s (missing declared permission)</string>
-    <string name="permission_details">Permission Details</string>
-    <string name="permission_details_plugin_name">Permission Details - %1$s</string>
     <string name="permission_granted">Permission granted</string>
     <string name="permission_management">Permission Management</string>
     <string name="permission_management_feature_under">Permission management feature under development</string>
-    <string name="permission_request_progress_current_">Permission request progress: (%1$s/%2$s) %3$s</string>
     <string name="permission_state_cleared_plugin_getp">Permission state cleared (plugin: %1$s)</string>
-    <string name="permission_state_updated_pluginid_st">Permission state updated: %1$s -> %2$s</string>
     <string name="permission_state_updated_state_plugi">Permission state updated: %1$s (plugin: %2$s)</string>
-    <string name="permission_status">Permission Status</string>
     <string name="permission_status_refreshed">Permission status refreshed</string>
     <string name="permission_still_not_granted">Permission still not granted</string>
-    <string name="permissions_permissions_values_count">Permissions: %1$s/%2$s granted</string>
-    <string name="permissions_required_by_the_plugin">Permissions required by the plugin</string>
     <string name="phone">Phone</string>
     <string name="phone_permission">Phone Permission</string>
     <string name="ping_failed">ping failed</string>
     <string name="place_the_shortcut_on_your_home_screen">Place the shortcut on your home screen</string>
     <string name="place_the_widget_on_your_home_screen">Place the widget on your home screen</string>
     <string name="please_check_the_crash_log_below_for">Please check the crash log below for details</string>
-    <string name="please_enable_special_permissions">Please enable special permissions manually</string>
     <string name="please_fill_in_the_main_class_name">Please fill in the main class name</string>
     <string name="please_fill_in_the_plugin_id_and_name">Please fill in the plugin ID and name</string>
     <string name="please_select_a_binary_file">Please select a binary file</string>
@@ -1983,17 +1980,14 @@ New features, improvements and fixes are ready!</string>
     <string name="plugin_management_feature_under">Plugin management feature under development</string>
     <string name="plugin_management_ui_initialized">Plugin management UI initialized</string>
     <string name="plugin_name">Plugin Name</string>
-    <string name="plugin_name_permissions">%1$s - Permissions</string>
     <string name="plugin_not_found_currentpluginid">❌ Plugin not found: %1$s</string>
+    <string name="plugin_loading">Loading plugin…</string>
     <string name="plugin_not_found_currentpluginid_2">Plugin not found: %1$s</string>
     <string name="plugin_not_found_pluginid">Plugin not found: %1$s</string>
     <string name="plugin_not_found_pluginid_2">❌ Plugin not found: %1$s</string>
     <string name="plugin_not_installed_pluginid">Plugin not installed: %1$s</string>
     <string name="plugin_notice_optional">Plugin notice (optional)</string>
     <string name="plugin_notification">Plugin notification</string>
-    <string name="plugin_permissions">Plugin Permissions</string>
-    <string name="manage_plugin_permissions">Manage plugin permissions</string>
-    <string name="plugin_permissions_size_permission_s">%1$s permission(s)</string>
     <string name="plugin_plugin_name">Plugin: %1$s</string>
     <string name="plugin_repository">Plugin Repository</string>
     <string name="plugin_restore_complete">Plugin restore complete</string>
@@ -2078,14 +2072,9 @@ Changelog:
     <string name="requesting">Requesting...</string>
     <string name="requesting_group_current_total">Requesting: %1$s (%2$s/%3$s)</string>
     <string name="requesting_permission_permission">Requesting permission: %1$s</string>
-    <string name="requesting_permissions">Requesting permissions...</string>
     <string name="requesting_permissions_in_batch_perm">Requesting permissions in batch: %1$s</string>
     <string name="reset">Reset</string>
     <string name="reset_all_ui_config_to_defaults_this">Reset all UI config to defaults? This cannot be undone.</string>
-    <string name="revoke_all_permissions">Revoke All</string>
-    <string name="permission_revoked_permission">Permission revoked: %1$s</string>
-    <string name="permission_unblocked_permission">Permission unblocked: %1$s</string>
-    <string name="all_permissions_revoked">All permissions revoked</string>
     <string name="reset_config">Reset Config</string>
     <string name="reset_to_default">Reset to Default</string>
     <string name="reset_to_default_config">Reset to default config</string>
@@ -2135,7 +2124,6 @@ Continue?</string>
     <string name="saving">Saving...</string>
     <string name="saving_config_appwidgetid_appwidgeti">Saving config: appWidgetId=%1$s</string>
     <string name="saving_file_currentfile_content_leng">Saving file: %1$s, content length: %2$s</string>
-    <string name="saving_permission_config_pluginid_pe">Saving permission config: %1$s -> %2$s = %3$s</string>
     <string name="saving_plugin_signature_pluginid">Saving plugin signature: %1$s</string>
     <string name="screenshot_failed">Screenshot failed</string>
     <string name="screenshot_failed_could_not_get_activity">Screenshot failed: could not get Activity</string>
@@ -2219,7 +2207,6 @@ Continue?</string>
     <string name="small_spacing">Small Spacing</string>
     <string name="sms">SMS</string>
     <string name="sms_permission">SMS Permission</string>
-    <string name="some_permissions_denied">Some permissions denied</string>
     <string name="some_permissions_denied_deniedpermis">Some permissions denied: %1$s</string>
     <string name="source_dir_javasrcdir_absolutepath">  Source dir: %1$s</string>
     <string name="source_manage">Source Management</string>
@@ -2239,15 +2226,10 @@ Continue?</string>
     <string name="all_sources">All Sources</string>
     <string name="special">Special</string>
     <string name="special_permission_required">Special permission required</string>
-    <string name="special_permission_requires_enabling">Special permission, requires enabling in system settings</string>
-    <string name="special_permission_requires_enabling_2">Special permission, requires enabling in system settings</string>
-    <string name="special_permissions">Special permissions</string>
-    <string name="special_permissions_enable_manually_in">Special permissions: enable manually in system settings</string>
     <string name="stack_trace_n">Stack trace:\n</string>
     <string name="start_command_required">Start Command (required)</string>
     <string name="start_command_runs_in_sh_lc_to_s">The host executes this with sh -lc, with $PORT, $PLUGIN_ID and $WORK_DIR injected. Run dependency checks + backend start here, e.g. "sh scripts/start.sh". Runtime (built-in/real Termux, Termux/proot) is set globally in the Dev page.</string>
     <string name="start_command_run_in_terminal_when_the">Start command (run in terminal when the plugin opens)</string>
-    <string name="permissions">Permissions</string>
     <string name="dependencies">Dependencies</string>
     <string name="min_host_version">Min Host Version</string>
     <string name="api_level">API Level</string>
@@ -2291,7 +2273,6 @@ Continue?</string>
     <string name="storage_permission_is_required_for">Storage permission is required for normal use</string>
     <string name="storage_permission_is_required_to_take_a">Storage permission is required to take a screenshot</string>
     <string name="storage_permission_required">Storage permission required</string>
-    <string name="storage_test_plugin">Storage test plugin</string>
     <string name="success">Success</string>
     <string name="success_color">Success Color</string>
     <string name="success_false_error_could_not_get">{"success":false,"error":"could not get Activity context"}</string>
@@ -2330,7 +2311,7 @@ Continue?</string>
     <string name="terminal_environment_notice">Terminal Environment Notice</string>
     <string name="terminal_settings">Terminal Settings</string>
     <string name="terminal_started">Terminal started</string>
-    <string name="termux_backend_plugin_example_python">Termux backend plugin example (Python backend)</string>
+    <string name="termux_backend_plugin_example_python">Startup-script backend example (host injects PORT and runs scripts/start.sh)</string>
     <string name="termux_local">Termux Local</string>
     <string name="test">Test</string>
     <string name="test_backend">Test Backend</string>
@@ -2354,8 +2335,6 @@ Continue?</string>
     <string name="this_feature_requires_android_8_0">This feature requires Android 8.0+</string>
     <string name="this_is_an_example_plugin">This is an example plugin</string>
     <string name="this_notice_appears_when_the_plugin_is">This notice appears when the plugin is first opened; users can choose not to show it again</string>
-    <string name="this_plugin_declares_no_permissions">This plugin declares no permissions</string>
-    <string name="this_plugin_declares_no_permissions_2">This plugin declares no permissions</string>
     <string name="this_requires_android_8_0_long_press">This requires Android 8.0+; long-press the home screen to add manually</string>
     <string name="time_1x1_bound_plugin_info_name">[%1$s] ✅ 1x1 bound plugin: %2$s</string>
     <string name="time_1x1_widget_updated">[%1$s] ✅ 1x1 widget updated</string>
@@ -2462,7 +2441,6 @@ Continue?</string>
     <string name="title_log_viewer">Runtime logs</string>
     <string name="title_permission_manager">Permission management</string>
     <string name="title_plugin_manage">Plugin management</string>
-    <string name="title_plugin_permission">Plugin permission management</string>
     <string name="title_ui_config">UI Customization</string>
     <string name="title_widget_1x1_config">Configure shortcut</string>
     <string name="toast_failed_to_show">Toast failed to show</string>
@@ -2691,11 +2669,6 @@ Continue?</string>
     <string name="custom_permission_run_command_description">Allows running commands in the built-in plugin runtime</string>
     <string name="global_crash_handler_installed">Global crash handler installed</string>
     <string name="retained_session_webview_cached">WebView session retained for next open</string>
-    <string name="permission_gate_title">Permissions</string>
-    <string name="permission_gate_native_message">This plugin requires the following permissions:</string>
-    <string name="permission_gate_web_message">This plugin needs the following permissions that are not granted yet:</string>
-    <string name="permission_gate_manage">Manage permissions</string>
-    <string name="permission_gate_never_show">Never show again</string>
     <string name="no_web_plugins_manageable">No web plugins to manage</string>
     <string name="only_web_plugins_can_be_managed">Only web plugins can be managed here. Native plugins are controlled by the system.</string>
     <string name="retain_session_single_window_reuse">Retain session on: reusing existing window for this plugin</string>
@@ -2848,4 +2821,135 @@ Continue?</string>
     <string name="files_bak_restore_failed">Could not restore %1$s</string>
     <string name="files_open_archive">Browse archive</string>
     <string name="files_open_archive_hint">Open it from the file list to browse the archive</string>
+
+    <!-- 7.1.0 插件签名 / 信任 -->
+    <string name="plugin_install_unknown_title">Unknown plugin signature</string>
+    <string name="plugin_install_unknown_message">This plugin is signed, but the signing certificate is not in your trust list. Only continue if you trust the source.</string>
+    <string name="plugin_install_unsigned_title">Unsigned plugin</string>
+    <string name="plugin_install_unsigned_message">This package has no signature. It may have been modified or come from an untrusted source. Continue only if you trust it.</string>
+    <string name="plugin_install_signer_changed_title">Plugin signing certificate changed</string>
+    <string name="plugin_install_signer_changed_message">This package is signed with a different certificate than the installed version. A legitimate key rotation can cause this, but it can also mean the package was rebuilt by someone else.</string>
+    <string name="plugin_install_plugin_line">Plugin: %1$s %2$s (%3$s)</string>
+    <string name="plugin_install_downloading_progress">Downloading %1$d%%</string>
+    <string name="plugin_install_installing">Installing...</string>
+    <string name="plugin_install_paused">Paused</string>
+    <string name="plugin_install_pause">Pause download</string>
+    <string name="plugin_install_resume">Resume download</string>
+    <string name="plugin_install_retry">Retry</string>
+    <string name="plugin_install_signature_info">Signing certificate</string>
+    <string name="plugin_install_signer_type">Signature type: %1$s</string>
+    <string name="plugin_install_fingerprint_line">SHA-256: %1$s</string>
+    <string name="plugin_install_subject_line">Subject: %1$s</string>
+    <string name="plugin_install_previous_signer">Previous certificate SHA-256: %1$s</string>
+    <string name="plugin_install_no_signature">This package is not signed.</string>
+    <string name="plugin_install_trust_and_install">Trust this signature and install</string>
+    <string name="plugin_install_install_once">Install once</string>
+    <string name="plugin_install_cancel">Cancel</string>
+    <string name="plugin_install_rejected_invalid">Signature verification failed: %1$s</string>
+    <string name="plugin_install_rejected_unsigned_update">Cannot update a signed plugin with an unsigned package. Sign the new package with the same key.</string>
+
+    <string name="plugin_no_update_url">This plugin does not provide an update address</string>
+    <string name="plugin_trust_title">Plugin trust</string>
+    <string name="plugin_trust_desc">Plugins are trusted by their signing certificate, not by the name written inside the package. Official certificates are built in and locked. Imported keys and certificates can be trusted or revoked here.</string>
+    <string name="plugin_trust_official">Official signing certificates</string>
+    <string name="plugin_trust_official_desc">Built into this build. These entries cannot be removed.</string>
+    <string name="plugin_trust_default_key">Local default signing key</string>
+    <string name="plugin_trust_default_key_desc">Generated on this device when the plugin wizard first needs a key, then reused for every package. It is not shared with other devices.</string>
+    <string name="plugin_trust_custom_keys">Your signing keys</string>
+    <string name="plugin_trust_custom_keys_desc">JKS or PKCS12 keys imported from the wizard or this page. Importing a key marks its certificate as trusted.</string>
+    <string name="plugin_trust_trusted_certs">Imported certificates</string>
+    <string name="plugin_trust_trusted_certs_desc">Public certificates trusted without a private key. Use this to trust a plugin author certificate.</string>
+    <string name="plugin_trust_empty">No entries yet</string>
+    <string name="plugin_trust_locked">Locked</string>
+    <string name="plugin_trust_trusted">Trusted</string>
+    <string name="plugin_trust_untrusted">Not trusted</string>
+    <string name="plugin_trust_export_jks">Export JKS</string>
+    <string name="plugin_trust_import_key">Import JKS</string>
+    <string name="plugin_trust_import_cert">Import certificate</string>
+    <string name="plugin_trust_generate_default">Generate default key</string>
+    <string name="plugin_trust_remove">Remove</string>
+    <string name="plugin_trust_remove_title">Remove signing key?</string>
+    <string name="plugin_trust_remove_message">Plugins signed with this key will become unknown signatures. Installed plugins are not uninstalled.</string>
+    <string name="plugin_trust_removed">Removed</string>
+    <string name="plugin_trust_imported">Signature added to the trust list</string>
+    <string name="plugin_trust_import_failed">Could not import signature: %1$s</string>
+    <string name="plugin_trust_exported">JKS exported</string>
+    <string name="plugin_trust_export_failed">Could not export JKS: %1$s</string>
+    <string name="plugin_trust_invalid_cert">No certificate found in the selected file</string>
+    <string name="plugin_trust_fingerprint">SHA-256 fingerprint</string>
+    <string name="plugin_trust_expand_details">Details</string>
+    <string name="plugin_trust_collapse_details">Details</string>
+    <string name="plugin_trust_created_at">Created %1$s</string>
+    <string name="plugin_trust_valid_until">Valid until %1$s</string>
+    <string name="plugin_trust_never_expires">No expiry</string>
+    <string name="plugin_trust_default_missing">No default key yet</string>
+    <string name="plugin_trust_generated">Default signing key generated</string>
+    <string name="plugin_trust_stat_official">Official</string>
+    <string name="plugin_trust_stat_keys">Keys</string>
+    <string name="plugin_trust_stat_certs">Certificates</string>
+    <string name="plugin_trust_fingerprint_copied">Fingerprint copied</string>
+    <string name="plugin_trust_key_alias">Alias: %1$s</string>
+
+    <string name="wizard_signing_title">Signing key</string>
+    <string name="wizard_signing_desc">The package is signed with JAR v1. Keep using the same key so later updates keep the same identity.</string>
+    <string name="wizard_signing_default">Default key</string>
+    <string name="wizard_signing_custom">Custom key</string>
+    <string name="wizard_signing_default_desc">Generated on this device and reused for every package. Export a backup before changing devices.</string>
+    <string name="wizard_signing_custom_desc">Choose a JKS or PKCS12 file. Imported keys are trusted automatically.</string>
+    <string name="wizard_signing_generating">Preparing signing key...</string>
+    <string name="wizard_signing_unavailable">Signing key is unavailable. Packaging is blocked to avoid an unsigned package.</string>
+    <string name="wizard_signing_required">Signing failed. The unsigned package was removed.</string>
+    <string name="wizard_signing_fingerprint_label">SHA-256 fingerprint</string>
+    <string name="wizard_signing_import_jks">Import JKS</string>
+    <string name="wizard_signing_export_jks">Export default JKS</string>
+    <string name="wizard_signing_no_custom">No custom key imported</string>
+    <string name="wizard_signing_password">Key password</string>
+    <string name="wizard_signing_alias">Alias (optional)</string>
+    <string name="wizard_signing_alias_hint">Leave empty to use the first private key</string>
+    <string name="wizard_signing_export_password">Export password</string>
+    <string name="wizard_signing_export_password_hint">At least 6 characters. You will need it to import the JKS later.</string>
+    <string name="wizard_signing_export_password_confirm">Repeat password</string>
+    <string name="wizard_signing_password_mismatch">Passwords do not match</string>
+    <string name="wizard_signing_confirm">Confirm</string>
+    <string name="wizard_signing_cancel">Cancel</string>
+    <string name="wizard_signing_key_imported">Signing key imported</string>
+    <string name="wizard_signing_key_import_failed">Could not import signing key: %1$s</string>
+    <string name="wizard_signing_export_done">Default JKS exported</string>
+    <string name="wizard_signing_export_failed">Could not export JKS: %1$s</string>
+    <string name="wizard_signing_selected">Selected</string>
+
+    <string name="plugin_signer_official">Official</string>
+    <string name="plugin_signer_default">Default</string>
+    <string name="plugin_signer_custom">Custom</string>
+    <string name="plugin_signer_unknown">Unknown</string>
+    <string name="plugin_signer_unsigned">Unsigned</string>
+
+    <string name="manage_plugin_trust">Plugin trust</string>
+    <string name="manage_plugin_trust_desc">Review official, default, and imported plugin signing certificates</string>
+
+    <!-- Onboarding highlights -->
+    <string name="onboarding_container_title">Container and terminal</string>
+    <string name="onboarding_container_desc">A built-in Proot Debian container and terminal let you run Linux commands without installing Termux.\nYou can also switch to Real Termux and reuse existing containers and packages.</string>
+    <string name="onboarding_container_init_title">Container is installing in the background</string>
+    <string name="onboarding_files_title">File manager</string>
+    <string name="onboarding_files_desc">Single-pane and dual-pane file manager with support for archives, APKs, images, and text files.\nFast scrolling, batch actions, and path jumps are built in.</string>
+    <string name="onboarding_editor_title">Code editor and plugin development</string>
+    <string name="onboarding_editor_desc">Syntax highlighting and a visual plugin wizard for native, Web, and CUI plugins.\nMultiple tabs, search and replace, and large-file paging are included.</string>
+    <string name="onboarding_docs_title">Documentation center</string>
+    <string name="onboarding_docs_desc">Help, plugin development guides, and template notes are all built in.\nRead offline while you build.</string>
+    <string name="onboarding_plugins_title">Plugin repository and management</string>
+    <string name="onboarding_plugins_desc">Install from the plugin repository or import a local TPK.\nSignature checks, integrity checks, permissions, and trust management cover native, Web, and CUI plugins.</string>
+    <string name="onboarding_ready_desc">The main features are ready. Start exploring.\nYou can open docs, trust, and settings from Manage at any time.</string>
+
+    <!-- Real Termux not ready -->
+    <string name="real_termux_builtin_hint">Tip: the built-in Proot container avoids these permission and setup issues. It does not require Real Termux. You can also switch in Manage -> Backend settings.</string>
+    <string name="real_termux_allow_external_apps_guide">Termux has not enabled allow-external-apps:\n1. Open Termux and edit ~/.termux/termux.properties.\n2. Add or uncomment: allow-external-apps=true\n3. Restart Termux and retry in this app.</string>
+    <string name="real_termux_open_app_info">App info</string>
+    <string name="real_termux_exit_plugin">Exit plugin</string>
+    <string name="real_termux_open_termux">Open Termux</string>
+
+    <!-- Plugin trust page -->
+    <string name="plugin_trust_installed_signers">Installed plugin signers</string>
+    <string name="plugin_trust_installed_signers_desc">Certificates used by installed plugins. Trust or revoke them here.</string>
+    <string name="plugin_trust_cert_scope">Trust applies to every plugin signed with the same certificate</string>
 </resources>

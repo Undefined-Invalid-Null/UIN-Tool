@@ -7,6 +7,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.UIN.Tool.log.Logger
+import com.UIN.Tool.plugin.signature.PluginSigningKeys
+import com.UIN.Tool.plugin.signature.PluginTpkSigner
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,7 +82,8 @@ class JavaToDexCompiler(
         projectDir: File,
         outputTpk: File,
         uiType: String = "native",
-        mainClass: String = ""
+        mainClass: String = "",
+        signer: PluginSigningKeys.Identity? = null
     ) {
         Logger.enter(TAG, "compileAndPackage")
         // B-64：zip 遍历/写盘为阻塞 IO，调用方是主线程 rememberCoroutineScope → 原先直接卡 UI
@@ -97,7 +100,7 @@ class JavaToDexCompiler(
         // 如果是 Web 插件，直接打包
         if (uiType == "web") {
             Logger.i(TAG, Str.get(R.string.web_plugin_packaging_tpk_directly))
-            packageTpk(projectDir, outputTpk, uiType, false)
+            packageTpk(projectDir, outputTpk, uiType, false, signer)
             return@withContext
         }
 
@@ -128,7 +131,8 @@ class JavaToDexCompiler(
         projectDir: File,
         outputTpk: File,
         uiType: String = "native",
-        hasDex: Boolean = false
+        hasDex: Boolean = false,
+        signer: PluginSigningKeys.Identity? = null
     ): Boolean {
         Logger.enter(TAG, "packageTpk")
 
@@ -218,6 +222,20 @@ class JavaToDexCompiler(
                     addFileToZip(zos, readmeFile, "README.md")
                     Logger.d(TAG, "  ✅ README.md (${readmeFile.length()} bytes)")
                 }
+            }
+
+            // 6. JAR v1 签名：打包和签名在同一次 IO 里完成，避免出现「界面显示已打包、
+            //    实际产物还没签名」的窗口。签名失败直接删产物，不把未签名包留在 TPK_DIR。
+            if (signer == null) {
+                Logger.w(TAG, "no plugin signing key configured, tpk will be unsigned")
+            } else if (!PluginTpkSigner.sign(outputTpk, signer)) {
+                Logger.e(TAG, "failed to sign tpk, removing unsigned output")
+                outputTpk.delete()
+                mainHandler.post {
+                    onError?.invoke(Str.get(R.string.wizard_signing_required))
+                }
+                Logger.exit(TAG, "packageTpk", System.currentTimeMillis())
+                return@withContext false
             }
 
             Logger.success(TAG, Str.get(R.string.tpk_packaged_outputtpk_absolutepath_, outputTpk.absolutePath, outputTpk.length() / 1024))

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.UIN.Tool.R
 import com.UIN.Tool.ui.components.unified.UnifiedCard
 import com.UIN.Tool.ui.components.unified.UnifiedCaptionText
+import com.UIN.Tool.ui.components.unified.UnifiedDialogTextButton
 import com.UIN.Tool.ui.components.unified.UnifiedLinearProgressIndicator
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.utils.Str
@@ -176,10 +176,10 @@ fun LongTaskHost() {
                     horizontalArrangement = Arrangement.End
                 ) {
                     when {
-                        t.error != null || t.done -> TextButton(onClick = { LongTaskRegistry.dismiss() }) {
+                        t.error != null || t.done -> UnifiedDialogTextButton(onClick = { LongTaskRegistry.dismiss() }) {
                             Text(Str.get(R.string.close))
                         }
-                        t.cancellable && t.onCancel != null -> TextButton(onClick = { t.onCancel.invoke() }) {
+                        t.cancellable && t.onCancel != null -> UnifiedDialogTextButton(onClick = { t.onCancel.invoke() }) {
                             Text(Str.get(R.string.cancel))
                         }
                     }

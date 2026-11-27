@@ -4,345 +4,369 @@
     <meta charset="UTF-8">
     <!-- C-13：禁止加载远程脚本（远程代码可拿到全部 UINPlugin 桥方法） -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob: http: https:; font-src 'self' data: https:; connect-src http: https: ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover">
     <meta name="theme-color" content="#37474F">
-    <title>{{PLUGIN_NAME}} - 测试面板</title>
+    <title>{{PLUGIN_NAME}}</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div class="app-container">
-        <!-- 头部 -->
-        <div class="header">
-            <div class="header-icon">🧪</div>
-            <h1>{{PLUGIN_NAME}}</h1>
-            <p class="subtitle">WebView 插件功能测试面板</p>
-            <div class="badge">v{{PLUGIN_VERSION}}</div>
+<div class="uin-app">
+
+    <!-- ============================== 页头 ============================== -->
+    <header class="uin-header">
+        <div class="uin-header-icon">🧩</div>
+        <div class="uin-grow">
+            <div class="uin-header-title">{{PLUGIN_NAME}}</div>
+            <div class="uin-header-sub">{{PLUGIN_DESCRIPTION}}</div>
         </div>
-        
-        <!-- 标签页导航 -->
-        <div class="tabs">
-            <button class="tab-btn active" data-tab="basic">基础</button>
-            <button class="tab-btn" data-tab="info">信息</button>
-            <button class="tab-btn" data-tab="storage">存储</button>
-            <button class="tab-btn" data-tab="network">网络</button>
-            <button class="tab-btn" data-tab="sensor">传感器</button>
-            <button class="tab-btn" data-tab="system">系统</button>
+        <span class="uin-badge uin-badge-info" id="modeBadge">加载中</span>
+    </header>
+
+    <!-- ============================== 标签页 ============================== -->
+    <nav class="uin-tabs" id="tabs">
+        <button class="uin-tab active" data-tab="overview">概览</button>
+        <button class="uin-tab" data-tab="controls">控件</button>
+        <button class="uin-tab" data-tab="data">文件</button>
+        <button class="uin-tab" data-tab="network">网络</button>
+        <button class="uin-tab" data-tab="device">设备</button>
+        <button class="uin-tab" data-tab="log">日志</button>
+    </nav>
+
+    <!-- ============================== 概览 ============================== -->
+    <section class="uin-pane active" id="pane-overview">
+        <div class="uin-alert uin-alert-info" id="openDataHint">
+            正在检查打开方式…
         </div>
-        
-        <!-- 标签页内容 -->
-        <div class="tab-content">
-            <!-- ==================== 基础功能标签页 ==================== -->
-            <div id="tab-basic" class="tab-pane active">
-                <div class="card">
-                    <h3>📢 提示功能</h3>
-                    <div class="button-group">
-                        <button class="btn btn-primary" onclick="testToast()">短提示</button>
-                        <button class="btn btn-primary" onclick="testLongToast()">长提示</button>
-                        <button class="btn btn-secondary" onclick="testAlert()">弹窗</button>
-                        <button class="btn btn-secondary" onclick="testConfirm()">确认框</button>
-                    </div>
-                </div>
-                
-                <div class="card">
-                    <h3>📋 剪贴板功能</h3>
-                    <div class="input-group">
-                        <input type="text" id="copyText" placeholder="输入要复制的文字" class="input" value="Hello from Web Plugin!">
-                        <button class="btn btn-primary" onclick="testCopy()">复制</button>
-                    </div>
-                    <div class="input-group">
-                        <button class="btn btn-secondary" onclick="testPaste()">粘贴</button>
-                        <input type="text" id="pasteResult" placeholder="粘贴结果显示" class="input" readonly>
-                    </div>
-                </div>
-                
-                <div class="card">
-                    <h3>📱 设备功能</h3>
-                    <div class="button-group">
-                        <button class="btn btn-secondary" onclick="testVibrate()">震动 (100ms)</button>
-                        <button class="btn btn-secondary" onclick="testVibrateLong()">震动 (500ms)</button>
-                        <button class="btn btn-info" onclick="testShare()">分享</button>
-                    </div>
-                </div>
-                
-                <div class="card">
-                    <h3>🔗 链接功能</h3>
-                    <div class="input-group">
-                        <input type="text" id="urlInput" placeholder="输入网址" class="input" value="https://www.baidu.com">
-                        <button class="btn btn-primary" onclick="testOpenUrl()">打开链接</button>
-                    </div>
-                </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">👋 两种打开方式</div>
+            <div class="uin-card-desc">
+                插件既可以在插件列表里直接点开，也可以从文件管理器把文件交给它。
+                直接打开时没有任何文件，界面必须照常可用。
             </div>
-            
-            <!-- ==================== 信息获取标签页 ==================== -->
-            <div id="tab-info" class="tab-pane">
-                <div class="card">
-                    <h3>📦 插件信息</h3>
-                    <div class="info-grid">
-                        <div class="info-item">
-                            <span class="info-label">名称：</span>
-                            <span class="info-value" id="info-name">{{PLUGIN_NAME}}</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">ID：</span>
-                            <span class="info-value mono" id="info-id">{{PLUGIN_ID}}</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">版本：</span>
-                            <span class="info-value" id="info-version">{{PLUGIN_VERSION}}</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">作者：</span>
-                            <span class="info-value" id="info-author">{{PLUGIN_AUTHOR}}</span>
-                        </div>
-                    </div>
-                    <button class="btn btn-info" onclick="testGetPluginInfo()">获取完整插件信息</button>
-                    <div id="pluginInfoResult" class="result-box"></div>
-                </div>
-                
-                <div class="card">
-                    <h3>📱 设备信息</h3>
-                    <div class="info-grid" id="device-info">
-                        <div class="info-item">
-                            <span class="info-label">品牌：</span>
-                            <span class="info-value" id="device-brand">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">型号：</span>
-                            <span class="info-value" id="device-model">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">Android：</span>
-                            <span class="info-value" id="device-android">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">API：</span>
-                            <span class="info-value" id="device-api">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">屏幕：</span>
-                            <span class="info-value" id="device-screen">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">密度：</span>
-                            <span class="info-value" id="device-density">-</span>
-                        </div>
-                    </div>
-                    <button class="btn btn-info" onclick="testGetDeviceInfo()">刷新设备信息</button>
-                </div>
-                
-                <div class="card">
-                    <h3>🌐 网络信息</h3>
-                    <div class="info-grid">
-                        <div class="info-item">
-                            <span class="info-label">网络状态：</span>
-                            <span class="info-value" id="network-status">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">网络类型：</span>
-                            <span class="info-value" id="network-type">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">WiFi：</span>
-                            <span class="info-value" id="network-wifi">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">移动网络：</span>
-                            <span class="info-value" id="network-mobile">-</span>
-                        </div>
-                    </div>
-                    <button class="btn btn-info" onclick="testGetNetworkInfo()">刷新网络状态</button>
-                </div>
-                
-                <div class="card">
-                    <h3>⏰ 时间信息</h3>
-                    <div class="info-item">
-                        <span class="info-label">当前时间：</span>
-                        <span class="info-value mono" id="current-time">-</span>
-                    </div>
-                    <button class="btn btn-secondary" onclick="testGetTime()">刷新时间</button>
-                </div>
-                
-                <div class="card">
-                    <h3>🔧 应用信息</h3>
-                    <div class="info-item">
-                        <span class="info-label">宿主版本：</span>
-                        <span class="info-value mono" id="app-version">-</span>
-                    </div>
-                    <button class="btn btn-secondary" onclick="testGetAppVersion()">获取宿主版本</button>
-                </div>
-            </div>
-            
-            <!-- ==================== 存储功能标签页 ==================== -->
-            <div id="tab-storage" class="tab-pane">
-                <div class="card">
-                    <h3>💾 SharedPreferences 存储</h3>
-                    <div class="input-group">
-                        <input type="text" id="storageKey" placeholder="键名" class="input">
-                        <input type="text" id="storageValue" placeholder="值" class="input">
-                        <button class="btn btn-primary" onclick="testSetStorage()">保存</button>
-                    </div>
-                    <div class="input-group">
-                        <input type="text" id="storageGetKey" placeholder="键名" class="input">
-                        <button class="btn btn-secondary" onclick="testGetStorage()">读取</button>
-                        <span id="storageResult" class="result-text"></span>
-                    </div>
-                    <div class="button-group">
-                        <button class="btn btn-danger" onclick="testRemoveStorage()">删除当前键</button>
-                        <button class="btn btn-warning" onclick="testClearStorage()">清空所有</button>
+            <div class="uin-list">
+                <div class="uin-list-item">
+                    <div class="uin-avatar">直</div>
+                    <div class="uin-grow">
+                        <div class="uin-list-title">直接打开</div>
+                        <div class="uin-list-sub">没有 filePath，做一个正常的工具首页</div>
                     </div>
                 </div>
-                
-                <div class="card">
-                    <h3>📁 文件系统操作</h3>
-                    <div class="input-group">
-                        <input type="text" id="fileName" placeholder="文件名" class="input" value="test.txt">
-                        <textarea id="fileContent" placeholder="文件内容" class="textarea" rows="3">这是一个测试文件内容。
-可以通过文件系统 API 读写。
-支持中文和特殊字符！</textarea>
-                        <button class="btn btn-primary" onclick="testWriteFile()">写入文件</button>
-                        <button class="btn btn-secondary" onclick="testReadFile()">读取文件</button>
-                        <button class="btn btn-danger" onclick="testDeleteFile()">删除文件</button>
-                    </div>
-                    <div class="input-group">
-                        <button class="btn btn-info" onclick="testListFiles()">列出所有文件</button>
-                        <select id="fileList" class="file-list" size="4" onchange="loadSelectedFile()">
-                            <option>-- 点击列出文件 --</option>
-                        </select>
-                    </div>
-                    <div id="fileResult" class="result-box"></div>
-                </div>
-                
-                <div class="card">
-                    <h3>📂 插件目录</h3>
-                    <button class="btn btn-info" onclick="testGetPluginDir()">获取插件目录</button>
-                    <div id="pluginDirResult" class="result-box"></div>
-                </div>
-            </div>
-            
-            <!-- ==================== 网络请求标签页 ==================== -->
-            <div id="tab-network" class="tab-pane">
-                <div class="card">
-                    <h3>🌐 HTTP GET 请求</h3>
-                    <div class="input-group">
-                        <input type="text" id="getUrl" placeholder="GET URL" class="input" value="https://api.github.com/orgs/UIN-Tool-Plugins/repos">
-                        <button class="btn btn-primary" onclick="testHttpGet()">发送 GET</button>
-                    </div>
-                    <div id="getResult" class="result-box result-scrollable"></div>
-                </div>
-                
-                <div class="card">
-                    <h3>📤 HTTP POST 请求</h3>
-                    <div class="input-group">
-                        <input type="text" id="postUrl" placeholder="POST URL" class="input" value="https://httpbin.org/post">
-                        <textarea id="postData" placeholder='{"key": "value"}' class="textarea" rows="3">{"test": "Hello World", "timestamp": "{{TIMESTAMP}}"}</textarea>
-                        <button class="btn btn-primary" onclick="testHttpPost()">发送 POST</button>
-                    </div>
-                    <div id="postResult" class="result-box result-scrollable"></div>
-                </div>
-                
-                <div class="card">
-                    <h3>📡 API 测试</h3>
-                    <div class="button-group">
-                        <button class="btn btn-secondary" onclick="testGitHubAPI()">测试 GitHub API</button>
-                        <button class="btn btn-secondary" onclick="testHttpBin()">测试 HttpBin</button>
-                        <button class="btn btn-secondary" onclick="testIPAPI()">获取 IP 地址</button>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- ==================== 传感器标签页 ==================== -->
-            <div id="tab-sensor" class="tab-pane">
-                <div class="card">
-                    <h3>📡 传感器状态</h3>
-                    <div class="info-grid" id="sensor-status">
-                        <div class="info-item">
-                            <span class="info-label">可用传感器：</span>
-                            <span class="info-value" id="available-sensors">-</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">当前传感器：</span>
-                            <span class="info-value" id="current-sensor">未启动</span>
-                        </div>
-                    </div>
-                    <button class="btn btn-info" onclick="testGetAvailableSensors()">检测可用传感器</button>
-                </div>
-                
-                <div class="card">
-                    <h3>🎯 传感器控制</h3>
-                    <div class="sensor-grid">
-                        <button class="sensor-btn" data-sensor="accelerometer" onclick="startSensor('accelerometer')">📊 加速度计</button>
-                        <button class="sensor-btn" data-sensor="gyroscope" onclick="startSensor('gyroscope')">🔄 陀螺仪</button>
-                        <button class="sensor-btn" data-sensor="magnetic" onclick="startSensor('magnetic')">🧲 磁场计</button>
-                        <button class="sensor-btn" data-sensor="light" onclick="startSensor('light')">💡 光线传感器</button>
-                        <button class="sensor-btn" data-sensor="proximity" onclick="startSensor('proximity')">📏 接近传感器</button>
-                        <button class="sensor-btn" data-sensor="pressure" onclick="startSensor('pressure')">📊 压力传感器</button>
-                        <button class="sensor-btn-danger" onclick="stopAllSensors()">⏹️ 停止所有</button>
-                    </div>
-                </div>
-                
-                <div class="card">
-                    <h3>📊 实时数据</h3>
-                    <div id="sensorData" class="sensor-data-box">
-                        <div class="sensor-placeholder">点击上方按钮启动传感器</div>
-                    </div>
-                </div>
-            </div>
-            
-            <!-- ==================== 系统功能标签页 ==================== -->
-            <div id="tab-system" class="tab-pane">
-                <div class="card">
-                    <h3>⚙️ 系统设置</h3>
-                    <div class="button-group">
-                        <button class="btn btn-secondary" onclick="testOpenSettings()">打开系统设置</button>
-                        <button class="btn btn-secondary" onclick="testOpenAppSettings()">打开应用设置</button>
-                    </div>
-                </div>
-                
-                <div class="card">
-                    <h3>🖥️ 界面控制</h3>
-                    <div class="button-group">
-                        <button class="btn btn-secondary" onclick="testSetTitle()">修改标题</button>
-                        <button class="btn btn-secondary" onclick="testResetTitle()">重置标题</button>
-                        <button class="btn btn-secondary" onclick="testSetFullscreen()">全屏模式</button>
-                        <button class="btn btn-secondary" onclick="testExitFullscreen()">退出全屏</button>
-                    </div>
-                </div>
-                
-                <div class="card">
-                    <h3>📊 控制台日志</h3>
-                    <div class="log-container" id="logContainer">
-                        <div class="log-entry system">📱 Web 插件测试面板已启动</div>
-                        <div class="log-entry system">🎨 版本：{{PLUGIN_VERSION}}</div>
-                        <div class="log-entry system">📦 插件ID：{{PLUGIN_ID}}</div>
-                        <div class="log-entry system">✅ 所有功能已就绪</div>
-                    </div>
-                    <div class="button-group">
-                        <button class="btn btn-warning" onclick="clearLog()">清空日志</button>
-                        <button class="btn btn-info" onclick="testConsoleLog()">测试控制台输出</button>
-                    </div>
-                </div>
-                
-                <div class="card">
-                    <h3>🧪 测试区域</h3>
-                    <div class="info-item">
-                        <span class="info-label">测试计数器：</span>
-                        <span class="info-value" id="counter">0</span>
-                    </div>
-                    <div class="button-group">
-                        <button class="btn btn-secondary" onclick="incrementCounter()">+1</button>
-                        <button class="btn btn-secondary" onclick="resetCounter()">重置</button>
-                        <button class="btn btn-danger" onclick="testClose()">关闭插件</button>
+                <div class="uin-list-item">
+                    <div class="uin-avatar">文</div>
+                    <div class="uin-grow">
+                        <div class="uin-list-title">从文件管理器打开</div>
+                        <div class="uin-list-sub">通过 getOpenData() 读取文件路径并处理</div>
                     </div>
                 </div>
             </div>
         </div>
-        
-        <!-- 底部状态栏 -->
-        <div class="footer">
-            <span>UIN Tool WebView 测试面板 | 支持网络请求 · 文件系统 · 传感器</span>
+
+        <div class="uin-card">
+            <div class="uin-card-title">⚡ 快捷操作</div>
+            <div class="uin-row uin-wrap">
+                <button class="uin-btn uin-btn-primary" onclick="demoToast()">短提示</button>
+                <button class="uin-btn uin-btn-secondary" onclick="demoAlert()">弹窗</button>
+                <button class="uin-btn uin-btn-secondary" onclick="demoConfirm()">确认框</button>
+                <button class="uin-btn uin-btn-ghost" onclick="demoLoading()">加载 1.2 秒</button>
+            </div>
         </div>
-    </div>
-    
-    <script src="script.js"></script>
+
+        <div class="uin-card">
+            <div class="uin-card-title">✅ 处理完成</div>
+            <div class="uin-card-desc">
+                处理完文件后调用 <code>UINPlugin.finish()</code>，宿主会刷新文件列表并把
+                <code>focus</code> 指向的文件滚进视野。不调用也会刷新。
+            </div>
+            <div class="uin-field">
+                <label class="uin-label" for="finishMessage">提示文字（可选）</label>
+                <input class="uin-input" id="finishMessage" maxlength="200" placeholder="例如：已处理 12 个文件">
+            </div>
+            <div class="uin-row uin-wrap">
+                <button class="uin-btn uin-btn-primary" onclick="finishAndClose()">完成并返回</button>
+                <button class="uin-btn uin-btn-ghost" onclick="finishOnly()">只发送回执</button>
+            </div>
+            <div class="uin-help" style="margin-top:8px">
+                回执只是建议：宿主不会因为 focus 自动打开任何文件。
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================== 控件 ============================== -->
+    <section class="uin-pane" id="pane-controls">
+
+        <div class="uin-card">
+            <div class="uin-card-title">🔘 按钮</div>
+            <div class="uin-row uin-wrap">
+                <button class="uin-btn uin-btn-primary">主要</button>
+                <button class="uin-btn uin-btn-secondary">次要</button>
+                <button class="uin-btn uin-btn-ghost">描边</button>
+                <button class="uin-btn uin-btn-success">成功</button>
+                <button class="uin-btn uin-btn-danger">危险</button>
+                <button class="uin-btn uin-btn-secondary" disabled>禁用</button>
+            </div>
+            <div class="uin-divider"></div>
+            <div class="uin-row uin-wrap">
+                <button class="uin-btn uin-btn-primary uin-btn-sm">小号按钮</button>
+                <button class="uin-btn uin-btn-primary uin-btn-block" style="margin-top:8px">整行按钮</button>
+            </div>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">✏️ 输入</div>
+            <div class="uin-field">
+                <label class="uin-label" for="ctlText">单行文本</label>
+                <input class="uin-input" id="ctlText" placeholder="输入点什么" oninput="onTextChange(this.value)">
+            </div>
+            <div class="uin-field">
+                <label class="uin-label" for="ctlPassword">密码</label>
+                <input class="uin-input" id="ctlPassword" type="password" placeholder="••••••">
+            </div>
+            <div class="uin-field">
+                <label class="uin-label" for="ctlNumber">数字</label>
+                <input class="uin-input" id="ctlNumber" type="number" value="1" min="0" max="99">
+            </div>
+            <div class="uin-field">
+                <label class="uin-label" for="ctlSelect">下拉选择</label>
+                <select class="uin-select" id="ctlSelect" onchange="onSelectChange(this.value)">
+                    <option value="a">选项 A</option>
+                    <option value="b">选项 B</option>
+                    <option value="c">选项 C</option>
+                </select>
+            </div>
+            <div class="uin-field">
+                <label class="uin-label" for="ctlTextarea">多行文本</label>
+                <textarea class="uin-textarea" id="ctlTextarea" placeholder="可以换行…"></textarea>
+            </div>
+            <div class="uin-result" id="controlResult"></div>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">🎚️ 选择与开关</div>
+            <div class="uin-row-between" style="margin-bottom:12px">
+                <span class="uin-label">开关</span>
+                <label class="uin-switch">
+                    <input type="checkbox" id="ctlSwitch" onchange="onSwitchChange(this.checked)">
+                    <span class="uin-switch-track"></span>
+                </label>
+            </div>
+            <div class="uin-row-between" style="margin-bottom:12px">
+                <span class="uin-label">复选</span>
+                <label class="uin-check"><input type="checkbox" onchange="onCheckChange('A', this.checked)"> A</label>
+                <label class="uin-check"><input type="checkbox" onchange="onCheckChange('B', this.checked)"> B</label>
+            </div>
+            <div class="uin-row uin-wrap" style="margin-bottom:12px">
+                <span class="uin-label">单选</span>
+                <label class="uin-check"><input type="radio" name="ctlRadio" value="1" checked onchange="onRadioChange(this.value)"> 一</label>
+                <label class="uin-check"><input type="radio" name="ctlRadio" value="2" onchange="onRadioChange(this.value)"> 二</label>
+            </div>
+            <div class="uin-field">
+                <label class="uin-label" for="ctlRange">滑杆：<span id="rangeValue">40</span>%</label>
+                <input class="uin-range" id="ctlRange" type="range" min="0" max="100" value="40" oninput="onRangeChange(this.value)">
+                <div class="uin-progress"><div class="uin-progress-bar" id="rangeBar" style="width:40%"></div></div>
+            </div>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">🏷️ 标签与分段</div>
+            <div class="uin-row uin-wrap" style="margin-bottom:12px">
+                <span class="uin-badge">默认</span>
+                <span class="uin-badge uin-badge-success">成功</span>
+                <span class="uin-badge uin-badge-warning">警告</span>
+                <span class="uin-badge uin-badge-error">错误</span>
+                <span class="uin-badge uin-badge-info">信息</span>
+            </div>
+            <div class="uin-chip-row" id="chipRow" style="margin-bottom:12px">
+                <span class="uin-chip active" onclick="toggleChip(this)">全部</span>
+                <span class="uin-chip" onclick="toggleChip(this)">文本</span>
+                <span class="uin-chip" onclick="toggleChip(this)">图片</span>
+                <span class="uin-chip" onclick="toggleChip(this)">压缩包</span>
+            </div>
+            <div class="uin-seg" id="segRow">
+                <button class="active" onclick="selectSeg(this)">日</button>
+                <button onclick="selectSeg(this)">周</button>
+                <button onclick="selectSeg(this)">月</button>
+            </div>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">📊 进度与状态</div>
+            <div class="uin-field">
+                <div class="uin-row-between">
+                    <span class="uin-label">进度</span>
+                    <span class="uin-badge uin-badge-info" id="progressLabel">0%</span>
+                </div>
+                <div class="uin-progress"><div class="uin-progress-bar" id="demoProgress"></div></div>
+            </div>
+            <div class="uin-row" style="margin-bottom:12px">
+                <span class="uin-spinner"></span>
+                <span class="uin-help">加载中（纯 CSS，无图片资源）</span>
+            </div>
+            <button class="uin-btn uin-btn-secondary uin-btn-sm" onclick="runProgress()">跑一次进度</button>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">📋 列表</div>
+            <div class="uin-list">
+                <div class="uin-list-item">
+                    <div class="uin-avatar">A</div>
+                    <div class="uin-grow">
+                        <div class="uin-list-title">列表项标题</div>
+                        <div class="uin-list-sub">副标题说明文字</div>
+                    </div>
+                    <span class="uin-badge uin-badge-success">完成</span>
+                </div>
+                <div class="uin-list-item">
+                    <div class="uin-avatar">B</div>
+                    <div class="uin-grow">
+                        <div class="uin-list-title">第二项</div>
+                        <div class="uin-list-sub">右侧可放操作按钮</div>
+                    </div>
+                    <button class="uin-btn uin-btn-ghost uin-btn-sm">操作</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">🪗 折叠面板</div>
+            <div class="uin-accordion" onclick="toggleAccordion(this)">
+                <div class="uin-accordion-head">
+                    <span>点我展开</span>
+                    <span class="uin-accordion-arrow">▾</span>
+                </div>
+                <div class="uin-accordion-body">
+                    折叠内容。适合放次要说明、高级选项或调试信息。
+                </div>
+            </div>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">🫥 空状态</div>
+            <div class="uin-empty">
+                <div class="uin-empty-icon">📭</div>
+                这里还没有内容
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================== 文件 ============================== -->
+    <section class="uin-pane" id="pane-data">
+        <div class="uin-card">
+            <div class="uin-card-title">📂 本次投递的文件</div>
+            <div class="uin-card-desc">
+                从文件管理器打开时，投递数据里有 <code>filePath</code>。直接打开时这里是空的。
+            </div>
+            <div class="uin-result" id="openDataResult">（无投递数据）</div>
+            <div class="uin-row uin-wrap" style="margin-top:12px">
+                <button class="uin-btn uin-btn-primary" onclick="loadOpenFile()">读取前 2000 字</button>
+                <button class="uin-btn uin-btn-ghost" onclick="focusOpenFile()">完成后定位它</button>
+            </div>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">💾 插件数据目录</div>
+            <div class="uin-field">
+                <label class="uin-label" for="fileName">文件名（相对 data/）</label>
+                <input class="uin-input" id="fileName" value="demo.txt">
+            </div>
+            <div class="uin-field">
+                <label class="uin-label" for="fileContent">内容</label>
+                <textarea class="uin-textarea" id="fileContent">Hello from UIN Tool plugin.</textarea>
+            </div>
+            <div class="uin-row uin-wrap">
+                <button class="uin-btn uin-btn-primary" onclick="writeDemoFile()">写入</button>
+                <button class="uin-btn uin-btn-secondary" onclick="readDemoFile()">读取</button>
+                <button class="uin-btn uin-btn-ghost" onclick="listDemoFiles()">列出</button>
+            </div>
+            <div class="uin-result" id="fileResult"></div>
+        </div>
+
+        <div class="uin-card">
+            <div class="uin-card-title">💾 共享存储与数据目录</div>
+            <div class="uin-row-between" style="margin-bottom:12px">
+                <span class="uin-label">存储能力</span>
+                <span class="uin-badge" id="storageBadge">检查中</span>
+            </div>
+            <div class="uin-help">
+                读写文件不再需要声明权限。绝对路径可直接使用
+                <code>/storage/emulated/0</code>；相对路径仍落在插件自己的 data/ 目录。
+            </div>
+            <div class="uin-result" id="storageResult"></div>
+            <div class="uin-row" style="margin-top:12px">
+                <button class="uin-btn uin-btn-secondary uin-btn-sm" onclick="showDataDir()">查看数据目录</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================== 网络 ============================== -->
+    <section class="uin-pane" id="pane-network">
+        <div class="uin-card">
+            <div class="uin-card-title">🌐 网络状态</div>
+            <div class="uin-result" id="networkResult">-</div>
+            <button class="uin-btn uin-btn-secondary uin-btn-sm" style="margin-top:12px" onclick="refreshNetwork()">刷新</button>
+        </div>
+        <div class="uin-card">
+            <div class="uin-card-title">📡 请求示例</div>
+            <div class="uin-field">
+                <label class="uin-label" for="httpUrl">URL</label>
+                <input class="uin-input" id="httpUrl" value="https://httpbin.org/get">
+            </div>
+            <div class="uin-row uin-wrap">
+                <button class="uin-btn uin-btn-primary" onclick="httpDemo()">GET</button>
+                <button class="uin-btn uin-btn-ghost" onclick="pingDemo()">Ping</button>
+            </div>
+            <div class="uin-result" id="httpResult"></div>
+        </div>
+        <div class="uin-card" id="backendCard">
+            <div class="uin-card-title">🧠 后端</div>
+            <div class="uin-result" id="backendResult">未配置后端</div>
+            <button class="uin-btn uin-btn-secondary uin-btn-sm" style="margin-top:12px" onclick="refreshBackend()">刷新状态</button>
+        </div>
+    </section>
+
+    <!-- ============================== 设备 ============================== -->
+    <section class="uin-pane" id="pane-device">
+        <div class="uin-card">
+            <div class="uin-card-title">📱 设备信息</div>
+            <div class="uin-list" id="deviceList"></div>
+        </div>
+        <div class="uin-card">
+            <div class="uin-card-title">🔧 系统能力</div>
+            <div class="uin-row uin-wrap">
+                <button class="uin-btn uin-btn-secondary" onclick="demoVibrate()">震动</button>
+                <button class="uin-btn uin-btn-secondary" onclick="demoCopy()">复制</button>
+                <button class="uin-btn uin-btn-secondary" onclick="demoPaste()">粘贴</button>
+                <button class="uin-btn uin-btn-secondary" onclick="demoShare()">分享</button>
+            </div>
+            <div class="uin-result" id="deviceResult"></div>
+        </div>
+        <div class="uin-card">
+            <div class="uin-card-title">🎨 主题</div>
+            <div class="uin-row-between">
+                <span class="uin-label">宿主深色模式</span>
+                <span class="uin-badge" id="themeBadge">-</span>
+            </div>
+            <div class="uin-help" style="margin-top:8px">
+                颜色取自宿主注入的 <code>--uin-*</code> 变量，切换主题时插件跟着变。
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================== 日志 ============================== -->
+    <section class="uin-pane" id="pane-log">
+        <div class="uin-card">
+            <div class="uin-row-between" style="margin-bottom:12px">
+                <div class="uin-card-title" style="margin:0">🧾 运行日志</div>
+                <button class="uin-btn uin-btn-ghost uin-btn-sm" onclick="clearLog()">清空</button>
+            </div>
+            <div class="uin-log" id="logList"></div>
+        </div>
+    </section>
+
+</div>
+
+<button class="uin-fab" title="写一条日志" onclick="demoLog()">＋</button>
+
+<script src="script.js"></script>
 </body>
 </html>

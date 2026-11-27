@@ -212,7 +212,8 @@ class BackupRepositoryImpl(
                 // G-03：oldDir 保留到后续步骤全部成功后再清理，中途异常才有东西可回滚
 
                 progress(Str.get(R.string.refreshing_plugin_list))
-                pluginManager.refreshPlugins()
+                // P0-3：共享目录被整份替换后，私有镜像必须跟着重建，指纹也要重写。
+                pluginManager.syncPluginBundlesAfterRestore()
 
                 progress(Str.get(R.string.cleaning_up_temporary_files))
                 fileManager.deleteRecursively(tempDir)

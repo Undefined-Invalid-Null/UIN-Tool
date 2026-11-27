@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Bundle
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -101,7 +102,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.UIN.Tool.R
 import com.UIN.Tool.constants.AppConstants as Constants
 import com.UIN.Tool.domain.model.PluginInfo
+import com.UIN.Tool.plugin.PluginHostActivity
 import com.UIN.Tool.plugin.PluginManager
+import com.UIN.Tool.plugin.PluginResultBus
+import com.UIN.Tool.plugin.PluginSession
 import com.UIN.Tool.ui.components.unified.AppToastHost
 import com.UIN.Tool.ui.components.unified.ButtonVariant
 import com.UIN.Tool.ui.components.unified.ManageTopAppBar
@@ -162,6 +166,94 @@ fun FilesScreen(
     // 两处各持一份会各说各话：这边「拿起」了那边没有粘贴键、一边跑进度另一边把通知收掉。
     val vm: FileManageViewModel = FileManageViewModel.shared()
     val state by vm.state.collectAsState()
+
+    // ==================== 插件回执（B1）====================
+    // 插件退出时回传 { refresh, focus, message }（见 PluginSession）。回执走进程内总线
+    // （PluginResultBus）：PluginHostActivity 是 documentLaunchMode="always"（每次启动独立
+    // 任务），ActivityResult 拿不到跨任务结果。插件不调 finish() 也有 refresh=true 的兜底。
+    val pluginResultContext = LocalContext.current
+    val pluginLifecycleOwner = LocalLifecycleOwner.current
+    var pendingPluginToken by remember { mutableStateOf<String?>(null) }
+    // 10.txt 第 3 条：插件回执里的 message 以前在文件页仍处于暂停态时就调 AppToast，
+    // Snackbar 会在用户回来之前自动超时消失 —— 表现就是「只有定位，没有提示」。
+    // 这里先存起来，等文件页真正 RESUMED 再显示。
+    var pendingPluginToast by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    // 回执整份延后处理：暂停期间先刷新/跳转，回到前台时自动刷新又会把定位清掉。
+    // 存下 payload，等 RESUMED 一次性刷新 + 定位 + 提示，顺序才对。
+    var pendingPluginResult by remember { mutableStateOf<Bundle?>(null) }
+
+    fun showPluginMessage(text: String, success: Boolean) {
+        if (pluginLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            if (success) AppToast.success(pluginResultContext, text)
+            else AppToast.info(pluginResultContext, text)
+        } else {
+            pendingPluginToast = text to success
+        }
+    }
+
+    fun applyPluginResult(payload: Bundle) {
+        val side = vm.state.value.active
+        if (payload.getBoolean(PluginSession.KEY_REFRESH, true)) {
+            vm.refresh(side)
+        }
+        val message = payload.getString(PluginSession.KEY_MESSAGE)
+        val focus = payload.getString(PluginSession.KEY_FOCUS)?.trimEnd('/')
+        val cwd = vm.state.value[side].cwd.trimEnd('/')
+        val focusParent = focus?.substringBeforeLast('/') ?: ""
+        // 10.txt 第 3 条：插件只给了 focus、没给 message 时也要有提示 ——
+        // 否则「定位到了」和「什么都没发生」在观感上是一样的。
+        fun messageOrLocated(): String? {
+            if (!message.isNullOrBlank()) return message
+            val name = focus?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: return null
+            return Str.get(R.string.files_located_status, name)
+        }
+        // 焦点只滚动/高亮，绝不自动打开。
+        // - 产物就在当前目录：直接高亮；
+        // - 产物在当前目录的子目录里（压缩/解压默认落在产物目录）：走进去再高亮，
+        //   否则用户只看到一条「已保存到…」的提示，等于没定位；
+        // - 完全不在当前窗格：只提示，不强行跳转。
+        when {
+            focus == null -> {
+                if (!message.isNullOrBlank()) {
+                    showPluginMessage(message, true)
+                } else if (payload.getBoolean(PluginSession.KEY_EXPLICIT, false)) {
+                    // 10.txt 第 3 条：插件主动发了回执，但既没有 focus 也没有 message。
+                    // 什么都不提示会让「发送回执」看起来没生效，这里补一句完成提示；
+                    // 宿主兜底刷新（插件没调 finish）不带 explicit 标记，不会打扰用户。
+                    showPluginMessage(Str.get(R.string.files_plugin_receipt_done), true)
+                }
+            }
+            focusParent == cwd -> {
+                vm.highlightFromSearch(side, focus)
+                messageOrLocated()?.let { showPluginMessage(it, true) }
+            }
+            focusParent.isNotEmpty() && focus.startsWith(if (cwd.isEmpty()) "/" else "$cwd/") -> {
+                // navigateTo 会把 highlightPath 清空，必须先跳再高亮。
+                vm.navigateTo(side, focusParent)
+                vm.highlightFromSearch(side, focus)
+                messageOrLocated()?.let { showPluginMessage(it, true) }
+            }
+            else -> showPluginMessage(
+                message?.takeIf { it.isNotBlank() }
+                    ?: Str.get(R.string.files_plugin_saved_to, focusParent.ifEmpty { focus.orEmpty() }),
+                false
+            )
+        }
+    }
+
+    DisposableEffect(Unit) {
+        val listener: (String, Bundle) -> Unit = listener@{ token, payload ->
+            if (token != pendingPluginToken) return@listener
+            pendingPluginToken = null
+            if (pluginLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                applyPluginResult(payload)
+            } else {
+                pendingPluginResult = payload
+            }
+        }
+        PluginResultBus.addListener(listener)
+        onDispose { PluginResultBus.removeListener(listener) }
+    }
     // e12 滚动位的**离场补笔**：滚动期间 `setScroll` 只写 ViewModel 里那个没人订阅的
     // 普通字段（写状态 = 整页 + 所有可见行重组一遍，正是卡顿的来源），所以切 tab /
     // 退出文件页时要一次性把那份实时位置落进状态 —— 回来时 `LazyListState` 是重建的，
@@ -179,7 +271,21 @@ fun FilesScreen(
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     autoRefreshRunning = true
-                    vm.autoRefresh()
+                    val pending = pendingPluginResult
+                    if (pending != null) {
+                        // 10.txt 第 3 条：插件回执整份延后到这里处理 —— 刷新、定位、提示
+                        // 一次做完，避免随后的 autoRefresh 把刚定位的高亮清掉。
+                        pendingPluginResult = null
+                        applyPluginResult(pending)
+                    } else {
+                        vm.autoRefresh()
+                    }
+                    // 10.txt 第 3 条：插件在后台交付的提示，等真正回到前台再显示。
+                    pendingPluginToast?.let { (text, success) ->
+                        pendingPluginToast = null
+                        if (success) AppToast.success(pluginResultContext, text)
+                        else AppToast.info(pluginResultContext, text)
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> autoRefreshRunning = false
                 else -> {}
@@ -205,6 +311,13 @@ fun FilesScreen(
      */
     var selectHintVisible by rememberSaveable {
         mutableStateOf(!FilePrefs.selectHintShown())
+    }
+    // 11.txt 第 3 条：提示条只要被「真正用上」（横向框选成功）就立刻收掉并写盘，
+    // 不依赖 4 秒计时 —— 用户框完一段就退出多选时，计时的协程会被取消，
+    // 原先那条 mark 根本不会执行，下次进来又弹一遍。
+    val dismissSelectHint: () -> Unit = {
+        selectHintVisible = false
+        FilePrefs.markSelectHintShown()
     }
     var paneWeight by rememberSaveable { mutableStateOf(FilePrefs.paneWeight()) }
     // 设置页改完窗格比例要套回来：`rememberSaveable` 的初值只在首次组合跑一次，
@@ -486,7 +599,9 @@ fun FilesScreen(
             // 点 = 弹「跳转路径」输入框；长按 = 复制当前路径。双窗格下跟着活动窗格走 ——
             // 点另一窗格的行会先 setActive，路径随即跟着换。
             Text(
-                text = activePane.cwd,
+                // 9.txt 第 7 条：受限目录的 cwd 里带零宽字符，显示时必须去掉，
+                // 否则复制出去的路径在别处无法直接打开。
+                text = StorageBypass.toDisplayPath(activePane.cwd),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -499,7 +614,7 @@ fun FilesScreen(
                     .combinedClickable(
                         onClick = { jumpOpen = true },
                         onLongClick = {
-                            clipboard.setText(AnnotatedString(activePane.cwd))
+                            clipboard.setText(AnnotatedString(StorageBypass.toDisplayPath(activePane.cwd)))
                             AppToast.info(context, Str.get(R.string.files_path_copied))
                         }
                     )
@@ -547,7 +662,7 @@ fun FilesScreen(
                         text = {
                             Text(
                                 // 已收藏就写「取消书签」，让菜单自己说明当前状态
-                                if (FilePlaces.isBookmarked(activePane.cwd)) {
+                                if (FilePlaces.isBookmarked(StorageBypass.toDisplayPath(activePane.cwd))) {
                                     Str.get(R.string.files_remove_bookmark)
                                 } else {
                                     Str.get(R.string.files_add_bookmark)
@@ -556,7 +671,9 @@ fun FilesScreen(
                         },
                         onClick = {
                             menuOpen = false
-                            val cwd = activePane.cwd
+                            // 9.txt 第 7 条：书签里存去掉零宽字符的展示路径；
+                            // 进入时 navigateTo 会自动把它换回可访问的 IO 路径。
+                            val cwd = StorageBypass.toDisplayPath(activePane.cwd)
                             if (FilePlaces.isBookmarked(cwd)) {
                                 FilePlaces.removeBookmark(cwd)
                                 AppToast.info(context, Str.get(R.string.files_bookmark_removed))
@@ -846,7 +963,8 @@ fun FilesScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 onOpenSettings = { showSettings = true },
                                 onRequestOpenWith = { openWith = it },
-                                edgeSwipeWidthPx = edgeSwipePx
+                                edgeSwipeWidthPx = edgeSwipePx,
+                                onSwipeUsed = dismissSelectHint
                             )
                             if (state.pendingTransfer != null && state.active == Side.LEFT) {
                                 PendingTransferBar(
@@ -878,7 +996,8 @@ fun FilesScreen(
                                 vm = vm,
                                 modifier = Modifier.fillMaxSize(),
                                 onOpenSettings = { showSettings = true },
-                                onRequestOpenWith = { openWith = it }
+                                onRequestOpenWith = { openWith = it },
+                                onSwipeUsed = dismissSelectHint
                             )
                             if (state.pendingTransfer != null && state.active == Side.RIGHT) {
                                 PendingTransferBar(
@@ -902,7 +1021,8 @@ fun FilesScreen(
                         // o.txt 第 8 条：这里是真正的单窗格 —— 底边那条「活动窗格」细线
                         // 只在双窗格里表示「我在哪一栏」，单窗格画它纯属多余。
                         singlePane = true,
-                        edgeSwipeWidthPx = edgeSwipePx
+                        edgeSwipeWidthPx = edgeSwipePx,
+                        onSwipeUsed = dismissSelectHint
                     )
                     // 拿起后才出现；单窗口下它就在唯一那栏里。
                     if (state.pendingTransfer != null) {
@@ -931,9 +1051,13 @@ fun FilesScreen(
             // 之后整个生命周期不再出现 —— 反复弹就从「兜底」变成「噪音」。
             if (selectHintVisible) {
                 LaunchedEffect(Unit) {
-                    delay(SELECT_HINT_MS)
-                    selectHintVisible = false
-                    FilePrefs.markSelectHintShown()
+                    try {
+                        delay(SELECT_HINT_MS)
+                    } finally {
+                        // 11.txt 第 3 条：协程被取消（用户提前退出多选 / 用了框选）时
+                        // 也要落盘 —— 否则「只出一次」会在下一次重新亮起来。
+                        dismissSelectHint()
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -947,8 +1071,7 @@ fun FilesScreen(
                             RoundedCornerShape(8.dp)
                         )
                         .clickable {
-                            selectHintVisible = false
-                            FilePrefs.markSelectHintShown()
+                            dismissSelectHint()
                         }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1151,7 +1274,7 @@ fun FilesScreen(
         // 打开的这一帧才把文本对准当前路径 —— 放 remember 初值的话，用户改过一次之后
         // 再打开会残留上次输入，看着像没刷新。
         LaunchedEffect(jumpOpen) {
-            pathText = activePane.cwd
+            pathText = StorageBypass.toDisplayPath(activePane.cwd)
             jumpError = false
         }
         UnifiedDialog(
@@ -1295,6 +1418,14 @@ fun FilesScreen(
                 // 记下来源目录，按「↑」才回到压缩包所在文件夹。
                 vm.mountArchive(archivePath, state.activePane.cwd)
                 vm.navigateTo(state.active, VirtualPath.join(archivePath, ""))
+            },
+            onLaunchPlugin = { intent ->
+                // 每次启动一个 token：插件退出时宿主原样带回，见 PluginResultBus。
+                val token = java.util.UUID.randomUUID().toString()
+                pendingPluginToken = token
+                intent.putExtra(PluginHostActivity.EXTRA_RESULT_TOKEN, token)
+                // 不加 NEW_TASK：任务归属由 PluginHostActivity 自己的 documentLaunchMode 决定
+                context.startActivity(intent)
             }
         )
     }
@@ -1324,7 +1455,12 @@ internal fun OpenWithDialog(
     onDismiss: () -> Unit,
     onOpenManage: () -> Unit,
     /** g10：在文件页当前窗格里挂载压缩包。 */
-    onBrowseArchive: (String) -> Unit = {}
+    onBrowseArchive: (String) -> Unit = {},
+    /**
+     * 由文件页提供的插件启动器：附加回执 token 后 `startActivity`。为空时退回
+     * `startActivity`，功能不变，只是拿不到插件退出时的回执。
+     */
+    onLaunchPlugin: ((Intent) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val file = File(path)
@@ -1634,7 +1770,7 @@ internal fun OpenWithDialog(
                             OpenWithPluginRow(
                                 plugin = plugin,
                                 onClick = {
-                                    openFileWithPlugin(context, plugin, file, mime)
+                                    openFileWithPlugin(context, plugin, file, mime, onLaunchPlugin)
                                     onDismiss()
                                 }
                             )
@@ -1822,7 +1958,7 @@ private fun OpenWithPluginIcon(plugin: PluginInfo, size: androidx.compose.ui.uni
     }
     LaunchedEffect(plugin.pluginId, plugin.icon) {
         bitmap = withContext(Dispatchers.IO) {
-            val dir = File(Constants.PLUGIN_DIR, plugin.pluginId)
+            val dir = com.UIN.Tool.plugin.PluginPaths.bundleDir(plugin.pluginId)
             val iconFile = File(dir, plugin.icon.ifEmpty { "icon.png" })
             if (iconFile.exists()) {
                 runCatching { BitmapFactory.decodeFile(iconFile.absolutePath) }
@@ -2016,6 +2152,11 @@ internal fun PaneBox(
     singlePane: Boolean = false,
     /** l.txt 第 11 条：最左侧边缘热区（px），只有真正贴屏幕左缘的那一栏才传。 */
     edgeSwipeWidthPx: Float = 0f,
+    /**
+     * 11.txt 第 3 条：横向框选**真正被用上**时回调。
+     * 文件页用它把「左右滑动即可框选」的提示永久收掉；代码编辑器抽屉不关心。
+     */
+    onSwipeUsed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2109,7 +2250,12 @@ internal fun PaneBox(
         onLongPress = { entry -> vm.showContextMenu(side, entry) },
         onToggleSelect = { entry -> vm.toggleSelect(side, entry.path) },
         // 手势多选的一笔（用户反馈④）：抬手超过 45dp 才调，两笔交替的锚点模型在 VM 里
-        onSwipeSelect = { from, to -> vm.swipeSelect(side, from, to) },
+        onSwipeSelect = { from, to ->
+            vm.swipeSelect(side, from, to)
+            // 11.txt 第 3 条：只要真的用横向框选选过一段，这条提示就完成了使命 ——
+            // 立刻收掉并写盘，不再等 4 秒计时，也不会下次又冒出来。
+            onSwipeUsed()
+        },
         contextMenu = state.contextMenu?.takeIf { it.side == side },
         onContextAction = { action ->
             handleContextAction(scope, context, vm, state, action, onRequestOpenWith)
@@ -2711,7 +2857,7 @@ private fun handleContextAction(
         // 只是对象换成长按的这一条。`putBookmark` 按路径去重，重复点是**更新**不是多一条。
         // 菜单那侧已按「只给真实目录、整批不给、归档内不给」门控，这里拿到的必是真实目录。
         ContextAction.BOOKMARK -> {
-            val path = cm.path
+            val path = StorageBypass.toDisplayPath(cm.path)
             vm.dismissContextMenu()
             FilePlaces.putBookmark(File(path).name, path, "")
             AppToast.info(context, Str.get(R.string.files_bookmark_added))

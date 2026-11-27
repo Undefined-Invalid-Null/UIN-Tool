@@ -395,7 +395,8 @@ fun BackupScreen() {
                 FileUtils.deleteRecursively(tempDir)
 
                 LongTaskRegistry.updateDetail(LONG_TASK_RESTORE, Str.get(R.string.refreshing_plugin_list))
-                pluginManager.refreshPlugins()
+                // P0-3：备份恢复会整份替换共享插件目录，私有镜像与指纹必须一并重建。
+                pluginManager.syncPluginBundlesAfterRestore()
 
                 LongTaskRegistry.update(LONG_TASK_RESTORE, Str.get(R.string.restore_complete), 1f)
                 LongTaskRegistry.finish(LONG_TASK_RESTORE)

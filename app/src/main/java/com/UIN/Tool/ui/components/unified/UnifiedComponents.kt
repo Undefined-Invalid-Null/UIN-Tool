@@ -484,6 +484,11 @@ enum class CardVariant {
 fun UnifiedCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    /**
+     * 10.txt 第 2 条：列表卡片的长按入口（插件管理用它「长按进入多选」）。
+     * 不传时仍走原来的 clickable，观感与触感完全不变。
+     */
+    onLongClick: (() -> Unit)? = null,
     variant: CardVariant = CardVariant.Elevated,
     shape: Shape = RoundedCornerShape(AppDimens.cardCornerRadius),
     elevation: Dp = AppDimens.cardElevation,
@@ -531,15 +536,21 @@ fun UnifiedCard(
             }
         )
         .then(
-            if (onClick != null) {
-                Modifier.clickable(
+            when {
+                onClick != null && onLongClick != null -> Modifier.combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                onClick != null -> Modifier.clickable(
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,
                     role = Role.Button,
                     onClick = onClick
                 )
-            } else {
-                Modifier
+                else -> Modifier
             }
         )
 

@@ -228,6 +228,10 @@ private const val PAGE_LINES = FileAccess.WINDOW_PAGE_LINES
 // 200 万字符 ≈ 4MB UTF-16 —— 小文件逐键同步保证 tab.content/搜索快照/保存内容实时。
 private const val LARGE_EDIT_TEXT_CHARS = 2_000_000
 
+// 2.txt：标签双击的判定窗口。与系统双击间隔（约 300ms）一致，略放宽到 350ms
+// 以适应触屏上的手速差异。
+private const val DOUBLE_TAP_TIMEOUT_MS = 350L
+
 // ==================== 主题列表（6.2.0 批次66：改为动态检测）====================
 // 原先这里硬编码了 THEMES / DARK_THEMES / LIGHT_THEMES 三份名单（UinApplication 里还有一份），
 // assets/textmate/themes 里漏登记的主题（如 nord.json）在选择器里根本列不出来。
@@ -2483,9 +2487,16 @@ private fun EditorTabRow(
     onSelect: (String) -> Unit,
     onClose: (String) -> Unit,
     // 6.2.0 批次43：长按标签 → 完整属性弹窗（文件树行的长按仍是 ⋮ 菜单）。
-    onLongPress: (EditorTab) -> Unit
+    onLongPress: (EditorTab) -> Unit,
+    // 2.txt：双击标签 → 打开侧栏并在文件树中定位到该文件的真实路径。
+    onDoublePress: (EditorTab) -> Unit
 ) {
     val scroll = rememberScrollState()
+    // 双击检测放在 onClick 里而不是 combinedClickable(onDoubleClick)：后者会让单击
+    // 等待双击超时（约 300ms）再切标签，标签切换会有明显延迟。这里单击仍立即生效，
+    // 同一标签在双击间隔内点到第二次时再触发定位。
+    var lastTapId by remember { mutableStateOf<String?>(null) }
+    var lastTapAt by remember { mutableStateOf(0L) }
     val activeBringIntoView = remember { BringIntoViewRequester() }
     LaunchedEffect(activeId, tabs.size) {
         // m.txt 第 14 条：只在**手指正拖着标签行**时让位 —— 用户持续横滑浏览时
@@ -2535,7 +2546,19 @@ private fun EditorTabRow(
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { onSelect(tab.id) },
+                        onClick = {
+                            val now = System.currentTimeMillis()
+                            if (lastTapId == tab.id && now - lastTapAt <= DOUBLE_TAP_TIMEOUT_MS) {
+                                lastTapId = null
+                                lastTapAt = 0L
+                                onSelect(tab.id)
+                                onDoublePress(tab)
+                            } else {
+                                lastTapId = tab.id
+                                lastTapAt = now
+                                onSelect(tab.id)
+                            }
+                        },
                         onLongClick = { onLongPress(tab) }
                     )
                     // 批次48：内边距加宽 —— 图标/文字/关闭键之间留够空隙，点选不蹭到 × 。
@@ -4908,7 +4931,26 @@ fun CodeEditorScreen(
                                     else viewModel.closeTab(id, force = true)
                                 },
                                 // 批次43：长按标签 → 完整属性弹窗；uri/未落盘标签没有本地文件，不弹。
-                                onLongPress = { tab -> tab.file?.let { tabPropertiesTarget = it } }
+                                onLongPress = { tab -> tab.file?.let { tabPropertiesTarget = it } },
+                                // 2.txt：双击标签 → 打开侧栏（单窗口文件管理器），跳到该文件
+                                // 所在目录并高亮定位。uri / 草稿标签没有本地文件时给出提示。
+                                onDoublePress = { tab ->
+                                    val file = tab.file
+                                    if (file == null) {
+                                        AppToast.info(
+                                            context,
+                                            Str.get(R.string.editor_tab_no_local_file)
+                                        )
+                                    } else {
+                                        val side = fmState.active
+                                        file.parentFile?.let { parent ->
+                                            // navigateTo 会清掉上一次的落点高亮，必须先跳再高亮。
+                                            fmVm.navigateTo(side, parent.absolutePath)
+                                            fmVm.highlightFromSearch(side, file.absolutePath)
+                                        }
+                                        drawerScope.launch { drawerState.open() }
+                                    }
+                                }
                             )
                             // 批次43：标签栏下方信息栏 —— n/N行 · n字节 · n字符 · 选中n个。
                             // 批次46：窗口模式行号换算为**绝对行**（页码 × 页宽 + 页内行），

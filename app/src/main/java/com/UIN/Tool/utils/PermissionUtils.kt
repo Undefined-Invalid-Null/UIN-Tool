@@ -80,6 +80,21 @@ object PermissionUtils {
         }
     }
 
+    /**
+     * 存储类权限：声明式插件权限已删除，这两个判断只用于回答老插件的
+     * `checkPermission("READ_EXTERNAL_STORAGE")` 一类探测，以及宿主自身是否
+     * 真正拿到共享存储读写能力。
+     */
+    fun isStoragePermission(permission: String): Boolean =
+        permission == "READ_EXTERNAL_STORAGE" ||
+            permission == "WRITE_EXTERNAL_STORAGE" ||
+            permission == "MANAGE_EXTERNAL_STORAGE"
+
+    fun isStorageAvailable(context: Context): Boolean =
+        hasPermission(context, "WRITE_EXTERNAL_STORAGE") ||
+            hasPermission(context, "READ_EXTERNAL_STORAGE") ||
+            hasSpecialPermission(context, "MANAGE_EXTERNAL_STORAGE")
+
     fun isSpecialPermission(permission: String): Boolean {
         return permission in setOf(
             "MANAGE_EXTERNAL_STORAGE",

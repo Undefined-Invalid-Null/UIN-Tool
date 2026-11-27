@@ -497,7 +497,7 @@ class WidgetProvider : AppWidgetProvider() {
         fun loadPluginIcon(context: Context, plugin: PluginInfo, time: String = ""): Bitmap? {
             Logger.d(TAG, Str.get(R.string.time_loadpluginicon_loading_icon_of_, time, plugin.name))
             try {
-                val pluginDir = File(Constants.PLUGIN_DIR, plugin.pluginId)
+                val pluginDir = com.UIN.Tool.plugin.PluginPaths.bundleDir(plugin.pluginId)
                 Logger.d(TAG, Str.get(R.string.time_plugin_directory_plugindir_abso, time, pluginDir.absolutePath))
                 Logger.d(TAG, Str.get(R.string.time_directory_exists_plugindir_exis, time, pluginDir.exists()))
                 
@@ -739,7 +739,7 @@ class Widget1x1Provider : AppWidgetProvider() {
 
         private fun loadPluginIconFor1x1(context: Context, plugin: PluginInfo): Bitmap? {
             try {
-                val pluginDir = File(Constants.PLUGIN_DIR, plugin.pluginId)
+                val pluginDir = com.UIN.Tool.plugin.PluginPaths.bundleDir(plugin.pluginId)
                 if (pluginDir.exists()) {
                     val iconPath = if (plugin.icon.isNotEmpty()) plugin.icon else "icon.png"
                     val iconFile = File(pluginDir, iconPath)

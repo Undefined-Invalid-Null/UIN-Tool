@@ -86,13 +86,17 @@ object TemplateUtils {
         } else cleaned
     }
     
+    /**
+     * 生成原生插件入口源码。
+     *
+     * 向导只会为 `uiType == "native"` 生成 Java 代码；Web 插件由宿主直接
+     * 加载 `web/index.html`，不需要再生成一个 WebView 壳类。
+     */
     fun generateJavaCode(
         context: Context,
-        uiType: String,
         variables: Map<String, String>
     ): String {
-        val templatePath = if (uiType == "web") "WebPlugin.java.tmpl" else "NativePlugin.java.tmpl"
-        val template = loadTemplate(context, templatePath)
+        val template = loadTemplate(context, "NativePlugin.java.tmpl")
         // C-34：类名/包名出现在声明位置，先按合法标识符清洗；其余按 Java 字面量转义
         val safeVars = variables.toMutableMap()
         safeVars["CLASS_NAME"] = sanitizeJavaIdentifier(variables["CLASS_NAME"] ?: "MainPlugin", "MainPlugin")

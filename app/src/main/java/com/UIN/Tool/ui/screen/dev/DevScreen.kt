@@ -206,15 +206,21 @@ fun DevScreen() {
     if (showCreatePluginDialog) {
         UnifiedAlertDialog(
             onDismissRequest = { showCreatePluginDialog = false },
+            // 9.txt 第 6 条：标题改为「选择插件类型」，弹窗整体加宽，选项与边缘留出呼吸。
+            widthFraction = 0.96f,
+            maxWidth = 640.dp,
             title = {
                 Text(
-                    Str.get(R.string.choose_frontend_type),
+                    Str.get(R.string.choose_plugin_type),
                     color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    // 9.txt 第 6 条：加宽后选项不要贴着弹窗边缘，左右再留 8dp。
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
@@ -420,7 +426,6 @@ private fun buildTemplateReadme(files: List<String>): String {
         "com.example.othertest.tpk" to Str.get(R.string.custom_backend_plugin_example_other_mode),
         "com.example.termuxtest.tpk" to Str.get(R.string.termux_backend_plugin_example_python),
         "com.test.allapi.tpk" to Str.get(R.string.full_api_test_plugin),
-        "com.test.storage.tpk" to Str.get(R.string.storage_test_plugin),
         "com.uin.compression.tpk" to Str.get(R.string.compression_plugin_example),
         "NativeTestPlugin.tpk" to Str.get(R.string.native_plugin_example),
         "web_plugin_template.tpk" to Str.get(R.string.web_plugin_template_frontend_only)

@@ -433,38 +433,77 @@ class FileManageViewModel : ViewModel() {
 
     /** 扫一个目录。异常路径都折成错误码，调用方不会因此崩溃（5.4）。 */
     private fun scan(dir: File): ScanResult = try {
-        when {
-            !dir.exists() -> ScanResult(emptyList(), R.string.files_path_missing)
-            !dir.isDirectory -> ScanResult(emptyList(), R.string.files_not_a_directory)
-            !dir.canRead() -> ScanResult(emptyList(), R.string.files_no_access)
-            else -> {
-                val children = dir.listFiles()
-                    ?: return ScanResult(emptyList(), R.string.files_no_access)
-                ScanResult(
-                    items = children.map { f ->
-                        // 一次 `stat(2)` 同时拿类型 / 大小 / 时间。原先 `isDirectory` +
-                        // `isFile` + `length()` + `lastModified()` 是 3～4 次系统调用，
-                        // 上万条的目录光 stat 就要好几秒（i.txt 第 11 条「大量内容加载卡」）。
-                        val path = f.absolutePath
-                        val st = runCatching { android.system.Os.stat(path) }.getOrNull()
-                        val isDir = st != null && (st.st_mode and android.system.OsConstants.S_IFMT) ==
-                            android.system.OsConstants.S_IFDIR
-                        FileEntry(
-                            name = f.name,
-                            path = path,
-                            isDir = isDir,
-                            size = if (isDir) 0L else (st?.st_size ?: 0L),
-                            // Os.stat 的 st_mtime 是**秒**，File.lastModified() 是毫秒 ——
-                            // 不乘 1000 会让所有文件都显示成 1970 年。
-                            modified = (st?.st_mtime ?: 0L) * 1000L
-                        )
-                    },
-                    errorRes = null
-                )
+        // 9.txt 第 7 条：Android/data、Android/obb 用零宽字符路径访问。
+        // 系统按字面量拦截 `Android/data`，但底层文件系统解析时会忽略 ZWSP；
+        // 因此受限目录统一换成 `Android/\u200Bdata` 再走 File API，和 MT 一样直接读。
+        val ioDir = StorageBypass.file(dir.path)
+        // 9.txt 第 7 条：不要再拿 `canRead()` / `exists()` 当门槛。
+        // `access(2)` 对受限目录可能先返回 false，但 readdir 实际可用；
+        // 真正的判据只有 listFiles() 是否返回 null。
+        val children = ioDir.listFiles()
+        if (children == null) {
+            // 9.txt 第 7 条：`/`、`/data`、`/data/app` 这类目录一级列不出来，
+            // 但已知完整路径的更深目录常常可读。用挂载点与包信息拼出直接子项，
+            // 用户点进去后真正的 listFiles() 往往就能用了。
+            val synthesized = SystemTree.childrenFor(StorageBypass.toDisplayPath(ioDir.path))
+            if (synthesized != null) {
+                prefetchAppIcons(synthesized)
+                return ScanResult(synthesized, null)
+            }
+            return when {
+                !ioDir.exists() -> ScanResult(emptyList(), R.string.files_path_missing)
+                !ioDir.isDirectory -> ScanResult(emptyList(), R.string.files_not_a_directory)
+                else -> ScanResult(emptyList(), R.string.files_no_access)
             }
         }
+        val items = children.map { f ->
+                // 一次 `stat(2)` 同时拿类型 / 大小 / 时间。原先 `isDirectory` +
+                // `isFile` + `length()` + `lastModified()` 是 3～4 次系统调用，
+                // 上万条的目录光 stat 就要好几秒（i.txt 第 11 条「大量内容加载卡」）。
+                val path = f.absolutePath
+                val st = runCatching { android.system.Os.stat(path) }.getOrNull()
+                val isDir = st != null && (st.st_mode and android.system.OsConstants.S_IFMT) ==
+                    android.system.OsConstants.S_IFDIR
+                FileEntry(
+                    name = f.name,
+                    path = path,
+                    isDir = isDir,
+                    size = if (isDir) 0L else (st?.st_size ?: 0L),
+                    // Os.stat 的 st_mtime 是**秒**，File.lastModified() 是毫秒 ——
+                    // 不乘 1000 会让所有文件都显示成 1970 年。
+                    modified = (st?.st_mtime ?: 0L) * 1000L
+                )
+            }
+        // 11.txt 第 4 条：列表落地前先把前 32 个应用目录的图标解出来。FileRow 的
+        // produceState 初值就能命中缓存，第一帧直接是「文件夹 + 角标」。
+        prefetchAppIcons(items)
+        return ScanResult(items = items, errorRes = null)
     } catch (e: Exception) {
         ScanResult(emptyList(), R.string.files_no_access)
+    }
+
+    /**
+     * 11.txt 第 4 条：预热目录里的应用图标（最多 32 个）。
+     *
+     * 超过 32 个的部分仍由行内按需加载 —— `/data/app` 这种几百个包的目录
+     * 如果全量预热，打开要等好几秒；前 32 个覆盖首屏与大部分滚动场景，
+     * 剩下的滑到时再补，缓存已经够用。
+     */
+    private fun prefetchAppIcons(items: List<FileEntry>) {
+        try {
+            // 只预热**目录**（Android/data/<pkg>、/data/app/...）：目录图标走
+            // getApplicationInfo，成本可控；`.apk` 文件要 getPackageArchiveInfo +
+            // 解资源，几十个就能把首屏拖住，交给 FileListPane 的后台预热与行内按需加载。
+            val appDirs = items.filter { it.isDir }
+            if (appDirs.isEmpty()) return
+            AppIconResolver.prefetch(
+                com.UIN.Tool.UinApplication.getAppContext(),
+                appDirs,
+                limit = 32
+            )
+        } catch (e: Exception) {
+            Logger.w("FileManageVM", "prefetch app icons failed: ${e.message}")
+        }
     }
 
     private fun load(side: Side) {
@@ -482,7 +521,7 @@ class FileManageViewModel : ViewModel() {
                 loadArchive(side, target, split.first, split.second)
                 return@launch
             }
-            val dir = File(target)
+            val dir = StorageBypass.file(target)
             val result = withContext(Dispatchers.IO) { scan(dir) }
             // 反馈 e8「为什么会出现路径不存在」：这四个字是**空态文案**，用户只看得到它，
             // 我们这边却一点线索都没有。把 cwd、split 结果与真实存在性一并记进日志，
@@ -632,7 +671,12 @@ class FileManageViewModel : ViewModel() {
      */
     fun navigateTo(side: Side, path: String, push: Boolean = true, recordHistory: Boolean = true) {
         // 虚拟路径不是 File，`File(x.zip!/src).absolutePath` 只是碰巧没坏 —— 显式分开走（4.15）
-        val target = if (VirtualPath.isInArchive(path)) path else File(path).absolutePath
+        val target = if (VirtualPath.isInArchive(path)) {
+            path
+        } else {
+            // 9.txt 第 7 条：受限目录统一存成零宽字符写法，后续所有 File 操作都能直达。
+            StorageBypass.toIoPath(File(path).absolutePath)
+        }
         _state.update { st ->
             val cur = st[side]
             if (target == cur.cwd) return@update st
@@ -976,6 +1020,7 @@ class FileManageViewModel : ViewModel() {
         FilePrefs.setSortKey(prefKeyOf(spec.key))
         FilePrefs.setSortAscending(spec.ascending)
         if (onlyThisFolder) FilePrefs.setFolderSort(_state.value[side].cwd, spec)
+        resetScrollForSort(side)
     }
 
     /** 直接指定升降序（菜单里「升序 / 降序」两个勾选项，已是该状态再点不产生抖动）。 */
@@ -985,6 +1030,7 @@ class FileManageViewModel : ViewModel() {
         }
         FilePrefs.setSortAscending(ascending)
         if (onlyThisFolder) FilePrefs.setFolderSort(_state.value[side].cwd, _state.value[side].sort)
+        resetScrollForSort(side)
     }
 
     fun toggleDirsFirst(side: Side, onlyThisFolder: Boolean = false) {
@@ -993,6 +1039,24 @@ class FileManageViewModel : ViewModel() {
         }
         FilePrefs.setDirsFirst(_state.value[side].sort.dirsFirst)
         if (onlyThisFolder) FilePrefs.setFolderSort(_state.value[side].cwd, _state.value[side].sort)
+        resetScrollForSort(side)
+    }
+
+    /**
+     * 7.txt 第 1 条：换排序方式后列表**从头开始**，不再保留旧屏幕位置。
+     *
+     * 三处入口（换排序键 / 升降序 / 目录优先）都会走到这里：实时下标归零、
+     * 状态里的 `scrollIndex` 归零，并把该目录在 `scrolls` 里的记录删掉 ——
+     * 否则切 tab 回来时 `LazyListState` 又会按旧记录把列表拉回中间。
+     */
+    private fun resetScrollForSort(side: Side) {
+        val cwd = _state.value[side].cwd
+        liveScroll[side.ordinal] = 0
+        _state.update { st ->
+            st.mutate(side) { pane ->
+                pane.copy(scrollIndex = 0, scrolls = pane.scrolls - cwd)
+            }
+        }
     }
 
     /**
@@ -2878,13 +2942,15 @@ class FileManageViewModel : ViewModel() {
                 val split = VirtualPath.split(cwd)
                 if (split != null) {
                     if (!File(split.first).isFile) return null
-                } else if (!File(cwd).isDirectory) {
+                    // 9.txt 第 7 条：归档位也可能落在受限目录。
+                } else if (!StorageBypass.file(cwd).isDirectory) {
                     return null
                 }
+                // 9.txt 第 7 条：旧会话里可能是干净路径，恢复时统一换成可访问写法。
                 return base.copy(
-                    cwd = cwd,
-                    back = history(holder, "back"),
-                    forward = history(holder, "forward")
+                    cwd = StorageBypass.toIoPath(cwd),
+                    back = history(holder, "back").map(StorageBypass::toIoPath),
+                    forward = history(holder, "forward").map(StorageBypass::toIoPath)
                 )
             }
 
@@ -2901,8 +2967,12 @@ class FileManageViewModel : ViewModel() {
     private fun resolveStartDir(root: String): String {
         val configured = FilePrefs.startDir()
         if (configured.isNotBlank()) {
-            val f = File(configured)
-            if (insideRoot(f.absolutePath, root) && f.isDirectory) return f.absolutePath
+            // 9.txt 第 7 条：受限目录的检查与返回都走 StorageBypass，
+            // 否则首页落在 Android/data 时会因直读 EACCES 被判成「不存在」。
+            val f = StorageBypass.file(configured)
+            if (insideRoot(f.absolutePath, root) && f.isDirectory) {
+                return f.absolutePath
+            }
         }
         return root
     }

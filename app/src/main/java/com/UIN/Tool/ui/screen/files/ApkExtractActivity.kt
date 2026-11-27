@@ -64,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -230,7 +231,7 @@ private fun expandApkName(template: String, app: InstalledApp, originalName: Str
 /**
  * 已装应用的图标缓存（按包名）。
  *
- * 用 **SnapshotStateMap** 而不是普通 HashMap：图标是**边看边补**的（见 [fillIcons]），
+ * 用 **SnapshotStateMap** 而不是普通 HashMap：图标是**边看边补**的（见 [AppRow] 里的 produceState），
  * 补到哪个包，正在屏上那一行自己就重绘 —— 不必整表 setState，也不用自己造版本号。
  * 进程内跨页面保留，第二次进这一页图标基本是现成的。
  * 上限 512：一台机器的装机量远小于此，超出丢最旧的那条。
@@ -290,21 +291,12 @@ private fun warmIcons(context: Context, list: List<InstalledApp>) {
 }
 
 /**
- * 把清单里还没缓存的图标一个个补上。**列表先上屏、图标后到**：
- * 一次全量 `loadIcon` 要读两百个 APK 的资源，正是「扫描极慢」的主要来源，
- * 而用户其实只要名字先出来就能开始找应用了。
- * （启动时 [warmInstalledApps] 已经预热过一轮，走到这里通常是补新装的那几个。）
- */
-private suspend fun fillIcons(context: Context, list: List<InstalledApp>) {
-    withContext(Dispatchers.IO) { warmIcons(context, list) }
-}
-
-/**
  * 装机清单。targetSdk 停在 28，不受 Android 11 包可见性过滤影响，不需要 `<queries>`。
  *
- * **只出文字，不出图标** —— 图标单独由 [fillIcons] 在列表上屏之后一张张补。
- * 这一刀是「扫描极慢」的根因所在：`loadLabel` + `loadIcon` 对两百个应用逐个
- * 读 APK 资源，全做完才肯上屏，用户就得对着转圈等一两秒。
+ * **只出文字，不出图标** —— 图标由 [AppRow] 的 `produceState` 按可见行加载
+ * （11.txt 第 6 条，与文件列表同一套）。这一刀是「扫描极慢」的根因所在：
+ * `loadLabel` + `loadIcon` 对两百个应用逐个读 APK 资源，全做完才肯上屏，
+ * 用户就得对着转圈等一两秒。
  */
 private fun loadInstalledApps(context: Context): List<InstalledApp> {
     val pm = context.packageManager
@@ -838,17 +830,17 @@ private fun ApkExtractRoot(onBack: () -> Unit) {
         cachedApps = fresh
         apps = fresh
         if (showIndicator) refreshing = false
-        // 列表已经在屏上了，图标慢慢亮 —— 不能让用户替两百次 loadIcon 买单
-        fillIcons(appCtx, fresh)
+        // 11.txt 第 6 条：不再在这里全量预载。图标由每一行自己的
+        // produceState 按需加载（与文件列表同一套），可见行并发就绪，
+        // 不会被排在前面的几十个应用拖住。
     }
 
     LaunchedEffect(Unit) {
         val cached = cachedApps
         if (cached != null) {
-            // 第二次进页：上次的结果第一帧就上屏，缺的图标并行补齐，
-            // 与此同时后台照样重扫一遍，新装的应用会自己换进来
+            // 第二次进页：上次的结果第一帧就上屏；缺的图标由行内按需补，
+            // 与此同时后台照样重扫一遍，新装的应用会自己换进来。
             apps = cached
-            fillIcons(appCtx, cached)
         }
         loadList(showIndicator = cached != null)
     }
@@ -1695,12 +1687,25 @@ private fun AppRow(
             }
             Spacer(modifier = Modifier.width(8.dp))
         }
-        // 图标是**后到**的：清单先上屏，[fillIcons] 一张张补进 [iconCache]，
-        // 补到这一行时 SnapshotStateMap 会自己叫它重绘，占位色块随之换成真图标。
-        val icon = iconCache[app.packageName]
-        if (icon != null) {
+        // 11.txt 第 6 条：学文件列表的做法 —— **每一行只为可见行按需加载图标**。
+        // 原先的全量预载从第一个应用开始顺序扫全表，第一屏的图标要排在
+        // 两百个 loadIcon 后面，看起来就是「比文件夹慢」。现在可见行各自并发加载，
+        // 缓存命中时第一帧直接出图。
+        val context = LocalContext.current
+        val icon by produceState<ImageBitmap?>(
+            initialValue = iconCache[app.packageName],
+            app.packageName
+        ) {
+            if (value == null) {
+                value = withContext(Dispatchers.IO) {
+                    iconFor(context.packageManager, app.packageName)
+                }
+            }
+        }
+        val bitmap = icon
+        if (bitmap != null) {
             Image(
-                bitmap = icon,
+                bitmap = bitmap,
                 contentDescription = null,
                 modifier = Modifier
                     .size(34.dp)

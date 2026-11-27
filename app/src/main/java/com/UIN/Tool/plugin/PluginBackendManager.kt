@@ -34,6 +34,9 @@ object PluginBackendManager {
     private const val MAX_MESSAGE_AGE_MS = 60000L
     private const val CLEANUP_INTERVAL_MS = 30000L
 
+    /** backendEnv 变量名白名单：字母或下划线开头，后续只允许字母数字下划线。 */
+    private val ENV_NAME_PATTERN = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
     /** 写性能日志到 logs/perf_<date>.log */
     private const val PERF_LOG_MAX_BYTES = 1L * 1024 * 1024
     private const val PERF_LOG_RETENTION_DAYS = 7L
@@ -76,6 +79,15 @@ object PluginBackendManager {
     private val holdCounts = ConcurrentHashMap<String, Int>()
     /** C-33：每个后端的停止令牌（随启动命令注入 UIN_TOKEN，/stop 与健康检查带上） */
     private val backendTokens = ConcurrentHashMap<String, String>()
+
+    /**
+     * 实体 Termux 后端最近一次启动失败的原因（含 supervisor 日志尾部）。
+     * 跨应用启动时宿主拿不到进程退出详情，只能靠 supervisor 回传的日志，
+     * 失败引导弹窗直接读这里，避免只有一句「启动超时」。
+     */
+    private val realTermuxFailures = ConcurrentHashMap<String, String>()
+
+    fun lastRealTermuxFailure(pluginId: String): String? = realTermuxFailures[pluginId]
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -207,6 +219,16 @@ object PluginBackendManager {
                 Logger.w(TAG, Str.get(R.string.backend_dead_idle_recycled_pluginid, pluginId))
             } else if (!isRealTermux) {
                 // 内置 Termux：宿主直接杀
+                // CUI 终端直接请求后端，宿主看不到这些请求，lastRequestTimes 不会更新。
+                // 若按空闲时长回收，终端还开着后端就会被停掉；CUI 后端保留到用户
+                // 在管理页手动停止或 App 进程结束。
+                val ownerId = keyToPluginIds[pluginId] ?: pluginId
+                val manager = PluginManager.getInstance(context)
+                val ownerInfo = manager.getPluginInfo(ownerId)
+                    ?: manager.getPluginInfo(pluginId)
+                if (ownerInfo?.isCui() == true) {
+                    return@forEach
+                }
                 val last = lastRequestTimes[pluginId] ?: return@forEach
                 val now = System.currentTimeMillis()
                 val idleMs = idleMinutes * 60_000L
@@ -627,7 +649,10 @@ object PluginBackendManager {
 
         val startCmd = info.getStartCommandText()
         val isProotEnv = BackendConfig.getEnvironment(context) == BackendConfig.ENV_PROOT
-        val idleMinutes = BackendConfig.getIdleTimeoutMinutes(context)
+        // CUI 终端里的请求直接打到后端，不经过宿主，supervisor 的活跃心跳不会更新。
+        // 按全局空闲时长回收会在终端还开着时杀掉后端，因此 CUI 后端固定不自动回收。
+        val idleMinutes = if (info.isCui()) BackendConfig.IDLE_TIMEOUT_INFINITE
+            else BackendConfig.getIdleTimeoutMinutes(context)
         val infiniteIdle = idleMinutes <= BackendConfig.IDLE_TIMEOUT_INFINITE
 
         // 共享 supervisor：确保常驻容器（proot）/ Termux 本机会话已就绪
@@ -668,6 +693,7 @@ object PluginBackendManager {
         )
         val ready = waitForReady(port, readyTimeout, info.backendHealthCheck, info.pluginId)
         if (ready) {
+            realTermuxFailures.remove(info.pluginId)
             Logger.success(TAG, Str.get(R.string.backend_started_pluginid_port_port, info.pluginId, port))
             return true
         }
@@ -676,6 +702,19 @@ object PluginBackendManager {
         Logger.w(TAG, Str.get(R.string.real_termux_backend_not_ready_pluginid, info.pluginId))
         if (exitCode != null) {
             Logger.e(TAG, "backend $key exited before ready (supervisor rc=$exitCode)")
+        }
+        // supervisor 把后端 stdout/stderr 落在 logs/backend_<key>.log：
+        // 「Permission denied」「Exec format error」「python3: not found」都在里面，
+        // 这是实体 Termux 下唯一能告诉用户「到底为什么没起来」的信息源。
+        val logTail = SharedSupervisor.readBackendLogTail(key)
+        if (!logTail.isNullOrEmpty()) {
+            Logger.e(TAG, "backend $key log tail:\n$logTail")
+            realTermuxFailures[info.pluginId] = buildString {
+                if (exitCode != null) append("exit code: ").append(exitCode).append('\n')
+                append(logTail)
+            }
+        } else if (exitCode != null) {
+            realTermuxFailures[info.pluginId] = "exit code: $exitCode"
         }
         return false
     }
@@ -690,17 +729,32 @@ object PluginBackendManager {
         }
         val exports = buildString {
             append("export PORT=$port; ")
-            append("export PLUGIN_ID=${info.pluginId}; ")
-            append("export PLUGIN_DIR=$baseDir; ")
-            append("export WORK_DIR=$baseDir; ")
+            // 变量值统一单引号转义：插件 ID 来自 TPK 里的 plugin.json，路径来自用户目录，
+            // 直接拼进 sh 命令体等于给它们执行任意命令的机会（`;`、`$()`、反引号）。
+            append("export PLUGIN_ID=${shQuote(info.pluginId)}; ")
+            append("export PLUGIN_DIR=${shQuote(baseDir)}; ")
+            append("export WORK_DIR=${shQuote(baseDir)}; ")
             append("export PYTHONUNBUFFERED=1; ")
             // C-33：注入停止令牌，模板里的 /stop 据此拒绝未授权请求
-            append("export UIN_TOKEN=$token; ")
+            append("export UIN_TOKEN=${shQuote(token)}; ")
+            // 与内置模式对齐：plugin.json 里声明的 backendEnv 在实体 Termux 下原来被丢弃，
+            // 插件换到实体 Termux 才发现环境变量全没了。变量名只放行合法标识符，
+            // 值一律单引号转义，避免 JSON 里的键名变成命令注入。
+            info.backendEnv.forEach { (name, value) ->
+                if (name.matches(ENV_NAME_PATTERN)) {
+                    append("export $name=${shQuote(value)}; ")
+                } else {
+                    Logger.w(TAG, "skip invalid backendEnv name for ${info.pluginId}: $name")
+                }
+            }
         }
         // cd 失败则 exit 1，避免在错误目录执行 exec；exec 让 sh 直接替换为启动命令（无 fork 孤儿）
         // C-32：baseDir 加引号，路径含空格时不再把命令拆散（startCmd 保持原样，由用户书写）
-        return "$exports cd \"$baseDir\" && exec $startCmd"
+        return "$exports cd ${shQuote(baseDir)} && exec $startCmd"
     }
+
+    /** POSIX sh 单引号转义：`'` → `'\''`。 */
+    private fun shQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     /**
      * 通过 ProcessBuilder 启动内置 Termux 后端（可杀进程组），随后轮询端口就绪。

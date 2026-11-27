@@ -836,12 +836,15 @@ fun FilePropertiesDialog(file: File, onDismiss: () -> Unit) {
                 PropRow(
                     Str.get(R.string.name),
                     file.name,
-                    longPressValue = file.absolutePath,
+                    longPressValue = StorageBypass.toDisplayPath(file.absolutePath),
                     // p.txt 第 8 条（用户）：长按名称复制的是**完整路径**，
                     // 提示就得说完整路径，不能再说笼统的「已复制」。
                     longPressMessage = R.string.files_copied_full_path
                 ) { copyText(context, it) }
-                PropRow(Str.get(R.string.location), file.parent ?: "—") { copyText(context, it) }
+                PropRow(
+                    Str.get(R.string.location),
+                    StorageBypass.toDisplayPath(file.parent ?: "—")
+                ) { copyText(context, it) }
                 PropRow(Str.get(R.string.file_type), typeValue) { copyText(context, it) }
                 PropRow(Str.get(R.string.container_info_size), sizeValue) { copyText(context, it) }
                 PropRow(Str.get(R.string.editor_modified_time), timeValue) { copyText(context, it) }
@@ -1123,7 +1126,8 @@ fun ArchiveEntryPropertiesDialog(virtualPath: String, onDismiss: () -> Unit) {
                 PropRow(Str.get(R.string.name), name) { copyText(context, it) }
                 PropRow(
                     Str.get(R.string.location),
-                    archivePath + if (internalPath.isEmpty()) "" else "!/$internalPath"
+                    StorageBypass.toDisplayPath(archivePath) +
+                        if (internalPath.isEmpty()) "" else "!/$internalPath"
                 ) { copyText(context, it) }
                 PropRow(
                     Str.get(R.string.file_type),

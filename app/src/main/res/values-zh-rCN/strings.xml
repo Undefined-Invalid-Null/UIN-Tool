@@ -47,7 +47,6 @@
     <string name="all_files_access_permission_granted">管理所有文件权限已授予</string>
     <string name="all_files_access_permission_required">需要管理所有文件权限</string>
     <string name="all_mirrors_are_unavailable">所有镜像均不可用</string>
-    <string name="all_permissions_granted">所有权限已授予</string>
     <string name="all_plugin_data_cleared">所有插件数据已清除</string>
     <string name="all_set">一切就绪</string>
     <string name="all_storage_permissions_granted">所有存储权限已授予</string>
@@ -109,6 +108,7 @@
     <string name="editor_block_line">块缩进线</string>
     <string name="editor_bracket_match">括号匹配</string>
     <string name="editor_close_tab">关闭标签页</string>
+    <string name="editor_tab_no_local_file">该标签没有本地文件路径，无法在侧栏中定位</string>
     <string name="editor_copy">复制</string>
     <string name="editor_create">创建</string>
     <string name="editor_current_line">高亮当前行</string>
@@ -180,10 +180,8 @@
     <!-- 批次63：选中菜单增强（打开链接 / 翻译） -->
     <string name="editor_open_link">打开链接</string>
     <string name="editor_paste">粘贴</string>
-    <string name="editor_permission_button">授予文件访问权限</string>
     <string name="editor_permission_denied_readonly">未授予权限，当前仅可浏览</string>
     <string name="editor_permission_launch_failed">无法打开系统权限页面</string>
-    <string name="editor_permission_title">需要文件访问权限</string>
     <string name="editor_pinch_zoom">双指缩放</string>
     <string name="editor_properties">属性</string>
     <string name="editor_readonly_badge">只读</string>
@@ -322,13 +320,16 @@
     <string name="skipping_lingering_cleanup_real_termux">跳过残留后端清理（实体 Termux，跨应用无法杀进程）</string>
     <string name="backend_dead_idle_recycled_pluginid">后端已退出，已回收状态: %1$s</string>
     <string name="backend_idle_recycling_pluginid">后端空闲过久，正在回收: %1$s</string>
+    <string name="real_termux_recent_log">后端最近日志：</string>
+    <string name="real_termux_switch_builtin_retry">改用内置环境并重试</string>
+    <string name="real_termux_switched_builtin">已切换到内置 proot 环境，正在启动…</string>
     <string name="real_termux_not_ready">实体 Termux 未就绪</string>
     <string name="setup_code_copied_to_clipboard">请在 Termux 中执行以下命令修复（已复制到剪贴板）：</string>
     <string name="real_termux_not_installed">未安装 Termux（com.termux）</string>
     <string name="real_termux_supervisor_not_ready">共享调度器未就绪：没有收到 alive 标记，后端启动命令无处投递</string>
     <string name="backend_cmd_dispatch_failed">无法投递后端启动命令：%1$s</string>
-    <string name="real_termux_run_command_permission_denied">UIN Tool 未获得 com.termux.permission.RUN_COMMAND 权限（该权限由 Termux 声明，非 UIN Tool）。请打开 Termux 应用：长按终端区域 -> 更多 -> 允许外部应用（或 Termux 设置中的 "Allow external apps"），然后重试。</string>
-    <string name="real_termux_run_command_permission_grant_guide">要在实体 Termux 中运行命令，UIN Tool 需要「com.termux.permission.RUN_COMMAND」权限。\n\n该权限由 Termux 应用自身声明（而非 UIN Tool），因此需在 Termux 内授予：\n1. 打开 Termux 应用。\n2. 长按终端区域 -> 更多 -> 允许外部应用（或 Termux 设置 -> Allow external apps）。\n3. 弹出提示时确认「允许运行命令」，然后返回重试。\n\n同时确保 ~/.termux/termux.properties 中已设置 allow-external-apps=true。</string>
+    <string name="real_termux_run_command_permission_denied">UIN Tool 未获得 com.termux.permission.RUN_COMMAND 权限。请在系统「应用权限」中为 UIN Tool 开启：设置 -> 应用 -> UIN Tool -> 权限 -> 运行命令，然后重试。</string>
+    <string name="real_termux_run_command_permission_grant_guide">要在实体 Termux 中运行命令，UIN Tool 需要「com.termux.permission.RUN_COMMAND」权限。\n\n这是 UIN Tool 的 Android 应用权限，不是 Termux 里的设置。请在系统「应用权限」中授予：\n1. 打开系统设置 -> 应用 -> UIN Tool -> 权限（或长按桌面上的 UIN Tool 图标 -> 应用信息 -> 权限）。\n2. 找到「运行命令」（com.termux.permission.RUN_COMMAND）并允许。\n3. 返回 UIN Tool 重试。\n\n注意：「允许外部应用运行命令」是 Termux 自己的另一项设置，和上面的应用权限不是一回事。若 Termux 仍提示未开启外部应用，再在 ~/.termux/termux.properties 中设置 allow-external-apps=true。</string>
     <string name="failed_to_start_real_termux_probe_e">探测实体 Termux 失败: %1$s</string>
     <string name="allow_external_apps_not_enabled">未开启 allow-external-apps。请在 ~/.termux/termux.properties 中添加 "allow-external-apps=true"</string>
     <string name="real_termux_not_initialized">Termux 未初始化。请先打开一次 Termux 让它安装基础包</string>
@@ -428,6 +429,7 @@
     <string name="choose_a_png_image_as_the_icon_optional">选择一个 PNG 图片作为图标（可选）</string>
     <string name="choose_file_manager">选择文件管理器</string>
     <string name="choose_frontend_type">选择前端类型</string>
+    <string name="choose_plugin_type">选择插件类型</string>
     <string name="choose_plugins_to_display_applied_to">选择要显示的插件，将应用到所有小部件</string>
     <string name="choose_plugins_to_show_up_to_9_shown">选择要显示的插件（最多 9 个，每个格子一个）</string>
     <string name="widget_plugin_position">位置 %1$d</string>
@@ -446,7 +448,6 @@
     <string name="clear_2">清除</string>
     <string name="clear_all_historical_log_files">确定要清空所有历史日志文件吗？</string>
     <string name="clearing_all_kv_data">清除所有KV数据</string>
-    <string name="clearing_permission_config_pluginid">清除权限配置: %1$s</string>
     <string name="click_me">点我</string>
     <string name="clipboard_api_failed_js">Clipboard API 失败: </string>
     <string name="close">关闭</string>
@@ -492,7 +493,7 @@
     <string name="context_is_not_an_activity_cannot">Context 不是 Activity，无法请求权限</string>
     <string name="contributors">贡献者</string>
     <string name="copied_js">✓ 已复制</string>
-    <string name="copied_to_clipboard">已复制到剪贴板</string>
+    <string name="copied_to_clipboard">已复制到剪贴板：%1$s</string>
     <string name="copy">复制</string>
     <string name="copy_failed">复制失败</string>
     <string name="copy_failed_e_message">复制失败: %1$s</string>
@@ -529,20 +530,18 @@
     <string name="cui_terminal_session_started">✅ 已启动</string>
     <string name="cui_terminal_start_error_e_message">❌ CUI 终端启动异常: %1$s</string>
     <string name="cui_terminal_start_failed_e_message">CUI 终端启动失败: %1$s</string>
+    <string name="cui_plugin_dir_unavailable">插件目录在容器内不可用（可能关闭了共享存储挂载），已打开交互式终端。</string>
     <string name="current_theme">当前主题</string>
     <string name="current_version">当前版本</string>
     <string name="currently_selected_selected">当前选中: %1$s</string>
     <string name="currentversionname_code_currentversi">%1$s (代码: %2$s)</string>
-    <string name="custom_backend_plugin_example_other_mode">自定义后端插件示例（other 模式，pre-command 手动启动）</string>
+    <string name="custom_backend_plugin_example_other_mode">自定义后端插件示例（backend=other，start.sh 自动启动）</string>
     <string name="dark_mode">深色</string>
     <string name="dark_palette">深色配色</string>
     <string name="dark_primary">深色主题色</string>
     <string name="dark_theme">深色主题</string>
     <string name="data_migration_currentversion_info_v">数据迁移: %1$s -> %2$s</string>
     <string name="data_version_check_failed">数据版本检查失败</string>
-    <string name="declared_permissions_plugin_permissi">声明权限: %1$s 个</string>
-    <string name="declared_permissions_plugin_permissi_2">声明权限: %1$s 项</string>
-    <string name="permissions_granted_summary">已授权 %1$d / %2$d</string>
     <string name="default_label">默认</string>
     <string name="default_theme_one_dark_pro">🎨 默认主题: one-dark-pro</string>
     <string name="delete">删除</string>
@@ -624,7 +623,6 @@
     <string name="empty">空</string>
     <string name="empty_doc_h1">📄 空文档</string>
     <string name="empty_doc_p">文档内容为空</string>
-    <string name="enable_special_permissions_manually_in">特殊权限请在系统设置中手动开启</string>
     <string name="end_of_crash_report_n">================== 异常报告结束 ==================\n</string>
     <string name="entry_file">入口文件</string>
     <string name="entry_file_not_found_using_default_page">⚠️ 入口文件不存在，使用默认页面</string>
@@ -757,8 +755,6 @@
     <string name="failed_to_refresh_widget">刷新小部件失败</string>
     <string name="failed_to_refresh_widget_e_message">刷新小部件失败: %1$s</string>
     <string name="failed_to_remove_shortcut">移除快捷方式失败</string>
-    <string name="failed_to_request_permissions">请求权限失败</string>
-    <string name="failed_to_request_permissions_e_mess">请求权限失败: %1$s</string>
     <string name="failed_to_restore_ui_config">恢复UI配置失败</string>
     <string name="failed_to_save_screenshot">保存截图失败</string>
     <string name="failed_to_save_screenshot_e_message">保存截图失败: %1$s</string>
@@ -1079,6 +1075,7 @@
     <string name="files_open_builtin">内置</string>
     <string name="files_open_builtin_section">内置能力</string>
     <string name="files_open_plugins">插件</string>
+    <string name="files_plugin_saved_to">已保存到 %1$s</string>
     <string name="files_open_plugin_search">搜索可打开此文件的插件</string>
     <string name="files_open_plugin_none">没有可打开此文件的插件</string>
     <string name="files_open_plugin_no_match">没有匹配的插件</string>
@@ -1189,6 +1186,7 @@
     <string name="files_sidebar_bookmarks">书签</string>
     <string name="files_sidebar_common">常用位置</string>
     <string name="files_sidebar_internal">内部存储</string>
+    <string name="files_sidebar_app_private">应用私有目录</string>
     <string name="files_sidebar_download">下载</string>
     <string name="files_sidebar_dcim">相机</string>
     <string name="files_sidebar_pictures">图片</string>
@@ -1250,6 +1248,7 @@
     <string name="files_search_stop">停止</string>
     <string name="files_archive_in_badge">归档内</string>
     <string name="files_located_status">已定位: %1$s</string>
+    <string name="files_plugin_receipt_done">插件已完成</string>
     <string name="files_located_status_copied">%1$s（已复制到缓存）</string>
     <string name="files_archive_extract_first">归档内的文件要先解压才能打开</string>
     <string name="files_extract_target">目标目录</string>
@@ -1562,9 +1561,6 @@
     <string name="renamed_successfully">重命名成功</string>
     <string name="rename_failed_name_invalid_or_exists">重命名失败：名称为空或已存在</string>
     <string name="renaming_file_oldname_newname">重命名文件: %1$s -> %2$s</string>
-    <string name="no_permission_selected">未选择权限，点击选择</string>
-    <string name="permissions_more_count"> +%1$d 项</string>
-    <string name="select_permissions">选择权限</string>
     <string name="fill_in_the_plugin_basic_configuration">填写插件的基本配置信息</string>
     <string name="view_field_overview">查看字段总览</string>
     <string name="plugin_basic_info_overview">以下是各字段的简要介绍：\n\n• 插件ID：唯一标识，反向域名格式，如 com.example.myplugin，创建后不可更改。\n• 插件名称：显示名称，如 我的插件。\n• 作者：开发者名称。\n• 描述：功能简介。\n• 版本号 / 版本名：更新用的整数版本号和可读版本名。\n• 主类：原生插件入口类，需包含包名。\n• 入口文件：启动时加载的脚本或类。\n• 插件说明：插件列表中展示的说明文字。\n• 权限：插件声明的权限，启用前会向用户展示。\n• 依赖：所依赖的其他插件ID，用逗号分隔。\n• 最低宿主版本 / API 级别：所需的最低宿主版本与 Android API 级别。\n• 分类：插件分类。\n• 更新地址：插件更新检查的远程地址。\n• 后端（Web + 后端）：启动命令、保持运行、超时、健康检查路径。\n• 资源限制：最大内存 / CPU 时间 / 并发任务数（预留，暂不强制）。\n• 外部内容接收（openWith）：接收文本、链接、文件的分享/打开入口。</string>
@@ -1644,12 +1640,7 @@
     <string name="grant">授权</string>
     <string name="grant_2">去授权</string>
     <string name="grant_all">一键授权</string>
-    <string name="grant_all_2">一键授权所有</string>
-    <string name="grant_all_permissions">全部授权</string>
     <string name="granted">已授权</string>
-    <string name="granted_2">已授予</string>
-    <string name="granted_grantedcount_totalcount_n_n">已授权: %1$s / %2$s\n\n</string>
-    <string name="grantedcount_totalcount_granted">%1$s / %2$s 已授予</string>
     <string name="gyroscope">陀螺仪</string>
     <string name="hasbackend_returns_false">   -> hasBackend() 返回 false</string>
     <string name="health_check_attempts_attempt_s_last">📡 健康检查 %1$s 次: %2$s</string>
@@ -1771,7 +1762,7 @@
     <string name="make_phone_calls">拨打电话</string>
     <string name="manage">管理</string>
     <string name="manage_all_files">管理所有文件</string>
-    <string name="manage_app_and_plugin_permissions">管理应用和插件权限</string>
+    <string name="manage_app_and_plugin_permissions">查看和申请本应用的 Android 权限</string>
     <string name="mandatory_update">强制更新</string>
     <string name="manual_download">手动下载</string>
     <string name="medium_icon">中图标</string>
@@ -1800,6 +1791,24 @@
     <string name="missing_pluginid">缺少 pluginId</string>
     <string name="missing_targetplugin_or_method">缺少 targetPlugin 或 method</string>
     <string name="modified">已修改</string>
+    <string name="plugin_integrity_manifest_changed">插件声明文件 plugin.json 已被修改。插件可能已被篡改，存在安全风险。</string>
+    <string name="plugin_integrity_tampered_title">插件文件已被篡改</string>
+    <string name="plugin_integrity_tampered_message">该插件在安装后有文件被修改，或安装指纹缺失。插件可能已被篡改，存在安全风险。\n\n忽略：加载当前文件并信任当前指纹；之后文件再被修改会再次阻止加载。\n卸载：删除该插件及其数据。\n退出：停止加载并关闭插件。</string>
+    <string name="plugin_integrity_accept_failed">无法信任当前文件，插件未加载。</string>
+    <string name="load_anyway">仍然加载</string>
+    <string name="plugin_integrity_accept_hint">已信任当前文件，可以加载；之后再改动会重新阻止。</string>
+    <string name="plugin_integrity_modified_hint">插件文件在安装后被修改过，当前运行的代码与安装包不一致。</string>
+    <string name="plugin_integrity_modified_title">插件文件已修改</string>
+    <string name="risk_notice_title">插件安全提示</string>
+    <string name="risk_notice_body">使用官方证书签名的插件由本应用开发者维护。\n没有官方签名的插件没有经过审核。插件安装后可访问全部共享存储、执行任意命令；带后端的插件不受任何能力限制。\n只在你信任签名证书时安装；装错插件造成的损失可能无法恢复。</string>
+    <string name="risk_notice_install_title">插件安全提示：%1$s</string>
+    <string name="risk_notice_first_run_body">这个插件没有使用官方证书签名且带后端，可访问全部共享存储、执行任意命令，且不受任何能力限制。\n只在你信任它时继续。</string>
+    <string name="risk_notice_ack">我知道了</string>
+    <string name="risk_notice_continue">继续</string>
+    <string name="risk_notice_signature">签名：%1$s</string>
+    <string name="batch_import_risk_title">非官方插件</string>
+    <string name="batch_import_risk_warning">以下插件没有官方签名，可能不安全。请选择允许安装的插件。</string>
+    <string name="install_selected">安装所选</string>
     <string name="modify_system_settings">修改系统设置</string>
     <string name="more">更多</string>
     <string name="must_be_a_reversed_domain_name_e_g_com">⚠️ 格式应为域名倒序，如 com.example.myplugin</string>
@@ -1854,8 +1863,6 @@
     <string name="no_widgets_added_yet">没有已添加的小部件</string>
     <string name="none">无</string>
     <string name="none_2">-- 无 --</string>
-    <string name="normal_permissions">普通权限</string>
-    <string name="normal_permissions_granted">普通权限已授予</string>
     <string name="not_connected_js">未连接</string>
     <string name="not_granted">未授权</string>
     <string name="not_now">暂不更新</string>
@@ -1907,29 +1914,19 @@
     <string name="path_escape_file_canonicalpath">路径逃逸: %1$s</string>
     <string name="path_resolution_failed_e_message">路径解析失败: %1$s</string>
     <string name="permission_denied">权限被拒绝</string>
-    <string name="plugin_not_declared_permission_pluginid">插件 %1$s 未声明权限: %2$s</string>
-    <string name="plugin_capability_denied_pluginid_method">插件 %1$s 的桥方法 %2$s 被拒绝（缺少声明权限）</string>
-    <string name="permission_details">权限详情</string>
-    <string name="permission_details_plugin_name">权限详情 - %1$s</string>
     <string name="permission_granted">权限已授予</string>
     <string name="permission_management">权限管理</string>
     <string name="permission_management_feature_under">权限管理功能开发中</string>
-    <string name="permission_request_progress_current_">权限请求进度: (%1$s/%2$s) %3$s</string>
     <string name="permission_state_cleared_plugin_getp">权限状态已清除 (插件: %1$s)</string>
-    <string name="permission_state_updated_pluginid_st">权限状态已更新: %1$s -> %2$s</string>
     <string name="permission_state_updated_state_plugi">权限状态已更新: %1$s (插件: %2$s)</string>
-    <string name="permission_status">权限状态</string>
     <string name="permission_status_refreshed">权限状态已刷新</string>
     <string name="permission_still_not_granted">权限仍未授予</string>
-    <string name="permissions_permissions_values_count">权限状态: %1$s/%2$s 已授予</string>
-    <string name="permissions_required_by_the_plugin">插件所需权限</string>
     <string name="phone">电话</string>
     <string name="phone_permission">电话权限</string>
     <string name="ping_failed">ping 失败</string>
     <string name="place_the_shortcut_on_your_home_screen">请在桌面放置快捷方式</string>
     <string name="place_the_widget_on_your_home_screen">请在桌面放置小部件</string>
     <string name="please_check_the_crash_log_below_for">请查看下方的崩溃日志了解详情</string>
-    <string name="please_enable_special_permissions">请手动开启特殊权限</string>
     <string name="please_fill_in_the_main_class_name">请填写主类名</string>
     <string name="please_fill_in_the_plugin_id_and_name">请填写插件ID和名称</string>
     <string name="please_select_a_binary_file">请选择二进制文件</string>
@@ -1980,17 +1977,14 @@
     <string name="plugin_management_feature_under">插件管理功能开发中</string>
     <string name="plugin_management_ui_initialized">插件管理界面初始化完成</string>
     <string name="plugin_name">插件名称</string>
-    <string name="plugin_name_permissions">%1$s - 权限</string>
     <string name="plugin_not_found_currentpluginid">❌ 插件不存在: %1$s</string>
+    <string name="plugin_loading">正在载入插件…</string>
     <string name="plugin_not_found_currentpluginid_2">插件不存在: %1$s</string>
     <string name="plugin_not_found_pluginid">插件不存在: %1$s</string>
     <string name="plugin_not_found_pluginid_2">❌ 插件不存在: %1$s</string>
     <string name="plugin_not_installed_pluginid">插件未安装: %1$s</string>
     <string name="plugin_notice_optional">插件说明（可选）</string>
     <string name="plugin_notification">插件通知</string>
-    <string name="plugin_permissions">插件权限</string>
-    <string name="manage_plugin_permissions">管理插件权限</string>
-    <string name="plugin_permissions_size_permission_s">%1$s 项权限</string>
     <string name="plugin_plugin_name">插件: %1$s</string>
     <string name="plugin_repository">插件仓库</string>
     <string name="plugin_restore_complete">插件恢复完成</string>
@@ -2074,14 +2068,9 @@
     <string name="requesting">请求中...</string>
     <string name="requesting_group_current_total">请求中: %1$s (%2$s/%3$s)</string>
     <string name="requesting_permission_permission">请求权限: %1$s</string>
-    <string name="requesting_permissions">正在请求权限...</string>
     <string name="requesting_permissions_in_batch_perm">批量请求权限: %1$s</string>
     <string name="reset">重置</string>
     <string name="reset_all_ui_config_to_defaults_this">确定要重置所有 UI 配置为默认值吗？此操作不可撤销。</string>
-    <string name="revoke_all_permissions">全部撤销</string>
-    <string name="permission_revoked_permission">已撤销权限: %1$s</string>
-    <string name="permission_unblocked_permission">已解除权限封禁: %1$s</string>
-    <string name="all_permissions_revoked">已撤销全部权限</string>
     <string name="reset_config">重置配置</string>
     <string name="reset_to_default">重置为默认</string>
     <string name="reset_to_default_config">已重置为默认配置</string>
@@ -2129,7 +2118,6 @@
     <string name="saving">保存中...</string>
     <string name="saving_config_appwidgetid_appwidgeti">保存配置: appWidgetId=%1$s</string>
     <string name="saving_file_currentfile_content_leng">保存文件: %1$s, 内容长度: %2$s</string>
-    <string name="saving_permission_config_pluginid_pe">保存权限配置: %1$s -> %2$s = %3$s</string>
     <string name="saving_plugin_signature_pluginid">保存插件签名: %1$s</string>
     <string name="screenshot_failed">截图失败</string>
     <string name="screenshot_failed_could_not_get_activity">截图失败: 无法获取Activity</string>
@@ -2213,7 +2201,6 @@
     <string name="small_spacing">小间距</string>
     <string name="sms">短信</string>
     <string name="sms_permission">短信权限</string>
-    <string name="some_permissions_denied">部分权限被拒绝</string>
     <string name="some_permissions_denied_deniedpermis">部分权限被拒绝: %1$s</string>
     <string name="source_dir_javasrcdir_absolutepath">  源码目录: %1$s</string>
     <string name="source_manage">源管理</string>
@@ -2233,15 +2220,10 @@
     <string name="all_sources">全部源</string>
     <string name="special">特殊</string>
     <string name="special_permission_required">需要特殊权限</string>
-    <string name="special_permission_requires_enabling">特殊权限，需在系统设置中开启</string>
-    <string name="special_permission_requires_enabling_2">特殊权限，需在系统设置中手动开启</string>
-    <string name="special_permissions">特殊权限</string>
-    <string name="special_permissions_enable_manually_in">特殊权限：需在系统设置中手动开启</string>
     <string name="stack_trace_n">堆栈信息:\n</string>
     <string name="start_command_required">启动命令（必需）</string>
     <string name="start_command_runs_in_sh_lc_to_s">宿主会用 sh -lc 执行该命令，并注入 $PORT、$PLUGIN_ID、$WORK_DIR 环境变量。这里做依赖检测并启动后端，例如 "sh scripts/start.sh"。运行环境（内置/实体 Termux、Termux/proot）在开发页全局设定。</string>
     <string name="start_command_run_in_terminal_when_the">启动命令（插件打开时在终端中执行）</string>
-    <string name="permissions">权限</string>
     <string name="dependencies">依赖项</string>
     <string name="min_host_version">最低宿主版本</string>
     <string name="api_level">API 级别</string>
@@ -2285,7 +2267,6 @@
     <string name="storage_permission_is_required_for">需要存储权限才能正常使用</string>
     <string name="storage_permission_is_required_to_take_a">需要存储权限才能截图</string>
     <string name="storage_permission_required">需要存储权限</string>
-    <string name="storage_test_plugin">存储测试插件</string>
     <string name="success">成功</string>
     <string name="success_color">成功色</string>
     <string name="success_false_error_could_not_get">{"success":false,"error":"无法获取Activity上下文"}</string>
@@ -2324,7 +2305,7 @@
     <string name="terminal_environment_notice">终端环境提示</string>
     <string name="terminal_settings">终端设置</string>
     <string name="terminal_started">启动终端成功</string>
-    <string name="termux_backend_plugin_example_python">Termux 后端插件示例（Python 后端）</string>
+    <string name="termux_backend_plugin_example_python">启动脚本后端示例（宿主注入 PORT 并执行 scripts/start.sh）</string>
     <string name="termux_local">Termux 本机</string>
     <string name="test">测试</string>
     <string name="test_backend">测试后端</string>
@@ -2348,8 +2329,6 @@
     <string name="this_feature_requires_android_8_0">Android 8.0+ 才支持此功能</string>
     <string name="this_is_an_example_plugin">这是一个示例插件</string>
     <string name="this_notice_appears_when_the_plugin_is">提示：首次打开插件时会显示此说明，用户可选择不再提示</string>
-    <string name="this_plugin_declares_no_permissions">该插件没有声明任何权限</string>
-    <string name="this_plugin_declares_no_permissions_2">该插件没有声明权限</string>
     <string name="this_requires_android_8_0_long_press">Android 8.0+ 才支持此功能，请长按桌面手动添加</string>
     <string name="time_1x1_bound_plugin_info_name">[%1$s] ✅ 1x1绑定插件: %2$s</string>
     <string name="time_1x1_widget_updated">[%1$s] ✅ 1x1小部件更新完成</string>
@@ -2456,7 +2435,6 @@
     <string name="title_log_viewer">运行日志</string>
     <string name="title_permission_manager">权限管理</string>
     <string name="title_plugin_manage">插件管理</string>
-    <string name="title_plugin_permission">插件权限管理</string>
     <string name="title_ui_config">UI 个性化</string>
     <string name="title_widget_1x1_config">配置快捷方式</string>
     <string name="toast_failed_to_show">Toast 显示失败</string>
@@ -2685,11 +2663,6 @@
     <string name="custom_permission_run_command_description">允许在内置插件运行时中执行命令</string>
     <string name="global_crash_handler_installed">全局崩溃处理已安装</string>
     <string name="retained_session_webview_cached">WebView 会话已保留，下次打开直接复用</string>
-    <string name="permission_gate_title">权限</string>
-    <string name="permission_gate_native_message">此插件需要使用以下权限：</string>
-    <string name="permission_gate_web_message">此插件需要以下尚未授予的权限：</string>
-    <string name="permission_gate_manage">管理权限</string>
-    <string name="permission_gate_never_show">不再显示</string>
     <string name="no_web_plugins_manageable">暂无可管理的 Web 插件</string>
     <string name="only_web_plugins_can_be_managed">此处仅可管理 Web 插件。原生插件权限由系统管控。</string>
     <string name="retain_session_single_window_reuse">已开启保留会话：复用该插件的既有窗口</string>
@@ -2837,4 +2810,135 @@
     <string name="files_bak_restore_failed">无法恢复 %1$s</string>
     <string name="files_open_archive">浏览压缩包</string>
     <string name="files_open_archive_hint">请在文件列表中打开该压缩包</string>
+
+    <!-- 7.1.0 插件签名 / 信任 -->
+    <string name="plugin_install_unknown_title">未知插件签名</string>
+    <string name="plugin_install_unknown_message">这个插件已签名，但签名证书不在信任列表中。只有在你信任来源时才继续。</string>
+    <string name="plugin_install_unsigned_title">插件未签名</string>
+    <string name="plugin_install_unsigned_message">这个安装包没有签名，可能被修改过或来自不可信来源。请确认信任后再继续。</string>
+    <string name="plugin_install_signer_changed_title">插件签名证书已变化</string>
+    <string name="plugin_install_signer_changed_message">这个安装包使用的证书与已安装版本不同。正常轮换密钥会导致这种情况，但也可能是其他人重新打包了这个插件。</string>
+    <string name="plugin_install_plugin_line">插件：%1$s %2$s（%3$s）</string>
+    <string name="plugin_install_downloading_progress">下载中 %1$d%%</string>
+    <string name="plugin_install_installing">安装中…</string>
+    <string name="plugin_install_paused">已暂停</string>
+    <string name="plugin_install_pause">暂停下载</string>
+    <string name="plugin_install_resume">继续下载</string>
+    <string name="plugin_install_retry">重试</string>
+    <string name="plugin_install_signature_info">签名证书</string>
+    <string name="plugin_install_signer_type">签名类型：%1$s</string>
+    <string name="plugin_install_fingerprint_line">SHA-256：%1$s</string>
+    <string name="plugin_install_subject_line">主题：%1$s</string>
+    <string name="plugin_install_previous_signer">原证书 SHA-256：%1$s</string>
+    <string name="plugin_install_no_signature">这个安装包未签名。</string>
+    <string name="plugin_install_trust_and_install">信任此签名并安装</string>
+    <string name="plugin_install_install_once">仅本次安装</string>
+    <string name="plugin_install_cancel">取消</string>
+    <string name="plugin_install_rejected_invalid">签名验证失败：%1$s</string>
+    <string name="plugin_install_rejected_unsigned_update">已签名的插件不能被无签名包更新。请用同一把密钥重新签名。</string>
+
+    <string name="plugin_no_update_url">该插件没有提供更新地址</string>
+    <string name="plugin_trust_title">插件信任</string>
+    <string name="plugin_trust_desc">插件按签名证书建立信任，不看包内自报的名字。官方证书内置且锁定；导入的密钥与证书可以在这里信任或撤销。</string>
+    <string name="plugin_trust_official">官方签名证书</string>
+    <string name="plugin_trust_official_desc">随当前构建内置，不能删除。</string>
+    <string name="plugin_trust_default_key">本机默认签名密钥</string>
+    <string name="plugin_trust_default_key_desc">插件向导首次需要签名时在本机随机生成，之后每次打包都复用它。不会同步到其他设备。</string>
+    <string name="plugin_trust_custom_keys">我的签名密钥</string>
+    <string name="plugin_trust_custom_keys_desc">从向导或本页导入的 JKS / PKCS12 密钥。导入即把对应证书标记为可信。</string>
+    <string name="plugin_trust_trusted_certs">导入的证书</string>
+    <string name="plugin_trust_trusted_certs_desc">只有公钥、没有私钥的受信证书。用于信任某个插件作者的签名。</string>
+    <string name="plugin_trust_empty">暂无条目</string>
+    <string name="plugin_trust_locked">已锁定</string>
+    <string name="plugin_trust_trusted">已信任</string>
+    <string name="plugin_trust_untrusted">未信任</string>
+    <string name="plugin_trust_export_jks">导出 JKS</string>
+    <string name="plugin_trust_import_key">导入 JKS</string>
+    <string name="plugin_trust_import_cert">导入证书</string>
+    <string name="plugin_trust_generate_default">生成默认密钥</string>
+    <string name="plugin_trust_remove">删除</string>
+    <string name="plugin_trust_remove_title">删除签名密钥？</string>
+    <string name="plugin_trust_remove_message">用这把密钥签名的插件会变成未知签名。已安装插件不会被卸载。</string>
+    <string name="plugin_trust_removed">已删除</string>
+    <string name="plugin_trust_imported">签名已加入信任列表</string>
+    <string name="plugin_trust_import_failed">无法导入签名：%1$s</string>
+    <string name="plugin_trust_exported">JKS 已导出</string>
+    <string name="plugin_trust_export_failed">无法导出 JKS：%1$s</string>
+    <string name="plugin_trust_invalid_cert">所选文件里没有找到证书</string>
+    <string name="plugin_trust_fingerprint">SHA-256 指纹</string>
+    <string name="plugin_trust_expand_details">详细信息</string>
+    <string name="plugin_trust_collapse_details">详细信息</string>
+    <string name="plugin_trust_created_at">创建于 %1$s</string>
+    <string name="plugin_trust_valid_until">有效期至 %1$s</string>
+    <string name="plugin_trust_never_expires">无有效期</string>
+    <string name="plugin_trust_default_missing">尚未生成默认密钥</string>
+    <string name="plugin_trust_generated">默认签名密钥已生成</string>
+    <string name="plugin_trust_stat_official">官方</string>
+    <string name="plugin_trust_stat_keys">密钥</string>
+    <string name="plugin_trust_stat_certs">证书</string>
+    <string name="plugin_trust_fingerprint_copied">指纹已复制</string>
+    <string name="plugin_trust_key_alias">别名：%1$s</string>
+
+    <string name="wizard_signing_title">签名密钥</string>
+    <string name="wizard_signing_desc">插件包使用 JAR v1 签名。持续使用同一把密钥，后续更新才能保持同一签名身份。</string>
+    <string name="wizard_signing_default">默认密钥</string>
+    <string name="wizard_signing_custom">自定义密钥</string>
+    <string name="wizard_signing_default_desc">在本机生成并复用于每次打包。换设备前请先导出备份。</string>
+    <string name="wizard_signing_custom_desc">选择 JKS 或 PKCS12 文件。导入后自动信任该密钥。</string>
+    <string name="wizard_signing_generating">正在准备签名密钥...</string>
+    <string name="wizard_signing_unavailable">签名密钥不可用。为避免产出无签名包，已阻止打包。</string>
+    <string name="wizard_signing_required">签名失败，未签名的产物已删除。</string>
+    <string name="wizard_signing_fingerprint_label">SHA-256 指纹</string>
+    <string name="wizard_signing_import_jks">导入 JKS</string>
+    <string name="wizard_signing_export_jks">导出默认 JKS</string>
+    <string name="wizard_signing_no_custom">尚未导入自定义密钥</string>
+    <string name="wizard_signing_password">密钥口令</string>
+    <string name="wizard_signing_alias">别名（可选）</string>
+    <string name="wizard_signing_alias_hint">留空则使用第一个私钥</string>
+    <string name="wizard_signing_export_password">导出口令</string>
+    <string name="wizard_signing_export_password_hint">至少 6 位。以后导入这个 JKS 时需要输入。</string>
+    <string name="wizard_signing_export_password_confirm">再次输入口令</string>
+    <string name="wizard_signing_password_mismatch">两次输入的口令不一致</string>
+    <string name="wizard_signing_confirm">确定</string>
+    <string name="wizard_signing_cancel">取消</string>
+    <string name="wizard_signing_key_imported">签名密钥已导入</string>
+    <string name="wizard_signing_key_import_failed">无法导入签名密钥：%1$s</string>
+    <string name="wizard_signing_export_done">默认 JKS 已导出</string>
+    <string name="wizard_signing_export_failed">无法导出 JKS：%1$s</string>
+    <string name="wizard_signing_selected">已选择</string>
+
+    <string name="plugin_signer_official">官方</string>
+    <string name="plugin_signer_default">默认</string>
+    <string name="plugin_signer_custom">自定义</string>
+    <string name="plugin_signer_unknown">未知</string>
+    <string name="plugin_signer_unsigned">未签名</string>
+
+    <string name="manage_plugin_trust">插件信任</string>
+    <string name="manage_plugin_trust_desc">查看官方、默认与导入的插件签名证书</string>
+
+    <!-- 引导页主要特色 -->
+    <string name="onboarding_container_title">容器与终端</string>
+    <string name="onboarding_container_desc">内置 Proot Debian 容器与终端，无需安装 Termux 即可运行 Linux 命令。\n也可以切换实体 Termux，复用已有的容器和软件包。</string>
+    <string name="onboarding_container_init_title">容器正在后台安装</string>
+    <string name="onboarding_files_title">文件管理</string>
+    <string name="onboarding_files_desc">单栏 / 双栏文件管理器，支持压缩包、APK、图片、文本等常用格式。\n内置快速滚动、批量操作与路径跳转。</string>
+    <string name="onboarding_editor_title">代码编辑器与插件开发</string>
+    <string name="onboarding_editor_desc">语法高亮编辑器与可视化插件向导，可创建原生、Web、CUI 插件。\n多标签、搜索替换、大文件分页一应俱全。</string>
+    <string name="onboarding_docs_title">文档中心</string>
+    <string name="onboarding_docs_desc">使用帮助、插件开发文档与模板说明全部内置。\n离线可查，边看边做。</string>
+    <string name="onboarding_plugins_title">插件仓库与管理</string>
+    <string name="onboarding_plugins_desc">从插件仓库一键安装，或导入本地 TPK。\n支持签名校验、完整性检查、权限与信任管理，原生、Web、CUI 插件统一管理。</string>
+    <string name="onboarding_ready_desc">主要功能已经就绪，开始探索吧。\n后续可在「管理」中随时查看文档、信任与设置。</string>
+
+    <!-- 实体 Termux 未就绪 -->
+    <string name="real_termux_builtin_hint">提示：改用内置 Proot 容器可以避免以上权限与配置问题，无需安装或设置实体 Termux。也可以在「管理 -> 后端设置」中切换。</string>
+    <string name="real_termux_allow_external_apps_guide">Termux 未开启 allow-external-apps：\n1. 打开 Termux，编辑 ~/.termux/termux.properties。\n2. 加入或取消注释：allow-external-apps=true\n3. 重启 Termux 后回到本应用重试。</string>
+    <string name="real_termux_open_app_info">应用信息</string>
+    <string name="real_termux_exit_plugin">退出插件</string>
+    <string name="real_termux_open_termux">打开Termux</string>
+
+    <!-- 插件信任页 -->
+    <string name="plugin_trust_installed_signers">已安装插件签名</string>
+    <string name="plugin_trust_installed_signers_desc">这些证书来自已安装插件，可在此直接信任或撤销</string>
+    <string name="plugin_trust_cert_scope">同一证书签名的所有插件共用这份信任</string>
 </resources>

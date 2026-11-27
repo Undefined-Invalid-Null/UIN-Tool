@@ -95,8 +95,10 @@ import com.UIN.Tool.ui.components.unified.UnifiedDialog
 import com.UIN.Tool.ui.components.unified.UnifiedStatusChip
 import com.UIN.Tool.utils.Str
 import com.UIN.Tool.utils.UIConfig
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.snapshotFlow   // 正确包名：它在 compose.runtime，不在 kotlinx.coroutines.flow
@@ -408,6 +410,16 @@ fun FileListPane(
     // 手势协程是**长驻**的，闭包里捕到的 visible 只有按键变化时才会更新；
     // 过滤/排序一改就得读到最新的那份，否则区间会落在旧列表的下标上。
     val latestVisible = rememberUpdatedState(visible)
+    // 11.txt 第 4 条：目录内容一落地就在后台把「应用目录 / APK」的图标预热进缓存。
+    // FileRow 的 produceState 用 AppIconResolver.peek 当初值，滑到哪一行时缓存已经热了，
+    // 不会再出现「先文件夹、后软件图标」。普通条目由 maybeHasAppIcon 直接跳过。
+    LaunchedEffect(pane.cwd, visible) {
+        withContext(Dispatchers.IO) {
+            // 前 32 个已由 ViewModel 在扫盘时预热；这里继续把剩余的应用图标
+            // 在后台补齐（上限 256，避免极端目录把 IO 占满）。
+            AppIconResolver.prefetch(context, visible.items, limit = 256)
+        }
+    }
     // j.txt 第 8 条：第二笔起要读到**上一次横滑的终点**（= VM 的 rangeAnchor），
     // 以及当前是否已在多选。pointerInput 是长驻协程，必须走 rememberUpdatedState，
     // 否则闭包里永远是首帧的 null / false。
@@ -536,6 +548,17 @@ fun FileListPane(
         if (target > 0 && listState.firstVisibleItemIndex < target) {
             listState.scrollToItem(target)
         }
+    }
+
+    // 7.txt 第 1 条：换排序方式后直接回到列表顶部，不恢复排序前的位置。
+    // 用 lastSort 区分「首次组合」与「排序真的变了」—— 首次组合必须保留
+    // pane.scrollIndex 的接续行为，否则从别的页面切回来会被顶到最上面。
+    var lastSort by remember(pane.cwd, pane.filter) { mutableStateOf(pane.sort) }
+    LaunchedEffect(pane.sort) {
+        if (lastSort == pane.sort) return@LaunchedEffect
+        lastSort = pane.sort
+        restorePending = false
+        listState.scrollToItem(0)
     }
 
     // 落点脉冲（4.16 的「主题色描边」）：全表**只跑这一条**无限动画，再由每行按自己的
@@ -1316,7 +1339,7 @@ private fun CenteredHint(
  * 所以要先减掉首项的滚动量才和触摸坐标对得上；超出首尾时钳到边界，
  * 手指拖出列表外仍能选到最后一行，而不是突然中断。
  */
-private fun indexAtY(listState: LazyListState, y: Float): Int? {
+internal fun indexAtY(listState: LazyListState, y: Float): Int? {
     val info = listState.layoutInfo
     val visible = info.visibleItemsInfo
     if (visible.isEmpty()) return null

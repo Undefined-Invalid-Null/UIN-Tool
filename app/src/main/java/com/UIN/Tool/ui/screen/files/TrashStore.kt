@@ -133,7 +133,7 @@ object TrashStore {
                     JSONObject().apply {
                         put("id", itemDir.name)
                         put("name", target.name)
-                        put("originalPath", target.absolutePath)
+                        put("originalPath", StorageBypass.toDisplayPath(target.absolutePath))
                         put("isDir", data.isDirectory)
                         put("size", size)
                         put("deletedAt", System.currentTimeMillis())
@@ -190,7 +190,8 @@ object TrashStore {
             if (!data.exists()) return@withContext null
             // 老条目 / meta 坏掉时没有原路径可回 —— 宁可报失败，也不往当前工作目录乱放
             if (item.originalPath.isBlank()) return@withContext null
-            var dest = File(item.originalPath)
+            // 9.txt 第 7 条：原位置可能落在 Android/data、Android/obb，恢复时走零宽字符路径。
+            var dest = StorageBypass.file(item.originalPath)
             if (dest.exists()) dest = FileOps.uniqueSibling(dest)
             val parent = dest.parentFile
             if (parent != null && !parent.exists() && !parent.mkdirs()) return@withContext null

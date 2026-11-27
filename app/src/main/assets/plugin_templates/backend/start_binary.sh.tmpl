@@ -1,18 +1,45 @@
 #!/usr/bin/env sh
 # {{PLUGIN_NAME}} 二进制后端启动脚本
 # 由 UIN Tool 用 sh -lc 执行：依赖检测 + 启动后端
-# 宿主已注入环境变量：PORT（动态端口）、PLUGIN_ID、PLUGIN_DIR、WORK_DIR
+# 宿主已注入环境变量：PORT（动态端口）、PLUGIN_ID、PLUGIN_DIR、WORK_DIR、UIN_TOKEN
+#
+# 打包时把你要分发的二进制放到插件的 backend/myapp。
+# 后端实际运行环境：
+#   - 内置 Proot：Debian (glibc)
+#   - 实体 Termux 本机：Android (bionic)
+# 两边都能跑的形态是「静态链接的 Linux aarch64 可执行文件」；
+# Android NDK 的动态可执行文件在 Debian 容器里缺少 /system/bin/linker64。
 set -e
 
 cd "$(dirname "$0")"
 
-# ---- 启动用户选择的二进制文件（打包时复制到 backend/myapp） ----
-if [ ! -f "../backend/myapp" ]; then
-    echo "[start.sh] binary not found: backend/myapp"
+BIN="../backend/myapp"
+if [ ! -f "$BIN" ]; then
+    echo "[start.sh] binary not found: backend/myapp" >&2
     exit 1
 fi
 
-chmod +x "../backend/myapp" 2>/dev/null || true
+# 插件目录在共享存储（/storage/emulated/0）上，通常以 noexec 挂载：
+# 即使 chmod +x，直接 exec 也会 Permission denied。复制到可执行目录再运行。
+# 部分实体 Termux 环境没有 /tmp，所以按 TMPDIR -> /tmp -> $HOME 依次尝试。
+TMP_BASE=""
+for dir in "${TMPDIR:-}" /tmp "${HOME:-}/.uin_tmp"; do
+    [ -n "$dir" ] || continue
+    mkdir -p "$dir" 2>/dev/null || continue
+    if ( : > "$dir/.uin_start_probe" ) 2>/dev/null; then
+        rm -f "$dir/.uin_start_probe"
+        TMP_BASE="$dir"
+        break
+    fi
+done
+if [ -z "$TMP_BASE" ]; then
+    echo "[start.sh] no writable exec dir (TMPDIR/tmp/HOME)" >&2
+    exit 1
+fi
 
-echo "[start.sh] starting binary backend on 127.0.0.1:${PORT:-8000}"
-exec ../backend/myapp
+RUN="$TMP_BASE/uin_backend.$$"
+cp "$BIN" "$RUN"
+chmod +x "$RUN"
+
+echo "[start.sh] starting binary backend on 127.0.0.1:${PORT:-8000}" >&2
+exec "$RUN"

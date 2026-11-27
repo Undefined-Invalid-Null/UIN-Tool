@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 7.0.0 |
-| Corresponding App Version | v7.0.0 (Build 27) |
-| Last Updated | November 19, 2026 |
+| Document Version | 7.1.0 |
+| Corresponding App Version | v7.1.0 (Build 28) |
+| Last Updated | November 27, 2026 |
 
 > **Signing key change (from 7.0.0)**: this release uses a new signing key. Installing over an older build will be rejected ("App not installed" or a signature mismatch); uninstall the old version first. Uninstalling clears app data, so back it up beforehand.
 
@@ -27,7 +27,7 @@
 
 ### III. Native Plugin Development
 - [3.1 Basic Structure](#31-basic-structure)
-- [3.2 Supported Android Controls](#32-supported-android-controls)
+- [3.2 Host Controls (UinViews)](#32-host-controls-uinviews)
 - [3.3 Layout Examples](#33-layout-examples)
 - [3.4 Accessing Plugin Resources](#34-accessing-plugin-resources)
 - [3.5 Plugin Data Storage API](#35-plugin-data-storage-api)
@@ -69,12 +69,11 @@
 - [7.5 Data Migration](#75-data-migration)
 - [7.6 Data Version Management](#76-data-version-management)
 
-### VIII. Permission System (Enhanced in v4.4.0)
-- [8.1 Permission Interaction Model](#81-permission-interaction-model)
-- [8.2 Permission State Management](#82-permission-state-management)
-- [8.3 Actual Permission Request Flow](#83-actual-permission-request-flow)
-- [8.4 Permission Declaration](#84-permission-declaration)
-- [8.5 Permission Types](#85-permission-types)
+### VIII. Plugin Security Model (since 7.1.0)
+- [8.1 Declarative Permissions Removed](#81-declarative-permissions-removed)
+- [8.2 Security Measures Kept by the Host](#82-security-measures-kept-by-the-host)
+- [8.3 Bridge Methods and System Permissions](#83-bridge-methods-and-system-permissions)
+- [8.4 Risk Notices](#84-risk-notices)
 
 ### IX. Plugin Notice Feature
 - [9.1 Overview](#91-overview)
@@ -94,7 +93,7 @@
 - [11.5 Device Info API](#115-device-info-api)
 - [11.6 Sensor API](#116-sensor-api)
 - [11.7 System API](#117-system-api)
-- [11.8 Permission API](#118-permission-api)
+- [11.8 System Permission API](#118-system-permission-api)
 - [11.9 Backend Communication API](#119-backend-communication-api)
 - [11.10 Data Statistics API](#1110-data-statistics-api)
 - [11.11 Location & Event API](#1111-location--event-api)
@@ -183,7 +182,7 @@ The wizard "Basic Information" page can configure the following fields (all corr
 | Version Name | Display version number | 1.0.0 | Yes |
 | Main Class Name | Full path of the entry class (native plugin) | com.example.MainPlugin | Yes |
 | Entry File | Web plugin entry (Web plugin) | web/index.html | Yes |
-| Permissions | Permissions declared by the plugin (popup multi-select) | See 8.4 | No |
+| Permissions | Removed; the field only remains for old plugins | — | No |
 | Minimum Host Version | Minimum host version number | 1 | No |
 | Category | Plugin category name | Tools | No |
 | Update URL | Plugin update check URL | https://.../plugin.json | No |
@@ -195,7 +194,7 @@ The wizard "Basic Information" page can configure the following fields (all corr
 | MIME Types | File types supported by openWith (comma-separated) | text/*,application/pdf | No |
 | Receive Types | openWith accepts text / links / files | All | No |
 
-> Icon, plugin code, and resource files are configured in subsequent wizard steps. The `signature` field was removed in 6.2.0 (tamper detection now uses SHA-256 file fingerprint TOFU verification); do not write it.
+> Icon, plugin code, and resource files are configured in subsequent wizard steps. The `signature` field was removed in 6.2.0 (from 7.1.0 the install identity comes from the TPK JAR v1 signature); do not write it.
 >
 > Since v5.5.0, wizard fields are streamlined: no longer provides "Max Memory / Max CPU Time / Max Concurrent Tasks (resource limits), Dependencies, API Level, Backend Keep-Alive" input fields (these fields are not written to wizard-generated plugin.json; `backendMaxRetries`/`backendLogLevel`/`backendEnv` are reserved fields, see 12.3.3). "Plugin Notice (notice)" is retained.
 
@@ -262,6 +261,8 @@ Based on the selected plugin type, write the corresponding code. See each sectio
 
 ### 3.1 Basic Structure
 
+From 7.1.0 the native plugin UI uses the host `UinViews`. Colors, corner radii, text sizes and spacing all come from `UinTheme`, so dark mode and theme changes follow automatically. Do not hard-code colors or wrap system widgets such as `new Button(context)` in their default styling.
+
 ```kotlin
 package com.example
 
@@ -269,15 +270,13 @@ import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
 import com.UIN.Tool.plugin.PluginInterface
+import com.UIN.Tool.plugin.UinTheme
+import com.UIN.Tool.plugin.UinViews
 
 class MainPlugin : PluginInterface {
 
-    private var context: Context? = null
     private var rootView: View? = null
     private var clickCount = 0
 
@@ -285,46 +284,36 @@ class MainPlugin : PluginInterface {
         context: Context,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View? {
-        this.context = context
-        val appContext = context.applicationContext
-
-        val layout = LinearLayout(appContext).apply {
+    ): View {
+        val page = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(50, 50, 50, 50)
+            setBackgroundColor(UinTheme.getColorBackground(context))
+            setPadding(
+                UinTheme.dp(context, 16f),
+                UinTheme.dp(context, 16f),
+                UinTheme.dp(context, 16f),
+                UinTheme.dp(context, 24f)
+            )
         }
 
-        val title = TextView(appContext).apply {
-            text = "My Plugin"
-            textSize = 24f
-            setTextColor(0xFF37474F.toInt())
-            setPadding(0, 0, 0, 20)
+        val card = UinViews.card(context, "Sample Plugin", "All controls come from the host")
+        val counter = UinViews.text(
+            context,
+            "Clicks: 0",
+            UinTheme.getColorTextSecondary(context),
+            UinTheme.getTextBodySize(context).toFloat()
+        )
+        val button = UinViews.button(context, "Tap me", UinViews.BUTTON_PRIMARY)
+        button.setOnClickListener {
+            clickCount++
+            counter.text = "Clicks: $clickCount"
         }
 
-        val counterText = TextView(appContext).apply {
-            text = "Click count: 0"
-            textSize = 16f
-            setTextColor(0xFF666666.toInt())
-            setPadding(0, 0, 0, 20)
-        }
-
-        val button = Button(appContext).apply {
-            text = "Click Me"
-            setBackgroundColor(0xFF37474F.toInt())
-            setTextColor(0xFFFFFFFF.toInt())
-            setOnClickListener {
-                clickCount++
-                counterText.text = "Click count: $clickCount"
-                Toast.makeText(context, "Clicked $clickCount times", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        layout.addView(title)
-        layout.addView(counterText)
-        layout.addView(button)
-
-        rootView = layout
-        return rootView
+        card.addView(counter)
+        card.addView(button)
+        page.addView(card)
+        rootView = page
+        return page
     }
 
     override fun onResume() { }
@@ -335,39 +324,56 @@ class MainPlugin : PluginInterface {
 }
 ```
 
-### 3.2 Supported Android Controls
+> `PluginContext` is also the receipt entry point: call `(context as PluginContext).finish(Bundle().apply { putBoolean("refresh", true) })` when work is done, and the host refreshes lists and focuses files as needed.
 
-| Control | Description | Common Methods |
-|---------|-------------|----------------|
-| TextView | Text display | setText(), setTextSize(), setTextColor() |
-| EditText | Text input | getText(), setHint() |
-| Button | Button | setText(), setOnClickListener() |
-| ImageView | Image display | setImageResource(), setImageBitmap() |
-| LinearLayout | Linear layout | setOrientation(), setGravity() |
-| RelativeLayout | Relative layout | addRule() |
-| FrameLayout | Frame layout | Stacked views |
-| ScrollView | Scroll view | Wraps content |
-| ProgressBar | Progress bar | setProgress(), setVisibility() |
-| CheckBox | Checkbox | setChecked(), isChecked() |
-| Switch | Toggle | setChecked(), isChecked() |
+### 3.2 Host Controls (UinViews)
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `text(context, value, color, sizePx)` | TextView | Plain text with theme colors and sizes |
+| `card(context, title, subtitle)` | LinearLayout | Card container with a theme-colored bar beside the title |
+| `button(context, label, role)` | Button | Unified button; role is `BUTTON_PRIMARY` / `BUTTON_OUTLINE` / `BUTTON_TEXT` / `BUTTON_DESTRUCTIVE` |
+| `input(context, hint, password)` | EditText | Input field with a themed focus border |
+| `checkbox(context, label)` | CheckBox | Checkbox |
+| `toggle(context, label)` | Switch | Toggle switch |
+| `slider(context, max, value)` | SeekBar | Slider |
+| `progress(context, max, value)` | ProgressBar | Horizontal progress bar |
+| `dropdown(context, items, selectedIndex, onSelected)` | LinearLayout | Dropdown drawn with PopupWindow; use `UinViews.OnItemSelected` for `onSelected` |
+| `segmented(context, options, selectedIndex, onSelected)` | LinearLayout | Segmented control; use `UinViews.OnSegmentSelected` for `onSelected` |
+| `divider(context)` | View | 1dp divider |
+| `chip(context, label, color)` | TextView | Small label or badge |
+| `listItem(context, avatar, title, subtitle, trailing, onClick)` | View | List row with a tappable full width |
+| `shape(fill, radius)` / `shapeWithStroke(fill, stroke, radius, width)` | GradientDrawable | Unified rounded background and border |
+| `ripple(color, content)` / `alpha(color, factor)` / `dp(context, value)` | GradientDrawable / Int / Int | Ripple background, color alpha, dp-to-px utility methods |
+
+> Read colors from `UinTheme`: `getColorPrimary`, `getColorTextPrimary`, `getColorSurface`, `getColorDivider` and so on; use `UinTheme.dp(context, x)` for sizes. `Spinner` is no longer exported, so use `dropdown` instead.> Read colors from `UinTheme`: `getColorPrimary`, `getColorTextPrimary`, `getColorSurface`, `getColorDivider` and so on; use `UinTheme.dp(context, x)` for sizes. `Spinner` is no longer exported, so use `dropdown` instead.
 
 ### 3.3 Layout Examples
 
 ```kotlin
-// Linear layout (vertical)
-val layout = LinearLayout(appContext).apply {
-    orientation = LinearLayout.VERTICAL
-    layoutParams = ViewGroup.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    )
-}
+val card = UinViews.card(context, "Settings", null)
 
-// Linear layout (horizontal)
-val rowLayout = LinearLayout(appContext).apply {
-    orientation = LinearLayout.HORIZONTAL
-    gravity = Gravity.CENTER_VERTICAL
-}
+card.addView(UinViews.text(
+    context, "Mode", UinTheme.getColorTextSecondary(context),
+    UinTheme.getTextCaptionSize(context).toFloat()
+))
+card.addView(UinViews.segmented(
+    context,
+    arrayOf("Simple", "Full"),
+    0
+) { index -> /* switch mode */ })
+
+card.addView(UinViews.divider(context))
+card.addView(UinViews.input(context, "Enter a name", false))
+card.addView(UinViews.checkbox(context, "Remember this choice"))
+
+card.addView(UinViews.button(context, "Save", UinViews.BUTTON_PRIMARY).apply {
+    setOnClickListener {
+        // read the input and checkbox state
+    }
+})
+
+page.addView(card)
 ```
 
 ### 3.4 Accessing Plugin Resources
@@ -491,18 +497,14 @@ val dataVersion = pctx.getDataVersion()       // Read (default 0)
 pctx.markDataMigrated()                       // Mark as migrated
 val migrated = pctx.isDataMigrated()
 
-// ============ Permission State Management ============
-// Since v5.5.0, the old permission_state (0/1/2 single value) API is deprecated.
-// Permission status is now determined per permission (granted / blocked).
-// Old interfaces are retained for compatibility but no longer drive the interaction flow.
-// Please use PluginPermissionManager's
-// checkPluginPermission / setPermissionBlocked / getPluginPermissionStatus.
-// Example (old interface, deprecated):
-val state = pctx.getPermissionState()         // 0/1/2 (@Deprecated)
-pctx.setPermissionState(1)  // 1=granted (@Deprecated)
-pctx.shouldShowPermissionDialog()             // true when state==0 (@Deprecated)
-pctx.getPermissionStateDescription()          // "Unauthorized"/"Authorized"/"Denied" (@Deprecated)
-pctx.clearPermissionState()                   // Reset to unauthorized (@Deprecated)
+// ============ Permission State (deprecated) ============
+// Since 7.1.0 the declarative plugin permission system is gone; these interfaces
+// only remain for binary compatibility and have no effect.
+val state = pctx.getPermissionState()         // Returns the old compatibility value; no longer used
+pctx.setPermissionState(1)                    // Writes the compatibility value only
+pctx.shouldShowPermissionDialog()             // The result no longer drives any dialog
+pctx.getPermissionStateDescription()          // Compatibility description
+pctx.clearPermissionState()                   // Clears the compatibility value
 ```
 
 ---
@@ -537,8 +539,7 @@ your-plugin/
     "mainClass": "",
     "apiLevel": 21,
     "uiType": "web",
-    "entry": "web/index.html",
-    "permissions": "android.permission.INTERNET,android.permission.VIBRATE"
+    "entry": "web/index.html"
 }
 ```
 
@@ -864,6 +865,8 @@ if __name__ == "__main__":
 
 > Legacy fields `backendPort`, `backendEntry`, `backendBinary`, `backendPreCommand`, etc. are no longer used by the new workflow; `migrateLegacyBackend()` automatically converts them to `backendStartCommand` when the plugin is loaded (completed in memory, not written back to the plugin file).
 
+**Binary backends**: plugin directories live on shared storage, which is usually mounted `noexec`, so a startup script cannot `exec` a binary from the plugin directory (it fails with `Permission denied`). Copy the binary to an executable location such as `$TMPDIR`, `/tmp` or `$HOME` first. The backend must run both in the built-in proot (Debian / glibc) and in real Termux (bionic), so ship a **statically linked Linux aarch64 executable**; Android NDK bionic dynamic binaries lack `/system/bin/linker64` inside the Debian container.
+
 ### 5.5 Frontend-Backend Communication
 
 The frontend uniformly calls through `UINPlugin.callBackendApi` proxy, the host sends HTTP requests to `http://127.0.0.1:<dynamicPort>/<path>`, the frontend does not need to worry about the actual port:
@@ -959,7 +962,7 @@ The host communicates with the backend via HTTP; the backend must follow these c
 - Suitable for: command-line tools, script automation, interactive interpreters, service consoles, etc.
 - The plugin page only shows a placeholder prompt; the real interface is the full-screen terminal
 - The terminal can use the host's built-in bash, python3, and other commands
-- Scripts can obtain plugin information via `export PLUGIN_ID=... PLUGIN_DIR=$(pwd)` in `backendPreCommand`
+- The host injects `PLUGIN_ID`, `PLUGIN_DIR` and `WORK_DIR` automatically; when the plugin also declares a backend, the host starts it first and injects the actual port as `PORT`. Exporting the same names in the startup command overrides the defaults
 
 ### 6.2 Directory Structure and plugin.json
 
@@ -995,15 +998,15 @@ plugin.tpk
     "backendEntry": "",
     "backendAutoStart": false,
     "backendKeepAlive": false,
-    "backendPreCommand": "export PLUGIN_ID=com.example.cuitest PLUGIN_DIR=$(pwd); python3 scripts/script.py"
+    "backendPreCommand": "python3 scripts/script.py"
 }
 ```
 
 | Field | Description |
 |-------|-------------|
 | `uiType` | Fixed as `"cui"`, determines the host uses full-screen terminal flow |
-| `entry` | CUI plugins have no page entry, leave empty |
-| `backendPreCommand` | **Startup command**: executed each time the plugin opens in the plugin directory with `bash -lc "<this command>"`. Must use `export PLUGIN_ID=... PLUGIN_DIR=$(pwd)` to inject environment variables, because terminal sessions do not auto-inject them |
+| `entry` | CUI plugins have no page entry. You can point it at a shell script such as `scripts/monitor.sh`; when `backendPreCommand` is empty the host runs `sh <entry>` |
+| `backendPreCommand` | **Startup command**: executed each time the plugin opens in the plugin directory with `bash -lc "<this command>"`. The host already injects `PLUGIN_ID` / `PLUGIN_DIR` / `WORK_DIR` and, when a backend exists, `PORT`; put only the command you actually want to run here |
 | `backend` | Optional. Fill `""` for pure terminal; can also be combined with backend fields to simultaneously start an HTTP backend |
 | `backendRuntime` | Reserved field; the host does not consume it. The actual runtime is chosen by the global settings in Manage > Backend Runtime Settings |
 
@@ -1016,7 +1019,7 @@ plugin.tpk
    - Label: Startup Command (executed in terminal when plugin opens)
    - Default: `python3 scripts/script.py`
    - Empty defaults to `python3 scripts/script.py`
-   - Recommended to add `export PLUGIN_ID=... PLUGIN_DIR=$(pwd)` prefix to obtain plugin environment information
+   - The host injects `PLUGIN_ID` / `PLUGIN_DIR` / `WORK_DIR` automatically; export them yourself in the command if you need different values
 
 The wizard auto-generates a `scripts/script.py` example script (with `code.interact()` interactive interpreter):
 
@@ -1044,11 +1047,12 @@ Scripts run with the plugin directory (`<PLUGIN_DIR>/<pluginId>`) as the working
 
 | Environment Variable | Description | How to Obtain |
 |----------------------|-------------|---------------|
-| `PLUGIN_ID` | Plugin ID | Must `export PLUGIN_ID=...` in startup command |
-| `PLUGIN_DIR` | Plugin directory | Must `export PLUGIN_DIR=$(pwd)` in startup command |
+| `PLUGIN_ID` | Plugin ID | Injected by the host; can be overridden in the startup command |
+| `PLUGIN_DIR` | Plugin directory | Injected by the host; can be overridden in the startup command |
+| `PORT` | Actual backend port | Injected when the plugin declares a backend; absent for pure CUI |
 | `PWD` | Current directory | Terminal defaults to plugin directory |
 
-> Terminal sessions do **not** auto-inject `PLUGIN_ID` / `PLUGIN_DIR`, must manually export in `backendPreCommand` (as shown in the built-in cuitest plugin).
+> The host injects `PLUGIN_ID` / `PLUGIN_DIR` / `WORK_DIR` before running `backendPreCommand`, plus `PORT` when a backend exists. Exporting them again in the startup command overrides the host values, so old plugins keep working unchanged.
 
 Python example (with interactive REPL):
 
@@ -1068,9 +1072,9 @@ code.interact(banner="", local=locals())
 Shell example (run commands then exit):
 
 ```bash
-# backendPreCommand example:
-# export PLUGIN_ID=com.example.tool PLUGIN_DIR=$(pwd); bash scripts/run.sh
-echo "Plugin Dir: $PWD"
+# backendPreCommand example (the host already injected PLUGIN_ID / PLUGIN_DIR):
+# bash scripts/run.sh
+echo "Plugin Dir: $PLUGIN_DIR"
 ls -la
 python3 scripts/tool.py
 ```
@@ -1081,16 +1085,19 @@ The session stays in the terminal page after the script ends and closes when Ent
 
 1. User opens CUI plugin → `PluginHostActivity` displays placeholder view: "Opening full-screen terminal to execute command..."
 2. Host selects execution environment based on global "Backend Runtime Settings": built-in Debian container uses the environment pipeline (once Debian is ready it enters the container); real Termux directly calls `RUN_COMMAND`
-3. Starts a **full-screen terminal session** in the plugin directory with `sh -lc "<startup command>"` (`backendPreCommand`): the built-in environment launches `SimpleTerminalActivity` (PRoot container), real Termux goes through its `RUN_COMMAND` intent (no longer depends on overlay permission); when startup command is empty, opens an interactive login Shell
+3. Starts a **full-screen terminal session** in the plugin directory with `sh -lc "<startup command>"`: the built-in environment launches `SimpleTerminalActivity` (PRoot container), real Termux goes through its `RUN_COMMAND` intent (no longer depends on overlay permission); the command comes from `backendPreCommand`, falls back to `sh <entry>`, and opens an interactive login Shell when both are empty
+4. When the plugin also declares a backend (`backend: "other"` + `backendAutoStart`), the host **starts the backend first, obtains the actual port**, then opens the terminal and injects `PORT`; if the backend fails, the terminal still opens and the failure reason is shown
 4. Terminal session survives independently of the plugin page: it stays open after the script/Shell exits and closes when Enter is pressed; closing the plugin page **does not** force-kill the terminal (the session is owned by the built-in terminal page itself; `TermuxService` was removed in 6.0.0 and no longer exists in the app)
 
 ### 6.6 CUI and Backend/Proot Relationship
 
 - **Pure CUI**: `backend` left empty, only terminal, no HTTP backend
-- **CUI + Backend**: `backend: "other"` + `backendStartCommand` + `backendAutoStart: true`, host starts backend in background while launching terminal
+- **CUI + Backend**: `backend: "other"` + `backendStartCommand` + `backendAutoStart: true`; the host starts the backend first, then opens the terminal and injects `PORT`
 - **CUI + Proot**: set the global backend runtime to Real Termux + Proot container or the built-in Debian container, and the startup command executes inside that container; suitable for scenarios needing an isolated environment
 
-Note: CUI's `backendPreCommand` is a "startup command executed each time the plugin opens", semantically different from Web plugin backend's `backendStartCommand` (host executes in background with `sh -lc`, used to start HTTP service).
+Note: the CUI `backendPreCommand` / `entry` field is a "startup command executed each time the plugin opens", semantically different from the `backendStartCommand` of a Web plugin backend (host executes in background with `sh -lc`, used to start HTTP service).
+
+Requests made inside the CUI terminal do not pass through the host, so the host cannot refresh the last-activity time of the backend. A CUI plugin with a backend is therefore not recycled by the global idle timeout: stop it manually from Plugin Management after closing the terminal, or let it end when the app process exits.
 
 ---
 
@@ -1282,98 +1289,39 @@ pctx.markDataMigrated()       // Mark as migrated
 
 ---
 
-## VIII. Permission System
+## VIII. Plugin Security Model (since 7.1.0)
 
-### 8.1 Permission Interaction Model
+### 8.1 Declarative Permissions Removed
 
-> Since v5.5.0, plugin permission interaction is divided into two types: **Web plugins** (with/without backend) and **native plugins**.
+Since 7.1.0, plugins no longer request capabilities through the `permissions` field in `plugin.json`:
 
-**Web plugins** (`uiType: "web"`, including `web+backend`):
-- The permission management page can manage all its declared permissions (grant / revoke / block), **no refresh button** — the list auto-refreshes after granting/revoking; button row provides "**Grant All**" / "**Revoke All**" short text buttons (shortened from v5.5.0, ensuring complete display).
-- When opening the plugin, the host **first pops up a permission prompt dialog then opens the plugin** (dialog uses **host unified style** rendering): lists **ungranted** permissions, provides three options "OK" / "Don't Prompt Again" / "Manage Permissions" — "Manage Permissions" jumps directly to that plugin's permission management page.
+- The `permissions` field is still parsed, but it **no longer participates in any allow or deny decision**.
+- The development wizard no longer generates the permissions field, and the plugin list and plugin detail page no longer show permission badges.
+- Native plugins run in the host process with the host UID; CUI and backend plugins run under the host UID in Termux / proot. All of them can access all shared storage and run arbitrary commands.
+- **A plugin with a backend is not limited by any capability checks**: the backend can read and write files, access the network and run commands directly, and the host cannot intercept it at the app layer.
 
-**Native plugins** (`uiType: "native"`):
-- Native plugins are in-process Android code that can directly call system APIs; **permissions are enforced by the system** (a `SecurityException` is thrown when not granted), the host cannot fine-grain intercept or block at the application layer.
-- Each time the plugin is opened, the host **first pops up a permission prompt dialog then opens the plugin** (dialog uses **host unified style** rendering): lists the plugin's declared (required) permissions, provides two options "OK" / "Don't Show Again".
-- The permission management page **does not list** native plugins (native permissions are managed by the system, not controllable at the application layer).
+### 8.2 Security Measures Kept by the Host
 
-> "Don't prompt/Don't show" selections are persisted per plugin (`plugin_permission_prompts` preference); after selection, they can be re-triggered from the permission management page or other entry points.
+| Measure | Description |
+|---|---|
+| Install fingerprint | The source and hash are recorded on first install; later updates of the same plugin must match |
+| Integrity check | Any program file changed after installation (including `plugin.json`) triggers an Ignore / Uninstall / Exit prompt before loading; Ignore trusts the current fingerprint, and another change prompts again |
+| Private mirror | `plugin.json`, `web/`, `plugin.dex`, icons and other program files are copied to `filesDir/plugin_bundles/<id>/` and loaded from there; `data/`, `scripts/` and `backend/` stay on shared storage for proot / Termux |
 
-### 8.2 Permission State Management
+These measures protect the **origin of the distributed package** and **the integrity of program files after installation**. They are not runtime isolation. Native plugins share the host process and UID; CUI and backend plugins are still the host UID in the kernel even inside proot. An installed plugin can therefore read and write `/data/data/<host package>`, including the trust list, integrity baseline, default signing key and the plugin private mirror. The signature system answers "who signed this package and has it changed since installation"; it cannot stop same-UID code from doing anything the host can do at runtime. Real isolation requires moving the plugin runtime to a separate UID (`isolatedProcess` or a companion app), which 7.1.0 does not implement.
 
-> Note: Since v5.5.0, the old "auto-popup by status" `permission_state` (0/1/2 single value) API is deprecated. Permission status is now **determined per permission** (granted / blocked), no longer using a single state value to drive popup logic. Old interfaces are retained for compatibility but no longer used in the interaction flow.
+### 8.3 Bridge Methods and System Permissions
 
-### 8.3 Actual Permission Request Flow
+`checkPermission` / `requestPermission` / `requestPermissions` are the **only supported permission bridge methods**. They probe or request **Android permissions held by the host itself**:
 
-1. **Permission prompt when opening plugin** (dialog uses **host unified style** rendering): Web plugins list ungranted permissions (OK / Don't Prompt Again / Manage Permissions); native plugins list required permissions (OK / Don't Show Again) — **popup first then open plugin**.
-2. **Permission management interface**: After plugin installation, permissions declared by the plugin can be managed in "Plugin Management > Permissions" (Web plugins only, **no refresh button**, auto-refreshes after granting/revoking). Button row provides "**Grant All**" / "**Revoke All**" two short text buttons (shortened from v5.5.0 from original "Grant/Revoke All Permissions", ensuring complete display), supporting batch operations on the entire plugin.
-3. **JS runtime request**: Web plugins call `UINPlugin.checkPermission()` / `UINPlugin.requestPermission()` / `UINPlugin.requestPermissions()`:
-   - **Regular permissions** (camera, recording, location, etc.): Uses system runtime permission popup, results returned via callbackId as `{"success","allGranted","results":{perm:bool}}`
-   - **Special permissions** (overlay, accessibility, install unknown apps, etc.): Host shows dialog guiding user to **system settings page** for manual authorization; authorization results need user to return manually
+- The result only reflects system authorization, and is never denied because the plugin did not declare the permission in `plugin.json`.
+- Normal permissions go through the system runtime permission dialog; special permissions guide the user to the system settings page.
+- Storage probes answer according to the host actual capability; clipboard pseudo-permissions (`READ_CLIPBOARD` / `WRITE_CLIPBOARD`) are always available.
+- Legacy names such as `checkCapability` and `hasPermission` are **not provided** by the bridge. Calling them raises a JavaScript error inside the plugin. Port the call to `checkPermission` instead.
 
-### 8.4 Permission Declaration
+### 8.4 Risk Notices
 
-**Both declaration formats are compatible** (host parses by priority: JSON array first, comma-separated string second):
-
-```json
-{
-    "permissions": "android.permission.CAMERA,android.permission.RECORD_AUDIO,android.permission.ACCESS_FINE_LOCATION"
-}
-```
-
-```json
-{
-    "permissions": ["android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.ACCESS_FINE_LOCATION"]
-}
-```
-
-> Note: The old host only recognized comma-separated strings and ignored JSON arrays; since v5.5.0, `parseStringList()` is compatible with both formats for list fields like "permissions, dependencies, MIME types", and the wizard generates strings using **popup multi-select** for the "Permissions" field. Pseudo-permissions (`READ_CLIPBOARD` / `WRITE_CLIPBOARD`) are declared in `permissions` just like real permissions, only need to be declared to take effect, no runtime authorization needed.
-
-### 8.5 Permission Types
-
-| Permission (Short Name) | Full Permission Name | Description | Type |
-|-------------------------|---------------------|-------------|------|
-| READ_EXTERNAL_STORAGE | android.permission.READ_EXTERNAL_STORAGE | Read external storage | Regular |
-| WRITE_EXTERNAL_STORAGE | android.permission.WRITE_EXTERNAL_STORAGE | Write external storage | Regular |
-| INTERNET | android.permission.INTERNET | Access network | Regular |
-| CAMERA | android.permission.CAMERA | Camera | Regular |
-| RECORD_AUDIO | android.permission.RECORD_AUDIO | Record audio | Regular |
-| ACCESS_FINE_LOCATION | android.permission.ACCESS_FINE_LOCATION | Precise location | Regular |
-| ACCESS_COARSE_LOCATION | android.permission.ACCESS_COARSE_LOCATION | Coarse location | Regular |
-| ACCESS_BACKGROUND_LOCATION | android.permission.ACCESS_BACKGROUND_LOCATION | Background location | Special |
-| CALL_PHONE | android.permission.CALL_PHONE | Place phone calls | Regular |
-| READ_PHONE_STATE | android.permission.READ_PHONE_STATE | Read phone state | Regular |
-| SEND_SMS | android.permission.SEND_SMS | Send SMS | Regular |
-| READ_SMS | android.permission.READ_SMS | Read SMS | Regular |
-| RECEIVE_SMS | android.permission.RECEIVE_SMS | Receive SMS | Regular |
-| READ_CONTACTS | android.permission.READ_CONTACTS | Read contacts | Regular |
-| WRITE_CONTACTS | android.permission.WRITE_CONTACTS | Write contacts | Regular |
-| READ_CALENDAR | android.permission.READ_CALENDAR | Read calendar | Regular |
-| WRITE_CALENDAR | android.permission.WRITE_CALENDAR | Write calendar | Regular |
-| ACCESS_NETWORK_STATE | android.permission.ACCESS_NETWORK_STATE | Query network state | Regular |
-| ACCESS_WIFI_STATE | android.permission.ACCESS_WIFI_STATE | Query Wi-Fi state | Regular |
-| VIBRATE | android.permission.VIBRATE | Vibrate | Regular |
-| WAKE_LOCK | android.permission.WAKE_LOCK | Keep screen/CPU awake | Regular |
-| FLASHLIGHT | android.permission.FLASHLIGHT | Flashlight (legacy permission) | Regular |
-| BLUETOOTH | android.permission.BLUETOOTH | Bluetooth (legacy permission) | Regular |
-| BLUETOOTH_ADMIN | android.permission.BLUETOOTH_ADMIN | Bluetooth admin (legacy permission) | Regular |
-| NFC | android.permission.NFC | Near-field communication (NFC) | Regular |
-| KILL_BACKGROUND_PROCESSES | android.permission.KILL_BACKGROUND_PROCESSES | Kill background processes | Regular |
-| READ_LOGS | android.permission.READ_LOGS | Read logs (requires adb grant; not obtainable by a normally installed app) | Special |
-| MANAGE_EXTERNAL_STORAGE | android.permission.MANAGE_EXTERNAL_STORAGE | Manage all files | Special |
-| SYSTEM_ALERT_WINDOW | android.permission.SYSTEM_ALERT_WINDOW | Overlay window | Special |
-| WRITE_SETTINGS | android.permission.WRITE_SETTINGS | Modify system settings | Special |
-| REQUEST_INSTALL_PACKAGES | android.permission.REQUEST_INSTALL_PACKAGES | Install unknown apps | Special |
-| PACKAGE_USAGE_STATS | android.permission.PACKAGE_USAGE_STATS | App usage statistics | Special |
-| ACCESSIBILITY | (no matching system permission name; handled by the host as a special permission) | Accessibility service | Special |
-| SHIZUKU | (reserved label) | Authorization via Shizuku (host currently does not check it; declaring is enough) | Reserved |
-| DHIZUKU | (reserved label) | Authorization via Dhizuku (host currently does not check it; declaring is enough) | Reserved |
-| ROOT | (reserved label) | Root capability (host currently does not check it; declaring is enough) | Reserved |
-| POST_NOTIFICATIONS | android.permission.POST_NOTIFICATIONS | Send notifications (Android 13+) | Special |
-| READ_CLIPBOARD | (Pseudo-permission) | Read clipboard (`getClipboard`/`paste`/`clearClipboard`) | Pseudo-permission |
-| WRITE_CLIPBOARD | (Pseudo-permission) | Write clipboard (`setClipboard`/`copyToClipboard`) | Pseudo-permission |
-
-> The wizard "Permissions" popup already includes all common permissions (including `READ_CLIPBOARD` / `WRITE_CLIPBOARD`); the permission management page only does "declaration + blocking" control for pseudo-permissions, does not initiate runtime authorization.
+On app start, on installing a plugin without the official signature, and on the first run of such a plugin with a backend, the host shows a unified risk notice: a plugin can access all shared storage and run arbitrary commands, and a plugin with a backend is not limited by any capability checks. Install only when you trust the signing certificate.
 
 ---
 
@@ -1572,6 +1520,18 @@ UINPlugin.callHost('setKeepScreenOn', 'true');          // Keep screen on (strin
 UINPlugin.callHost('sendNotification', 'Title,Message'); // Send notification
 UINPlugin.callHost('takeScreenshot', '');               // Screenshot (requires storage permission, saves to downloads/screenshots/)
 UINPlugin.callHost('openEditor', JSON.stringify({path: '/sdcard/a.txt'})); // Open the code editor (v6.2.0: file opens directly, directory opens browse mode; unknown extensions open as txt; optional project_dir attaches a project tree)
+
+**Receipt API `UINPlugin.finish(json)`**
+
+```javascript
+UINPlugin.finish(JSON.stringify({
+    refresh: true,
+    focus: '/storage/emulated/0/a.txt',
+    message: 'Processed 12 files'
+}));
+```
+
+> Takes effect only once; `focus` must be a real readable file under shared storage or it is silently dropped; `message` limited to 200 chars; skipping it still triggers a default refresh on exit (`refresh=true` by default).
 ```
 
 **Dialogs / Loading (Since v4.4.4, popups unified through host Compose queue)**
@@ -1876,19 +1836,23 @@ UINPlugin.getPluginDataDir();       // Plugin data directory absolute path (sand
 UINPlugin.getBackendStatus();       // "running:{port}" / "starting" / "unknown"
 ```
 
-### 11.8 Permission API
+### 11.8 System Permission API
+
+> Since 7.1.0 these methods only **probe or request the host system permissions** and no longer validate the `permissions` declared in `plugin.json`.
 
 ```javascript
-// Check permission (regular + special permissions)
+// Check whether the host already holds this Android permission (regular + special)
 UINPlugin.checkPermission('android.permission.CAMERA');
 
-// Request single permission (callback {"success":bool, ...})
-// Special permissions (overlay/accessibility/install unknown apps) show dialog guiding to system settings page
+// Request a single system permission (callback {"success":bool, ...})
+// Special permissions (overlay/accessibility/install unknown apps) show a dialog guiding to system settings
 UINPlugin.requestPermission('android.permission.CAMERA', callbackId);
 
-// Batch request (JSON array string, callback {"success","allGranted","results":{perm:bool}})
+// Batch request system permissions (JSON array string, callback {"success","allGranted","results":{perm:bool}})
 UINPlugin.requestPermissions('["android.permission.CAMERA","android.permission.RECORD_AUDIO"]', callbackId);
 ```
+
+> A plugin is not denied just because it did not declare the permission in `plugin.json`; storage probes answer according to the host actual capability, and clipboard pseudo-permissions are always available.
 
 ### 11.9 Backend Communication API
 
@@ -1933,7 +1897,7 @@ UINPlugin.importData(exported);
 
 ### 11.11 Location & Event API
 
-**Location** (requires `ACCESS_FINE_LOCATION` or `ACCESS_COARSE_LOCATION`, see 8.5; returns `"permission_denied"` when not granted):
+**Location** (requires `ACCESS_FINE_LOCATION` or `ACCESS_COARSE_LOCATION`, see 13.2; returns `"permission_denied"` when not granted):
 
 ```javascript
 // Get current location (synchronous, returns a JSON string)
@@ -1977,9 +1941,10 @@ Method 1: Use the wizard to package
 
 1. Click "Create Plugin" on the "Dev" page
 2. Complete configuration according to the wizard
-3. Click "Finish" on the last step
-4. System automatically generates TPK package
-5. Location: /storage/emulated/0/UIN_Tool/tpk/
+3. In the "Signing key" step on the last page, choose the default key or import your own JKS / PKCS12
+4. Click "Finish"
+5. The system generates the TPK and writes a JAR v1 signature
+6. Location: /storage/emulated/0/UIN_Tool/tpk/
 
 Method 2: Manual packaging
 
@@ -1987,6 +1952,9 @@ Method 2: Manual packaging
 2. Ensure there is a plugin.json and necessary files
 3. Compress to ZIP format
 4. Rename with .tpk extension
+5. Add a JAR v1 signature with `jarsigner` (or a key exported from the wizard)
+
+> An unsigned TPK can still be installed, but the install prompt marks it as unsigned; a signed plugin cannot be updated by an unsigned package. Always sign a manually built package.
 
 > Native plugin exception: there is no usable DEX compiler in the app, so the wizard fails at the packaging step and deletes stale output. It does not generate a placeholder `plugin.dex` or a TPK. Use Method 2 for native plugins and place a real `plugin.dex` yourself.
 
@@ -2069,7 +2037,6 @@ A complete example of a Web plugin with Python backend + Proot container:
     "category": "Tools",
     "uiType": "web",
     "entry": "web/index.html",
-    "permissions": "android.permission.INTERNET",
     "backend": "other",
     "backendStartCommand": "sh scripts/start.sh",
     "backendStartEntry": "scripts/start.sh",
@@ -2107,10 +2074,10 @@ A complete example of a Web plugin with Python backend + Proot container:
 | `apiLevel` | int | `21` | No | Minimum device Android API level (compared with `Build.VERSION.SDK_INT`; lower values are rejected at install). |
 | `category` | string | `uncategorized` | No | Plugin category name, used for category display on the plugin management page (the default key is `uncategorized`, rendered as "Uncategorized" per language). |
 | `sourceId` | string | `""` | No | Written by the host: the **source ID** this plugin was installed from (pairs with source management to record which repo/mirror it came from); empty for manually imported plugins. Generally maintained by the host, do not write manually. |
-| `signature` | string | `""` | No | **Removed from the model/parser in 6.2.0**: writing this field is ignored, the host no longer reads or writes it. Tamper detection now relies on the **SHA-256 file fingerprint (TOFU)** — recorded on first install, an update within the same version must match (a mismatch is rejected), a version upgrade records a new fingerprint. |
+| `signature` | string | `""` | No | **Removed from the model/parser in 6.2.0**: writing this field is ignored, the host no longer reads or writes it. From 7.1.0 the install identity is the **TPK JAR v1 signing certificate**: an update must keep the same signer (a changed signer shows a strong warning, and an unsigned package cannot update a signed plugin); post-install file tampering is checked separately by the directory integrity fingerprint. |
 | `uiType` | string | `native` | Yes | Frontend type: `native` (native View), `web` (WebView), `cui` (full-screen terminal). Determines the host's loading branch. |
 | `entry` | string | `web/index.html` | Web Yes | Web plugin entry page (relative to plugin root, host loads with `file://<pluginDir>/<entry>`). Leave empty for CUI. Must point to an HTML page; correctly generated since v5.1.0 wizard, older plugins with `entry` pointing to script path need manual correction. |
-| `permissions` | string | `""` | No | Required permissions list. **Both formats acceptable**: comma-separated string (e.g., `android.permission.INTERNET,android.permission.VIBRATE`) or JSON array. Since v5.5.0, `parseStringList()` is compatible with both formats; old versions only recognized comma-separated strings. Includes pseudo-permissions (`READ_CLIPBOARD`/`WRITE_CLIPBOARD`). Generated via wizard "Permissions" popup multi-select. |
+| `permissions` | string | `""` | No | **Deprecated**. Since 7.1.0 it no longer participates in any allow or deny decision; it is only parsed for old plugins, and the wizard no longer generates it. Old values still accept either a comma-separated string or a JSON array. |
 | `dependencies` | string | `""` | No | Dependency plugin ID list. **Both formats acceptable** (comma-separated string or JSON array). The host only logs missing items during install; it does not block install or startup. |
 | `frontendConfig` | object | `{}`` | No | **Reserved field**. Read and written as JSON normally (parsing and serialization are both implemented), but the host has **no consumers** — filling it produces no behavior; not recommended for now. |
 
@@ -2159,10 +2126,10 @@ A complete example of a Web plugin with Python backend + Proot container:
 
 **Matching rules**: The relay page first filters by "content type" (`file` / `text` / `url`) checking `enabled` and `accept*` toggles, then by MIME exact/wildcard matching (rule `*/*` always matches; `xxx/*` matches by category prefix, case-insensitive; otherwise exact match; passing empty MIME, empty rule list, or containing `*/*` means accepting any). The candidate list is always shown, even when only 1 plugin matches; when no matches, the relay page shows "No installed plugins can receive this content"; when multiple matches, displays a candidate list with **real-time search** (filtering by `label` / `pluginId` / `description`), user clicks to open.
 
-**File landing**: After the user selects a plugin, the host copies the shared files into the plugin directory's `.incoming/`, and writes `filePath` (absolute local path **after copying**), `incomingName` (filename after copying), and `containerPath` (proot container mount path `/plugins/<id>/.incoming/<filename>`) into the openData JSON; the plugin backend can mount and read directly.
+**File landing**: Direct paths are preferred. After the user selects a plugin, the host resolves the real file behind the shared content first. When the current backend can see that file (the built-in proot mounts shared storage at the original path by default, and real Termux shares the host file system), the openData JSON receives the original path: `filePath` and `containerPath` are both that absolute path and `incomingName` is the original filename. Nothing is copied and no size limit applies, so the plugin edits the original file.
+- **Copy fallback**: The host copies into the plugin directory's `.incoming/` only when it cannot resolve a real path for a `content://` item, the file sits in another app private directory, or the backend cannot see the path (real Termux with proot, or built-in proot with the shared-storage bind disabled). In that case `filePath` points to the copy and `containerPath` is `/plugins/<id>/.incoming/<filename>`.
 - **Naming rule**: `<timestamp>_<sanitized original filename>`; illegal characters `\ / : * ? " < > |` and whitespace are uniformly replaced with `_`, max 120 characters retained, preventing same-name/path-character files from overwriting each other.
-- Both `content://` and `file://` sources are copied (`file://` can be read directly but is also copied to `.incoming/`, `filePath` points to this copy).
-- When copy fails (URI expired / no read permission), the corresponding file retains the original `uri` but has no `filePath` / `containerPath`. `.incoming/` **does not auto-clean**: Web plugin's JS `fs` API is sandboxed to the plugin `data/` directory, cannot directly delete files in `.incoming/`, needs cleanup by the **backend process** (inside proot container: `rm -f /plugins/<id>/.incoming/*`); native plugins can use `getPluginDir()` to access and clean up themselves.
+- The copy fallback handles at most 50 files. When copy fails (URI expired / no read permission), the corresponding file retains the original `uri` but has no `filePath` / `containerPath`. `.incoming/` **does not auto-clean**: Web plugin's JS `fs` API is sandboxed to the plugin `data/` directory, cannot directly delete files in `.incoming/`, needs cleanup by the **backend process** (inside proot container: `rm -f /plugins/<id>/.incoming/*`); native plugins can use `getPluginDir()` to access and clean up themselves.
 
 **openData JSON structure** (host injected, read-only by plugin):
 
@@ -2174,8 +2141,8 @@ A complete example of a Web plugin with Python backend + Proot container:
 | `url` | string | Link when `kind=url` |
 | `text` | string | Plain text when `kind=text`; when `kind=url`, if sender also attached `EXTRA_TEXT` along with the link, it is also included |
 | `uri` / `name` | string | Original Uri (string) and display filename when `kind=file` |
-| `filePath` | string | When `kind=file`: `file://` source writes local path during collection phase; **after selecting plugin and copying into `.incoming/`, overwritten with the absolute path of this copy** |
-| `incomingName` / `containerPath` | string | Filename and container path after copying into `.incoming/` (`kind=file`) |
+| `filePath` | string | When `kind=file`, the absolute path the backend can see: the original path when direct access works, or the `.incoming/` copy path on fallback |
+| `incomingName` / `containerPath` | string | Filename and backend-visible path: the original name and path when direct access works, or the `.incoming/` filename and container path on fallback (`kind=file`) |
 | `files` | array | Array for multi-file (`SEND_MULTIPLE`), each item contains `uri` / `name` / `mime` / `filePath` / `incomingName` / `containerPath` |
 | `streamCount` | int | File count (multi-select) |
 
@@ -2266,13 +2233,19 @@ A complete example of a Web plugin with Python backend + Proot container:
     "versionName": "1.0.0",
     "uiType": "cui",
     "entry": "",
-    "backendPreCommand": "export PLUGIN_ID=com.example.cui PLUGIN_DIR=$(pwd); python3 scripts/script.py"
+    "backendPreCommand": "python3 scripts/script.py"
 }
 ```
 
 ### 12.4 Export Built-in Templates (v4.5.0)
 
-Click "**Export Template**" on the "Dev" page; the app copies built-in packaged plugins from `assets/test_plugins/` (bundled in both debug and release builds) to `/storage/emulated/0/UIN_Tool/templates/` and auto-generates a `README.txt` description. These templates can be directly imported for experience, covering CUI terminal, custom backend, Termux backend, full API test, storage test, native plugin, Web pure frontend, and other types.
+Click "**Export Template**" on the "Dev" page; the app copies built-in packaged plugins from `assets/test_plugins/` (bundled in both debug and release builds) to `/storage/emulated/0/UIN_Tool/templates/` and auto-generates a `README.txt` description. These templates can be directly imported for experience, covering CUI terminal, custom backend, Termux backend, full API test, native plugin, Web pure frontend, and other types.
+
+> These test plugins are signed with the public test key `tools/test-keys/test-plugins-v2.jks` (see the README in that directory for the alias and password). That key is not an official trust anchor in either build type, so importing a test plugin asks for confirmation as an unknown signature. Only plugins signed with the official release certificate are treated as official.
+
+> All built-in templates now use the current bridge API: toasts and alerts go through `UINPlugin.callHost('toast' / 'alert', ...)`, and permission probes go through `UINPlugin.checkPermission(...)`. They no longer call legacy methods such as `showToast` / `showAlert` / `checkCapability` / `hasPermission`.
+
+> The template signing key has also changed. If an older built-in template is already installed, updating it shows a signer-changed prompt and requires confirmation once.
 
 | Template File | Description |
 |---------------|-------------|
@@ -2280,7 +2253,6 @@ Click "**Export Template**" on the "Dev" page; the app copies built-in packaged 
 | `com.example.othertest.tpk` | Custom backend plugin example (other mode, startup command launched) |
 | `com.example.termuxtest.tpk` | Debian backend plugin example (Python backend) |
 | `com.test.allapi.tpk` | Full API test plugin |
-| `com.test.storage.tpk` | Storage test plugin |
 | `com.uin.compression.tpk` | File compression tool plugin example (Web + backend) |
 | `NativeTestPlugin.tpk` | Native plugin example |
 | `web_plugin_template.tpk` | Web pure frontend plugin template (no backend, no `plugin.dex`/`src/`) |
@@ -2298,6 +2270,7 @@ Click "**Export Template**" on the "Dev" page; the app copies built-in packaged 
 | Index file | `source.json` at the repository root (the host fetches it using the source owner/repo/branch, cached for about 5 minutes) |
 | Plugin entries | A `plugins` array with at least `pluginId`, `name`, `version`, `versionName`, and `tpkPath` |
 | TPK location | `tpkPath` is relative to the repository root; the download URL is the source base URL plus `tpkPath` |
+| Icon | `iconPath` points to the icon (PNG); also provide `iconSha256` (lowercase hex) when possible. The host verifies the downloaded bytes and neither shows nor caches a mismatch |
 | Repository visibility | Must be public |
 
 > Note: the host **no longer pages through repositories one by one** — plugin lists come from **source indexes** (each source maintains its own `source.json`, which the host pulls and aggregates via `SourceIndexFetcher`, ~5-minute cache, entries carry official / community trust levels); only the app’s own update check calls the GitHub Releases API (`per_page=30`).
@@ -2469,7 +2442,7 @@ After modifying HTML/CSS/JS in a Web plugin, close and reopen the plugin; no rec
 
 Q4: Plugin cannot call host permissions?
 
-Grant required permissions to the plugin in "Manage" > "Permission Management" > "Plugin Permissions".
+Since 7.1.0 plugins no longer declare permissions. When a plugin needs a system permission, the host raises the system runtime permission dialog; you can also view and request the host app own permissions in "Manage" > "App permissions".
 
 Q5: How to debug plugins?
 
@@ -2483,9 +2456,9 @@ Q7: Will updating a plugin lose data?
 
 No. The data/ directory is automatically preserved when updating plugins, user data is not lost.
 
-Q8: Will permission status be persisted?
+Q8: Is plugin permission status persisted?
 
-Yes. Permission status is permanently saved. Web plugins prompt only for permissions that are not yet granted, so granted ones do not pop up again; native plugins still list their declared permissions on every open unless the user chooses "Don't Show Again".
+There is no separate plugin permission status any more. Declarative plugin permissions are removed, and what a plugin can use depends only on whether the host already holds the matching Android system permission.
 
 Q9: What APIs do Web plugins support?
 
@@ -2501,15 +2474,15 @@ Web plugins can use UINPlugin.clearStorage() and UINPlugin.clearCache().
 
 Q12: How to reset plugin permissions?
 
-Since v5.5.0, permission status is managed per permission (granted / blocked), and can be reset (grant / revoke / block) or the "Don't prompt/Don't show" setting removed for Web plugins on the "Plugin Management > Permissions" page; native plugin permissions are managed by the system. The old `clearPermissionState()` (permission_state single value) interface is deprecated.
+There is nothing left to reset. Since 7.1.0 declarative permissions are removed, and the old interfaces (`getPermissionState` / `setPermissionState` / `clearPermissionState` and so on) only remain for compatibility and no longer take effect. To revoke a system permission, change the host app permission in the system settings.
 
 Q13: How do CUI plugin scripts get the plugin ID and directory?
 
-Terminal sessions do not auto-inject environment variables; you must manually export them in the startup command, e.g.: `export PLUGIN_ID=com.example.xxx PLUGIN_DIR=$(pwd); python3 scripts/script.py`.
+The host injects `PLUGIN_ID`, `PLUGIN_DIR` and `WORK_DIR` automatically (plus `PORT` when a backend exists), so scripts can use them directly. Export them in the startup command only to override the values.
 
 Q14: How to export built-in plugin templates?
 
-Click "Export Template" on the "Dev" page; the 8 built-in packaged plugins will be copied to `/storage/emulated/0/UIN_Tool/templates/`, and a README.txt will be generated.
+Click "Export Template" on the "Dev" page; the 7 built-in packaged plugins will be copied to `/storage/emulated/0/UIN_Tool/templates/`, and a README.txt will be generated.
 
 Q15: Export template keeps showing "Exporting..."?
 
@@ -2566,6 +2539,7 @@ The file manager is a built-in file page opened from the File entry in the sideb
 - **Sidebar**: three sections — Storage (an internal storage card with used and total), Open (editor, terminal, extract installed packages), and Manage (background tasks, recycle bin, settings, remote management).
 - **Dual panes**: the default layout can be single or dual pane. The divider ratio can be fixed, variable (remembered after dragging), or default (reset on every entry).
 - **Single pane**: the back key can go up one level first or exit directly, and the last directory can be remembered.
+- **Root scope**: Settings offers Root scope with Internal storage or `/`. Restricted `Android/data` and `Android/obb` are read directly through an equivalent path, and when `/`, `/data`, or `/data/app` cannot list its first level, the tree is rebuilt from mount points and installed package paths so known subdirectories stay browsable.
 
 ### 19.2 Browsing, Sorting, and Filtering
 
@@ -2578,10 +2552,10 @@ The file manager is a built-in file page opened from the File entry in the sideb
 ### 19.3 File Operations
 
 - **Action menu**: long-press a file or folder to open it. Actions include copy, move, delete, rename, properties, select, share, open with, compare, hide, and bookmark, plus compress, extract, and add to archive when the file type allows.
-- **Copy and move**: pick up the selection, navigate to the target folder, then paste. A paste button appears at the bottom right. Single and dual panes use the same flow.
+- **Copy and move**: in dual-pane mode a short tap sends the selection straight to the current folder of the other pane. When there is a single pane, the other pane is not writable, both panes show the same folder, or the other pane is inside an archive, the app falls back to pick up, navigate to the target folder, then paste, with a paste button at the bottom right. A long press always picks up.
 - **Batch rename**: use a template (`#p` stem, `#e` extension, `#n` number, `#z` padded number, `#f` full name, `##` literal hash) or find and replace (with regular expressions and `$1` capture groups), and optionally change case. A preview runs first; empty names, slashes, duplicates, and existing names are rejected.
 - **Properties**: name, parent folder, type, size, modified time, and MIME. Long-press any row to copy that value. Text files also show line and character counts.
-- **Overwrite backup**: when enabled, a file that would be overwritten is copied to the recycle bin first, keeping the latest 200 copies.
+- **Overwrite backup**: when enabled, a file that would be overwritten is copied to the recycle bin first, keeping the latest 200 copies within a 2 GB total limit.
 
 ### 19.4 Recycle Bin
 
@@ -2658,9 +2632,9 @@ Document Information
 
 | Item | Info |
 |------|------|
-| Document Version | 7.0.0 |
-| Corresponding App Version | v7.0.0 (Build 27) |
-| Last Updated | November 19, 2026 |
+| Document Version | 7.1.0 |
+| Corresponding App Version | v7.1.0 (Build 28) |
+| Last Updated | November 27, 2026 |
 
 ---
 

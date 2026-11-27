@@ -300,6 +300,15 @@
             android:documentLaunchMode="always"
             android:theme="@style/Theme.UIN.Tool" />
 
+        <!-- 安装确认：透明页，由 PluginManager 的安装协程拉起并等待结果。 -->
+        <activity
+            android:name=".plugin.PluginInstallPromptActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.UIN.Tool.Dialog" />
+
         <!-- ==================== 日志查看器 ==================== -->
         <activity
             android:name=".ui.screen.log.LogViewerActivity"
@@ -423,11 +432,6 @@
             android:exported="false"
             android:theme="@style/Theme.UIN.Tool"
             android:label="@string/title_permission_manager" />
-        <activity
-            android:name=".ui.screen.permission.PluginPermissionActivity"
-            android:exported="false"
-            android:theme="@style/Theme.UIN.Tool"
-            android:label="@string/title_plugin_permission" />
 
         <!-- ==================== 插件管理 ==================== -->
         <activity
@@ -435,6 +439,12 @@
             android:exported="false"
             android:theme="@style/Theme.UIN.Tool"
             android:label="@string/title_plugin_manage" />
+
+        <activity
+            android:name=".ui.screen.manage.PluginTrustActivity"
+            android:exported="false"
+            android:theme="@style/Theme.UIN.Tool"
+            android:label="@string/plugin_trust_title" />
 
         <activity
             android:name=".ui.screen.manage.SourceManageActivity"

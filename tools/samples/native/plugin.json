@@ -1,0 +1,22 @@
+{
+  "pluginId": "com.example.nativeplugin",
+  "version": 5,
+  "versionName": "2.1.1",
+  "minHostVersion": 1,
+  "name": "原生插件完整测试",
+  "author": "UIN Tool",
+  "description": "原生插件基线：UinTheme 取色、常用控件、两种打开方式与完成回执",
+  "icon": "icon.png",
+  "mainClass": "com.example.nativeplugin.MainPlugin",
+  "apiLevel": 21,
+  "uiType": "native",
+  "entry": "",
+  "openWith": {
+    "enabled": true,
+    "label": "用原生测试插件打开",
+    "mimeTypes": "text/plain",
+    "acceptText": true,
+    "acceptUrl": false,
+    "acceptFile": true
+  }
+}

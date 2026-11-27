@@ -58,7 +58,7 @@ if (releaseStorePath) {
 }
 def releaseStorePassword = System.getenv("UIN_RELEASE_STORE_PASSWORD")
 def releaseKeyPassword = System.getenv("UIN_RELEASE_KEY_PASSWORD") ?: releaseStorePassword
-def releaseKeyAlias = System.getenv("UIN_RELEASE_KEY_ALIAS") ?: "uin"
+def releaseKeyAlias = System.getenv("UIN_RELEASE_KEY_ALIAS") ?: "uin-tool"
 def hasReleaseSigning = releaseStoreFile != null && releaseStoreFile.exists() &&
         releaseStorePassword && releaseKeyPassword
 
@@ -75,8 +75,8 @@ android {
         applicationId "com.UIN.Tool"
         minSdk 23
         targetSdk 28
-        versionCode 27
-        versionName "7.0.0"
+        versionCode 28
+        versionName "7.1.0"
 
         manifestPlaceholders.UIN_PACKAGE_NAME = "com.UIN.Tool"
         manifestPlaceholders.UIN_APP_NAME = "UIN Tool"

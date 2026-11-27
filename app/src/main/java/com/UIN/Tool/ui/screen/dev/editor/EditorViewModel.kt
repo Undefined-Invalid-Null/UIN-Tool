@@ -1741,22 +1741,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     return
                 }
             }
-            // 6.2.0 批次26：Android 11+ 对其他应用的 Android/data|obb 是系统硬拦截（即便
-            // 授予「所有文件访问」也 EACCES），直接 IO 打不开。给出明确提示，而不是含糊的
-            // 「无法读取该文件/未打开文件」，引导用户改用系统文件选择器（SAF 可访问该目录）。
-            val blocked = uri.path?.let(FileAccess::isProtectedPath) == true ||
-                realPath?.let(FileAccess::isProtectedPath) == true
-            if (blocked) {
-                AppLog.e(TAG, "openUri blocked by scoped storage: $uri")
-                val msg = "无法读取：该文件位于系统保护目录（Android/data），请改用系统文件选择器打开"
-                _lastOpenError.value = msg
-                emit(msg)
-            } else {
-                AppLog.e(TAG, "openUri read failed, no fallback: $uri")
-                val msg = "无法读取该文件（可能过大、编码不受支持，或分享方已回收授权）"
-                _lastOpenError.value = msg
-                emit(msg)
-            }
+            // 9.txt 第 7 条：不再把 Android/data 一律判成「系统硬拦截」。
+            // MT 等文件管理器在 targetSdk<=29 的 legacy 外部存储下可以直接读这些目录；
+            // 本应用同样保留 legacy 访问，所以这里只按**实际读取失败**给通用提示，
+            // 不再提前断言该目录不可读。真正的可读性由上面的直读与 File 兜底决定。
+            AppLog.e(TAG, "openUri read failed, no fallback: $uri")
+            val msg = "无法读取该文件（可能过大、编码不受支持，或分享方已回收授权）"
+            _lastOpenError.value = msg
+            emit(msg)
             return
         }
         _lastOpenError.value = null

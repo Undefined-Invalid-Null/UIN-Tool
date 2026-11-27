@@ -59,6 +59,10 @@ object DiskCache {
 
     /**
      * 获取缓存文件（内存 → 磁盘）
+     *
+     * 磁盘字节会与写入时记录的 SHA-256 校验：
+     * 文件被截断、写坏或被外部改过时直接当作缓存未命中并删除，
+     * 不再把损坏内容交给上层（图标会因此一直显示占位图）。
      */
     fun get(url: String, subDir: String = "disk_cache"): ByteArray? {
         val hash = sha256(url)
@@ -80,7 +84,25 @@ object DiskCache {
             return null
         }
 
-        val data = file.readBytes()
+        val data = try {
+            file.readBytes()
+        } catch (e: Exception) {
+            Logger.w(TAG, "failed to read cache for: $url (${e.message})")
+            file.delete()
+            File(dir, "$hash.meta").delete()
+            return null
+        }
+
+        // 写入时记录了摘要就校验；老缓存没有摘要，交给上层做格式校验（如图片解码）
+        val expected = meta?.sha256
+        if (!expected.isNullOrEmpty() && !expected.equals(sha256(data), ignoreCase = true)) {
+            Logger.w(TAG, "cache corrupted for: $url (size=${data.size}), dropping")
+            file.delete()
+            File(dir, "$hash.meta").delete()
+            memRemove(hash)
+            return null
+        }
+
         memPut(hash, data)
         return data
     }
@@ -109,11 +131,25 @@ object DiskCache {
         val meta = CacheMeta(
             timestamp = System.currentTimeMillis(),
             etag = etag,
-            lastModified = lastModified
+            lastModified = lastModified,
+            sha256 = sha256(data)
         )
         writeMeta(dir, hash, meta)
 
         Logger.d(TAG, "Cached ${data.size} bytes for: $url")
+    }
+
+    /**
+     * 删除单个缓存条目（数据、元数据、临时文件与内存副本）
+     */
+    fun remove(url: String, subDir: String = "disk_cache") {
+        val hash = sha256(url)
+        val dir = getCacheDir(subDir)
+        File(dir, hash).delete()
+        File(dir, "$hash.meta").delete()
+        File(dir, "$hash.tmp").delete()
+        File(dir, "$hash.meta.tmp").delete()
+        memRemove(hash)
     }
 
     /**
@@ -224,9 +260,11 @@ object DiskCache {
 
     // ==================== 内部方法 ====================
 
-    private fun sha256(input: String): String {
+    private fun sha256(input: String): String = sha256(input.toByteArray(Charsets.UTF_8))
+
+    private fun sha256(bytes: ByteArray): String {
         val md = MessageDigest.getInstance("SHA-256")
-        return md.digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
+        return md.digest(bytes).joinToString("") { "%02x".format(it) }
     }
 
     private fun readMeta(dir: File, hash: String): CacheMeta? {
@@ -241,7 +279,8 @@ object DiskCache {
             CacheMeta(
                 timestamp = lines.getOrNull(0)?.toLongOrNull() ?: return null,
                 etag = lines.getOrNull(1)?.ifEmpty { null },
-                lastModified = lines.getOrNull(2)?.ifEmpty { null }
+                lastModified = lines.getOrNull(2)?.ifEmpty { null },
+                sha256 = lines.getOrNull(3)?.ifEmpty { null }
             )
         } catch (e: Exception) {
             null
@@ -255,6 +294,7 @@ object DiskCache {
             appendLine(meta.timestamp)
             appendLine(meta.etag ?: "")
             appendLine(meta.lastModified ?: "")
+            appendLine(meta.sha256 ?: "")
         })
         if (!tmp.renameTo(metaFile)) {
             metaFile.delete()
@@ -265,6 +305,8 @@ object DiskCache {
     private data class CacheMeta(
         val timestamp: Long,
         val etag: String?,
-        val lastModified: String?
+        val lastModified: String?,
+        /** 缓存内容的 SHA-256；老版本写的 meta 没有这一行 */
+        val sha256: String? = null
     )
 }

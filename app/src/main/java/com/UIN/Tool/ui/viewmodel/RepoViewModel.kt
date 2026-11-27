@@ -3,6 +3,7 @@ package com.UIN.Tool.ui.viewmodel
 
 import com.UIN.Tool.R
 import com.UIN.Tool.utils.Str
+import com.UIN.Tool.utils.AppToast
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,11 +16,14 @@ import com.UIN.Tool.log.Logger
 import com.UIN.Tool.plugin.PluginManager
 import com.UIN.Tool.constants.AppConstants as Constants
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -42,8 +46,9 @@ class RepoViewModel : ViewModel() {
     private val _filteredPlugins = MutableStateFlow<List<RepoPluginInfo>>(emptyList())
     val filteredPlugins: StateFlow<List<RepoPluginInfo>> = _filteredPlugins.asStateFlow()
 
-    private val _downloadProgress = MutableStateFlow(DownloadProgress())
-    val downloadProgress: StateFlow<DownloadProgress> = _downloadProgress.asStateFlow()
+    private val _installStates = MutableStateFlow<Map<String, InstallState>>(emptyMap())
+    /** 按 pluginId 记录的安装/下载状态；各插件互不阻塞。 */
+    val installStates: StateFlow<Map<String, InstallState>> = _installStates.asStateFlow()
 
     private val _sources = MutableStateFlow<List<SourceInfo>>(emptyList())
     val sources: StateFlow<List<SourceInfo>> = _sources.asStateFlow()
@@ -61,6 +66,25 @@ class RepoViewModel : ViewModel() {
     private lateinit var pluginManager: PluginManager
 
     private lateinit var gitHubApiService: GitHubApiService
+
+    // ==================== 7.txt 第 4 条：下载暂停 / 取消 ====================
+    /** 每个插件正在跑的安装协程。取消时要把整个流程掐掉。 */
+    private val installJobs = mutableMapOf<String, Job>()
+    /** 正在阻塞下载的 OkHttp Call。暂停/取消必须 cancel 它，光取消协程停在 IO 上不生效。 */
+    private val downloadCalls = mutableMapOf<String, Call>()
+    /** 每个插件的临时下载文件（固定路径，暂停后按 Range 续传）。 */
+    private val partialFiles = mutableMapOf<String, File>()
+    /**
+     * 已请求暂停的插件。
+     *
+     * Call.cancel() 会让 `execute()` 抛 IOException；那个异常不能当成失败弹 Toast，
+     * 得在 finally 里看这张表决定「保留进度并置为 PAUSED」。
+     */
+    private val pausedInstalls = mutableSetOf<String>()
+    /** 已请求取消的插件：finally 里删临时文件并清掉状态。 */
+    private val cancelledInstalls = mutableSetOf<String>()
+    /** 每轮下载的序号：续传/取消会把它加一，旧协程收尾时据此判断自己是否已过期。 */
+    private val installSeq = mutableMapOf<String, Int>()
 
     fun init(context: Context) {
         this.context = context
@@ -121,9 +145,9 @@ class RepoViewModel : ViewModel() {
         }
     }
 
-    /** F-14：清除安装/下载失败提示（用户点击「知道了」） */
-    fun clearInstallError() {
-        _downloadProgress.value = _downloadProgress.value.copy(error = null)
+    /** F-14：Toast 已经展示过某个插件的安装失败，移除这条状态，允许重试。 */
+    fun consumeInstallError(pluginId: String) {
+        _installStates.update { it - pluginId }
     }
 
     fun searchPlugins(keyword: String) {
@@ -174,100 +198,227 @@ class RepoViewModel : ViewModel() {
     }
 
     fun downloadAndInstall(plugin: RepoPluginInfo) {
-        if (_downloadProgress.value.isDownloading) return
+        // 同一插件的下载/安装正在进行时重复点击直接丢弃；不同插件可以同时进行。
+        // 7.txt 第 2/4 条：FAILED 与 PAUSED 都必须允许再次点击 —— 原先只看
+        // 「map 里有没有这个 pluginId」，失败态残留会让安装按钮永久失效。
+        val current = _installStates.value[plugin.pluginId]
+        if (current?.phase == InstallPhase.DOWNLOADING ||
+            current?.phase == InstallPhase.INSTALLING
+        ) {
+            return
+        }
+        val url = plugin.downloadUrl.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            // 明确告知，而不是让按钮看起来点了没反应。
+            AppToast.error(context, Str.get(R.string.download_failed))
+            return
+        }
 
-        viewModelScope.launch {
+        pausedInstalls.remove(plugin.pluginId)
+        cancelledInstalls.remove(plugin.pluginId)
+        val seq = (installSeq[plugin.pluginId] ?: 0) + 1
+        installSeq[plugin.pluginId] = seq
+
+        // 暂停后续传：保留已经下载的进度；全新安装从 0 开始。
+        val base = current?.takeIf { it.phase == InstallPhase.PAUSED } ?: InstallState()
+        _installStates.update {
+            it + (plugin.pluginId to base.copy(phase = InstallPhase.DOWNLOADING))
+        }
+
+        // 暂停后立刻续传时，上一轮协程可能还卡在关闭临时文件上。先等它收尾，
+        // 避免两个 FileOutputStream 同时写同一个 .part 文件。
+        val previousJob = installJobs[plugin.pluginId]
+        installJobs[plugin.pluginId] = viewModelScope.launch {
+            previousJob?.join()
+            var failure: String? = null
             try {
-                _downloadProgress.value = DownloadProgress(
-                    isDownloading = true,
-                    pluginId = plugin.pluginId,
-                    progress = 0
-                )
-
-                val file = withContext(Dispatchers.IO) {
-                    downloadFile(plugin.downloadUrl, plugin.pluginId) { progress ->
-                        _downloadProgress.value = _downloadProgress.value.copy(progress = progress)
+                val download = withContext(Dispatchers.IO) {
+                    downloadFile(plugin.pluginId, url) { progress, downloaded, total ->
+                        _installStates.update { states ->
+                            val state = states[plugin.pluginId] ?: return@update states
+                            states + (plugin.pluginId to state.copy(
+                                phase = InstallPhase.DOWNLOADING,
+                                progress = progress,
+                                downloaded = downloaded,
+                                total = total
+                            ))
+                        }
                     }
                 }
 
-                if (file != null) {
+                val file = download.getOrNull()
+                if (file == null) {
+                    val error = download.exceptionOrNull()
+                    // 暂停/取消时 cancel() 也会走到这里，但那不是失败，不刷错误日志与 Toast。
+                    if (!pausedInstalls.contains(plugin.pluginId) &&
+                        !cancelledInstalls.contains(plugin.pluginId)
+                    ) {
+                        Logger.e(
+                            TAG,
+                            Str.get(R.string.download_and_install_failed),
+                            error ?: IllegalStateException("download failed")
+                        )
+                        failure = error?.message ?: Str.get(R.string.download_failed)
+                    }
+                } else {
+                    _installStates.update { states ->
+                        val state = states[plugin.pluginId] ?: return@update states
+                        states + (plugin.pluginId to state.copy(
+                            phase = InstallPhase.INSTALLING,
+                            progress = 100
+                        ))
+                    }
+
                     val installedInfo = withContext(Dispatchers.IO) {
                         pluginRepository.installPlugin(file.absolutePath)
                     }
                     if (installedInfo != null) {
-                        val info = installedInfo.copy(sourceId = plugin.sourceId)
-                        Logger.success(TAG, Str.get(R.string.installed_info_name, info.name))
-                        pluginRepository.refreshPlugins()
-                    } else {
-                        _downloadProgress.value = _downloadProgress.value.copy(
-                            error = Str.get(R.string.install_failed)
+                        Logger.success(
+                            TAG,
+                            Str.get(R.string.installed_info_name, installedInfo.name)
                         )
+                        pluginRepository.refreshPlugins()
+                        _installedMeta.value = buildInstalledMeta(allPlugins)
+                    } else {
+                        // 用户取消确认时没有错误记录，不弹 Toast；真实失败带上具体原因。
+                        failure = pluginManager.lastInstallError(plugin.pluginId)
                     }
-                } else {
-                    _downloadProgress.value = _downloadProgress.value.copy(
-                        error = Str.get(R.string.download_failed)
-                    )
                 }
-
-                // F-14：只置 isDownloading，保留刚写入的失败原因
-                //（原先无条件新建 DownloadProgress 会把 error 立即抹掉 → 失败静默）
-                _downloadProgress.value = _downloadProgress.value.copy(isDownloading = false)
             } catch (e: Exception) {
-                Logger.e(TAG, Str.get(R.string.download_and_install_failed), e)
-                _downloadProgress.value = DownloadProgress(
-                    isDownloading = false,
-                    error = Str.get(R.string.download_failed_error, e.message ?: e.toString())
-                )
+                if (!pausedInstalls.contains(plugin.pluginId) &&
+                    !cancelledInstalls.contains(plugin.pluginId)
+                ) {
+                    Logger.e(TAG, Str.get(R.string.download_and_install_failed), e)
+                    failure = Str.get(R.string.download_failed_error, e.message ?: e.toString())
+                }
+            } finally {
+                // 暂停后用户可能立刻续传：只有仍是本轮（seq 相同）才允许改状态，
+                // 否则旧协程收尾时会把新一轮下载标成失败。
+                if (installSeq[plugin.pluginId] == seq) {
+                    installJobs.remove(plugin.pluginId)
+                    when {
+                        cancelledInstalls.remove(plugin.pluginId) -> {
+                            partialFiles.remove(plugin.pluginId)?.delete()
+                            _installStates.update { it - plugin.pluginId }
+                        }
+                        pausedInstalls.contains(plugin.pluginId) -> {
+                            // 保留临时文件与进度，等用户点继续。
+                            _installStates.update { states ->
+                                val state = states[plugin.pluginId] ?: return@update states
+                                states + (plugin.pluginId to state.copy(
+                                    phase = InstallPhase.PAUSED
+                                ))
+                            }
+                        }
+                        failure == null -> {
+                            partialFiles.remove(plugin.pluginId)?.delete()
+                            _installStates.update { it - plugin.pluginId }
+                        }
+                        else -> {
+                            partialFiles.remove(plugin.pluginId)?.delete()
+                            _installStates.update { states ->
+                                states + (plugin.pluginId to InstallState(
+                                    phase = InstallPhase.FAILED,
+                                    error = failure
+                                ))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    private suspend fun downloadFile(
-        url: String,
-        name: String,
-        onProgress: (Int) -> Unit
-    ): File? {
-        return withContext(Dispatchers.IO) {
-            try {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "UIN-Tool-Android")
-                    .build()
+    /** 7.txt 第 4 条：暂停下载（保留已下载部分，之后可续传）。 */
+    fun pauseDownload(pluginId: String) {
+        val state = _installStates.value[pluginId] ?: return
+        if (state.phase != InstallPhase.DOWNLOADING) return
+        pausedInstalls.add(pluginId)
+        _installStates.update { states ->
+            val current = states[pluginId] ?: return@update states
+            states + (pluginId to current.copy(phase = InstallPhase.PAUSED))
+        }
+        // 阻塞在 execute() 上的下载只认 Call.cancel()。
+        downloadCalls.remove(pluginId)?.cancel()
+    }
 
-                val response = ServiceLocator.getOkHttpClient().newCall(request).execute()
+    /** 7.txt 第 4 条：取消下载/安装，清掉进度与临时文件。 */
+    fun cancelDownload(pluginId: String) {
+        // 让旧协程的 finally 失效，避免它把新一轮状态改坏。
+        installSeq[pluginId] = (installSeq[pluginId] ?: 0) + 1
+        pausedInstalls.remove(pluginId)
+        // 标记为「用户主动取消」：阻塞读被中断时不要记成失败日志。
+        cancelledInstalls.add(pluginId)
+        downloadCalls.remove(pluginId)?.cancel()
+        installJobs.remove(pluginId)?.cancel()
+        partialFiles.remove(pluginId)?.delete()
+        _installStates.update { it - pluginId }
+    }
+
+    private suspend fun downloadFile(
+        pluginId: String,
+        url: String,
+        onProgress: (progress: Int, downloaded: Long, total: Long) -> Unit
+    ): Result<File> {
+        return withContext(Dispatchers.IO) {
+            // 固定文件名：暂停后按 Range 续传；没有任何插件数据，仅临时缓存。
+            val safeId = pluginId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val tempFile = partialFiles.getOrPut(pluginId) {
+                File(Constants.TEMP_DIR, "repo_$safeId.tpk.part").also { it.parentFile?.mkdirs() }
+            }
+            val existing = if (tempFile.isFile) tempFile.length() else 0L
+            val requestBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", "UIN-Tool-Android")
+            if (existing > 0) requestBuilder.header("Range", "bytes=$existing-")
+            val call = ServiceLocator.getOkHttpClient().newCall(requestBuilder.build())
+            downloadCalls[pluginId] = call
+            try {
+                val response = call.execute()
+                if (response.code == 416 && existing > 0) {
+                    // 服务端认为临时文件已经完整；直接交给安装流程校验。
+                    return@withContext Result.success(tempFile)
+                }
                 if (!response.isSuccessful) {
                     throw Exception(Str.get(R.string.download_failed_response_code, response.code))
                 }
 
                 val body = response.body ?: throw Exception(Str.get(R.string.response_body_is_empty))
-                val contentLength = body.contentLength()
+                val append = existing > 0 && response.code == 206
+                val remaining = body.contentLength()
+                val total = if (append && remaining > 0) existing + remaining else remaining
+                var downloaded = if (append) existing else 0L
 
-                val tempFile = File(Constants.TEMP_DIR, "repo_${name}_${System.currentTimeMillis()}.tpk")
-                tempFile.parentFile?.mkdirs()
-
-                FileOutputStream(tempFile).use { fos ->
+                FileOutputStream(tempFile, append).use { fos ->
                     body.byteStream().use { inputStream ->
                         val buffer = ByteArray(8192)
                         var bytesRead: Int
-                        var downloaded = 0L
                         var lastProgress = -1
 
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                             fos.write(buffer, 0, bytesRead)
                             downloaded += bytesRead
-                            val progress = if (contentLength > 0) (downloaded * 100 / contentLength).toInt() else 0
+                            val progress = if (total > 0) {
+                                (downloaded * 100 / total).toInt().coerceIn(0, 100)
+                            } else {
+                                0
+                            }
                             if (progress != lastProgress) {
                                 lastProgress = progress
-                                onProgress(progress)
+                                onProgress(progress, downloaded, total)
                             }
                         }
                     }
                 }
 
-                tempFile
+                Result.success(tempFile)
             } catch (e: Exception) {
                 Logger.e(TAG, Str.get(R.string.failed_to_download_file), e)
-                null
+                Result.failure(e)
+            } finally {
+                // 只清理自己那一条：暂停后立刻续传时，新 Call 可能已经登记进来，
+                // 不能把新一轮的句柄删掉（否则再次暂停就 cancel 不到了）。
+                if (downloadCalls[pluginId] === call) downloadCalls.remove(pluginId)
             }
         }
     }
@@ -324,9 +475,17 @@ class RepoViewModel : ViewModel() {
         val lastRefreshTime: Long = 0
     )
 
-    data class DownloadProgress(
-        val isDownloading: Boolean = false,
-        val pluginId: String = "",
+    /** 仓库页单个插件的安装阶段。 */
+    enum class InstallPhase {
+        DOWNLOADING,
+        /** 7.txt 第 4 条：已暂停，临时文件保留，可续传。 */
+        PAUSED,
+        INSTALLING,
+        FAILED
+    }
+
+    data class InstallState(
+        val phase: InstallPhase = InstallPhase.DOWNLOADING,
         val progress: Int = 0,
         val downloaded: Long = 0,
         val total: Long = 0,

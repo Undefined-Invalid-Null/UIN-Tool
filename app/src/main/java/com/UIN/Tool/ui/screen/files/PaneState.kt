@@ -194,7 +194,8 @@ data class PaneState(
         var current = root
         for (part in relative.split('/')) {
             current = if (current == "/") "/$part" else "$current/$part"
-            segments.add(part to current)
+            // 9.txt 第 7 条：受限目录的分段名带零宽字符，只影响显示，去掉即可。
+            segments.add(StorageBypass.toDisplayPath(part) to current)
         }
         return segments
     }
@@ -210,10 +211,21 @@ data class PaneState(
          * 记下 [path] 的滚动位置，返回**新表**（数据类不可变，只能整表换）。
          *
          * 先删后插：重插会把这条顶到末尾，淘汰时取 `first()` 就是「最久没回去过」的那个 ——
-         * 语义上正该先忘掉它。index 为 0（还在顶部）时不记：记一条 0 与没记等价，白占名额。
+         * 语义上正该先忘掉它。index 为 0（还在顶部）时**删除已有记录**：0 与没记等价，
+         * 留着旧的非零位置会让「滑回顶部再离开」回来时又被拉回原处（11.txt 第 5 条）。
          */
         fun memoScroll(prev: Map<String, Int>, path: String, index: Int): Map<String, Int> {
-            if (path.isEmpty() || index <= 0) return prev
+            if (path.isEmpty()) return prev
+            // 11.txt 第 5 条：滚回顶部（index == 0）必须**删掉**这条记录。
+            // 原先 `index <= 0` 直接 return prev，旧的非零位置会一直留着：
+            // 从位置 A 滑到顶部再进父目录，回来时按 memo 又把 A 拉了回来。
+            // 0 就是「从头看」，与没记过等价 —— 删掉既省名额，也让 scrollOf 回到 0。
+            if (index <= 0) {
+                if (!prev.containsKey(path)) return prev
+                val cleared = LinkedHashMap<String, Int>(prev)
+                cleared.remove(path)
+                return cleared
+            }
             val next = LinkedHashMap<String, Int>(prev)
             next.remove(path)
             next[path] = index

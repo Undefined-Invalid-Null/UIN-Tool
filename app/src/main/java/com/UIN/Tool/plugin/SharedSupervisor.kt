@@ -100,6 +100,8 @@ object SharedSupervisor {
 
     private fun idleDir(): File = File(ctrlDir(), "idle")
 
+    private fun logsDir(): File = File(ctrlDir(), "logs")
+
     private fun aliveFile(): File = File(ctrlDir(), ALIVE_FILE)
 
     private fun hostAliveFile(): File = File(ctrlDir(), HOST_ALIVE_FILE)
@@ -488,6 +490,26 @@ object SharedSupervisor {
     fun readExitCode(key: String): String? = try {
         val f = File(rcDir(), "${fileKey(key)}.rc")
         if (f.isFile) f.readText().substringBefore(' ').trim().takeIf { it.isNotEmpty() } else null
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * 读取 supervisor 为某个后端保存的日志尾部（logs/backend_<key>.log）。
+     *
+     * 后端在 Termux/proot 里由 supervisor 后台拉起，宿主只看得到「端口没起来」；
+     * 真正的失败原因（Permission denied / Exec format error / python 缺失）只在这份
+     * 日志里。启动超时与引导弹窗都读它，避免用户面对一句无信息量的超时提示。
+     */
+    fun readBackendLogTail(key: String, maxChars: Int = 1600): String? = try {
+        val f = File(logsDir(), "backend_${fileKey(key)}.log")
+        if (!f.isFile || f.length() == 0L) {
+            null
+        } else {
+            val text = f.readText()
+            val tail = if (text.length > maxChars) text.takeLast(maxChars) else text
+            tail.trim().takeIf { it.isNotEmpty() }
+        }
     } catch (_: Exception) {
         null
     }

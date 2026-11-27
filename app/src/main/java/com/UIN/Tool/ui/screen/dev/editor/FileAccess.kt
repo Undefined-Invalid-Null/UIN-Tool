@@ -76,9 +76,12 @@ object FileAccess {
     }
 
     /**
-     * 6.2.0 批次26：路径是否落在 Android 11+ 的系统保护目录（其他应用的 Android/data、
-     * Android/obb）。这些目录即便授予「所有文件访问权限」也读不到（EACCES 硬拦截）。
-     * 用于给出「请改用系统文件选择器」的明确提示，而不是含糊的读取失败。
+     * 路径分类：是否落在 `Android/data` / `Android/obb` 下。
+     *
+     * 9.txt 第 7 条：**这不是「不可读」的判据**。MT / NP / MixPlorer 在
+     * targetSdk<=29 的 legacy 外部存储下可以直接读写这些目录；本应用也保留
+     * legacy 访问，是否真的能读只能由实际 `File` 操作决定。这里仅用于展示
+     * 路径来源或做提示分组，不要拿它提前拒绝访问。
      */
     fun isProtectedPath(path: String): Boolean {
         val p = path.replace('\\', '/')
@@ -92,9 +95,7 @@ object FileAccess {
 
     /** 是否已具备直接读写外部存储的能力。 */
     fun hasStorageAccess(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
+        val runtimeGranted =
             ContextCompat.checkSelfPermission(
                 context,
                 android.Manifest.permission.READ_EXTERNAL_STORAGE
@@ -103,6 +104,13 @@ object FileAccess {
                     context,
                     android.Manifest.permission.WRITE_EXTERNAL_STORAGE
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // 9.txt 第 7 条：targetSdk<=29 的 legacy 外部存储本身就能直接读写共享目录，
+            // 某些 ROM 上「所有文件访问」开关对旧 target 不可见。只要运行时读写权限
+            // 已给，就不该因为 isExternalStorageManager()=false 把文件页判成无权限。
+            runtimeGranted || Environment.isExternalStorageManager()
+        } else {
+            runtimeGranted
         }
     }
 

@@ -49,24 +49,89 @@ fun UnifiedDialogTextButton(
     // h.txt 第 10 条：默认就用主题色。原先默认 onSurface（浅色主题下近乎纯黑），
     // 同一个弹窗里「主按钮是主题色、取消按钮是黑色」看着像两套风格。
     contentColor: Color = MaterialTheme.colorScheme.primary,
+    // 5.txt 第 5 条：不同按钮角色使用不同描边颜色，避免单调。
+    // confirm=主色、dismiss=onSurfaceVariant、neutral=primary、destructive=error
+    borderColor: Color? = null,
+    // 9.txt 第 1/4 条：弹窗底部文字按钮必须与同弹窗的 UnifiedButton 使用同一个
+    // 圆角。此前 TextButton 走 Material 默认 shape，确认按钮走 ButtonSize.Medium
+    // 的圆角，两个按钮并排时一个偏方、一个偏圆。这里统一到 Medium 的圆角。
+    shape: Shape = RoundedCornerShape(ButtonSize.Medium.effectiveCornerRadius),
     content: @Composable RowScope.() -> Unit
 ) {
+    val effectiveBorderColor = borderColor ?: contentColor.copy(alpha = 0.45f)
     TextButton(
         onClick = onClick,
         // l.txt 第 7 条：描边 + 文字同时完整可见。
         // m.txt 第 8 条：纵向 padding 改为 0 —— 弹窗按钮槽若被父布局限高，纵向 padding
         // 会挤掉文字行高导致底部裁切；留白交给 heightIn 的最小高度与文字居中。
         modifier = modifier.heightIn(min = 40.dp),
+        shape = shape,
         // 用 ButtonDefaults 而不是 TextButtonDefaults —— 后者在当前 material3 版本里
         // 没随 *.jvm 一起解析出来（仓内 UnifiedComponents 走的也是 ButtonDefaults）
         colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
         // i.txt 第 2 条：把描边加回来。alpha 压低，只用作「可点区域」的边界提示。
-        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.45f))
+        // 5.txt：不同角色不同描边色
+        border = BorderStroke(1.dp, effectiveBorderColor)
     ) {
         content()
     }
 }
+
+/**
+ * 预设角色的文字按钮，自动套用对应的文字色与描边色。
+ */
+@Composable
+fun UnifiedDialogTextButtonPrimary(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit
+) = UnifiedDialogTextButton(
+    onClick = onClick,
+    modifier = modifier,
+    contentColor = MaterialTheme.colorScheme.primary,
+    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+    content = content
+)
+
+@Composable
+fun UnifiedDialogTextButtonDismiss(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit
+) = UnifiedDialogTextButton(
+    onClick = onClick,
+    modifier = modifier,
+    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    borderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+    content = content
+)
+
+@Composable
+fun UnifiedDialogTextButtonNeutral(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit
+) = UnifiedDialogTextButton(
+    onClick = onClick,
+    modifier = modifier,
+    contentColor = MaterialTheme.colorScheme.primary,
+    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+    content = content
+)
+
+@Composable
+fun UnifiedDialogTextButtonDestructive(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit
+) = UnifiedDialogTextButton(
+    onClick = onClick,
+    modifier = modifier,
+    contentColor = MaterialTheme.colorScheme.error,
+    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
+    content = content
+)
 
 // ==================== 动画常量 - 纯淡入淡出 ====================
 
@@ -338,12 +403,15 @@ fun UnifiedConfirmDialog(
             )
         },
         dismissButton = {
-            UnifiedButton(
-                text = dismissText,
+            // 5.txt 第 5 条：取消按钮使用 onSurfaceVariant 描边
+            // 8.txt 第 3/7 条：确认与取消都占 1f，两个按钮等宽，不再出现
+            // 「删除按钮吃掉整行、取消只剩文字宽度」。
+            UnifiedDialogTextButtonDismiss(
                 onClick = onDismiss,
-                variant = ButtonVariant.Outlined,
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                Text(dismissText)
+            }
         }
     )
 }
@@ -369,9 +437,9 @@ fun UnifiedInfoDialog(
         },
         confirmButton = {
             // 反馈 e29：弹窗按钮不铺底色 —— 原先这块 surfaceVariant 底也是「背景」
-            UnifiedDialogTextButton(
-                onClick = onDismiss,
-                contentColor = MaterialTheme.colorScheme.primary
+            // 5.txt 第 5 条：使用主色描边的主操作文字按钮
+            UnifiedDialogTextButtonPrimary(
+                onClick = onDismiss
             ) {
                 Text(buttonText)
             }
@@ -389,13 +457,20 @@ fun UnifiedInfoDialog(
 @Composable
 fun UnifiedAlertDialog(
     onDismissRequest: () -> Unit,
-    confirmButton: @Composable () -> Unit,
+    /**
+     * 底部主操作。传 null 时不渲染按钮行 —— 正文里自己摆满宽按钮的弹窗
+     * （例如插件安装确认）不需要再在底部留一个空槽。
+     */
+    confirmButton: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
     dismissButton: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
     shape: Shape = RoundedCornerShape(AppDimens.dialogCornerRadius),
-    properties: DialogProperties = DialogProperties()
+    properties: DialogProperties = DialogProperties(),
+    // 9.txt 第 6 条：选择类弹窗可以单独加宽；默认值保持历史观感不变。
+    widthFraction: Float = AppDimens.dialogWidthFraction,
+    maxWidth: androidx.compose.ui.unit.Dp = AppDimens.dialogMaxWidth
 ) {
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -412,8 +487,8 @@ fun UnifiedAlertDialog(
             // 正文一个 fillMaxWidth 就把卡片拉满整屏，比其它弹窗宽出一截，观感对不上。
             modifier = modifier
                 .imePadding()
-                .widthIn(max = AppDimens.dialogMaxWidth)
-                .fillMaxWidth(AppDimens.dialogWidthFraction)
+                .widthIn(max = maxWidth)
+                .fillMaxWidth(widthFraction)
                 .then(if (neuAlertDialog) Modifier.neuRaised(shape, isDarkAlertDialog, NeuDefaults.Intensity.LIGHT, cornerRadius = AppDimens.dialogCornerRadius, backgroundColor = Color.Transparent) else Modifier)
                 .then(Modifier.dialogBackgroundOf(shape)),
             shape = shape,
@@ -453,15 +528,17 @@ fun UnifiedAlertDialog(
                         text()
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppDimens.dialogPadding),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    dismissButton?.invoke()
-                    confirmButton()
+                if (confirmButton != null || dismissButton != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppDimens.dialogPadding),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        dismissButton?.invoke()
+                        confirmButton?.invoke()
+                    }
                 }
             }
             }

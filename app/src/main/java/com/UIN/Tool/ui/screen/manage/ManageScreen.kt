@@ -42,7 +42,6 @@ import com.UIN.Tool.ui.screen.backup.BackupManagerActivity
 import com.UIN.Tool.ui.screen.docs.DocBrowserActivity
 import com.UIN.Tool.ui.screen.log.LogViewerActivity
 import com.UIN.Tool.ui.screen.permission.PermissionManagerActivity
-import com.UIN.Tool.ui.screen.permission.PluginPermissionActivity
 import com.UIN.Tool.utils.AppLog
 import com.UIN.Tool.utils.AppToast
 import kotlinx.coroutines.delay
@@ -143,6 +142,18 @@ fun ManageScreen(
             }
         },
         ManageMenuItem(
+            id = "plugin_trust",
+            title = Str.get(R.string.manage_plugin_trust),
+            icon = Icons.Default.Security,
+            description = Str.get(R.string.manage_plugin_trust_desc)
+        ) {
+            try {
+                context.startActivity(Intent(context, PluginTrustActivity::class.java))
+            } catch (e: Exception) {
+                AppToast.warning(context, Str.get(R.string.plugin_management_feature_under))
+            }
+        },
+        ManageMenuItem(
             id = "source_manage",
             title = Str.get(R.string.source_management),
             icon = Icons.Default.Cloud,
@@ -152,18 +163,6 @@ fun ManageScreen(
                 context.startActivity(Intent(context, SourceManageActivity::class.java))
             } catch (e: Exception) {
                 AppToast.warning(context, Str.get(R.string.source_management_feature_developing))
-            }
-        },
-        ManageMenuItem(
-            id = "plugin_permissions",
-            title = Str.get(R.string.plugin_permissions),
-            icon = Icons.Default.Security,
-            description = Str.get(R.string.manage_plugin_permissions)
-        ) {
-            try {
-                context.startActivity(Intent(context, PluginPermissionActivity::class.java))
-            } catch (e: Exception) {
-                AppToast.warning(context, Str.get(R.string.permission_management_feature_under))
             }
         },
         ManageMenuItem(

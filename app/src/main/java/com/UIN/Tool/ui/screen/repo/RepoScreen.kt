@@ -6,14 +6,16 @@ import com.UIN.Tool.R
 import com.UIN.Tool.utils.Str
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Image
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -33,6 +35,7 @@ import com.UIN.Tool.ui.components.unified.*
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.viewmodel.RepoViewModel
 import com.UIN.Tool.utils.AppLog
+import com.UIN.Tool.utils.AppToast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,7 +65,26 @@ fun RepoScreen() {
     val filteredPlugins by repoViewModel.filteredPlugins.collectAsState()
     val installedIds by pluginManager.installedPluginIds.collectAsState()
     val installedMeta by repoViewModel.installedMeta.collectAsState()
-    val downloadProgress by repoViewModel.downloadProgress.collectAsState()
+    val installStates by repoViewModel.installStates.collectAsState()
+
+    val failedInstalls = installStates.filterValues {
+        it.phase == RepoViewModel.InstallPhase.FAILED && it.error != null
+    }
+
+    // 安装失败只浮一个 Toast，不再往仓库列表顶部塞错误卡（会挤走插件列表）。
+    // 7.txt 第 2 条：Toast 只负责提示，**不再清掉安装状态** —— 状态要留在卡片上，
+    // 才能显示具体错误和「重试」按钮。清掉就又回到「按钮点了没反应」的老样子。
+    var notifiedFailures by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(failedInstalls) {
+        failedInstalls.forEach { (pluginId, state) ->
+            if (pluginId !in notifiedFailures) {
+                AppToast.error(context, state.error.orEmpty())
+                notifiedFailures = notifiedFailures + pluginId
+            }
+        }
+        // 这些插件的失败态已经消失（重试成功或用户手动清掉）时，允许下次再提示。
+        notifiedFailures = notifiedFailures.filter { it in failedInstalls.keys }.toSet()
+    }
 
     val sources by repoViewModel.sources.collectAsState()
     val selectedSourceId by repoViewModel.selectedSourceId.collectAsState()
@@ -206,33 +228,7 @@ fun RepoScreen() {
             )
         }
 
-        // 下载进度
-        if (downloadProgress.isDownloading) {
-            item {
-                UnifiedCard(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            UnifiedBodyText(Str.get(R.string.downloading_downloadprogress_plugini, downloadProgress.pluginId))
-                            UnifiedBodyText(
-                                "${downloadProgress.progress}%",
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                        }
-                        UnifiedLinearProgressIndicator(progress = downloadProgress.progress / 100f)
-                        if (downloadProgress.total > 0) {
-                            UnifiedCaptionText(
-                                "${formatSize(downloadProgress.downloaded)} / ${formatSize(downloadProgress.total)}"
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        // 下载/安装进度只显示在对应插件卡片里，不再占用列表顶部。
 
         // F-14/D-31：源加载失败与安装/下载失败原先只写日志，用户看到空列表却毫无提示
         val loadError = uiState.error
@@ -247,18 +243,6 @@ fun RepoScreen() {
                 )
             }
         }
-        val installError = downloadProgress.error
-        if (installError != null) {
-            item(key = "install_error") {
-                UnifiedErrorCard(
-                    title = Str.get(R.string.install_failed),
-                    message = installError,
-                    actionLabel = Str.get(R.string.got_it),
-                    onAction = { repoViewModel.clearInstallError() }
-                )
-            }
-        }
-
         when {
             uiState.isLoading && filteredPlugins.isEmpty() -> item {
                 PluginListSkeleton(
@@ -274,16 +258,25 @@ fun RepoScreen() {
                 )
             }
             else -> items(filteredPlugins) { plugin ->
+                val isInstalled = installedIds.contains(plugin.pluginId)
+                val hasUpdate = installedMeta[plugin.pluginId]?.hasUpdate == true
                 RepoPluginCard(
                     plugin = plugin,
-                    isInstalled = installedIds.contains(plugin.pluginId),
-                    hasUpdate = installedMeta[plugin.pluginId]?.hasUpdate == true,
-                    isDownloading = downloadProgress.isDownloading && downloadProgress.pluginId == plugin.pluginId,
-                    downloadProgress = downloadProgress.progress,
+                    isInstalled = isInstalled,
+                    hasUpdate = hasUpdate,
+                    installState = installStates[plugin.pluginId],
                     onInstall = { repoViewModel.downloadAndInstall(plugin) },
+                    onPause = { repoViewModel.pauseDownload(plugin.pluginId) },
+                    onResume = { repoViewModel.downloadAndInstall(plugin) },
+                    onCancel = { repoViewModel.cancelDownload(plugin.pluginId) },
                     onOpen = { pluginManager.openPlugin(plugin.pluginId, context) },
-                    onClick = { showDetailDialog = plugin },
-                    installEnabled = !downloadProgress.isDownloading
+                    onClick = {
+                        // 单击：已安装打开、未安装开始安装、有更新则更新
+                        if (isInstalled && hasUpdate) repoViewModel.downloadAndInstall(plugin)
+                        else if (isInstalled) pluginManager.openPlugin(plugin.pluginId, context)
+                        else repoViewModel.downloadAndInstall(plugin)
+                    },
+                    onLongClick = { showDetailDialog = plugin }
                 )
             }
         }
@@ -293,9 +286,15 @@ fun RepoScreen() {
     // ==================== 插件详情对话框 ====================
     if (showDetailDialog != null) {
         val plugin = showDetailDialog!!
+        val isInstalled = installedIds.contains(plugin.pluginId)
+        val hasUpdate = installedMeta[plugin.pluginId]?.hasUpdate == true
+        val installedVersion = installedMeta[plugin.pluginId]?.installedVersion ?: 0
         UnifiedDialog(
             onDismissRequest = { showDetailDialog = null },
             title = plugin.name,
+            // 更高的对话框：新版多出「版本/更新日志/按钮网格」，内容自然变高；
+            // 滚动由 UnifiedDialog 的正文区统一负责，这里不要再套一层 verticalScroll
+            //（双层同向滚动会让内层量到无界高度，观感是「划不动」）。
             content = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -304,15 +303,16 @@ fun RepoScreen() {
                     CachedPluginIcon(
                         iconUrl = plugin.iconUrl,
                         contentDescription = plugin.name,
+                        iconSha256 = plugin.iconSha256,
                         modifier = Modifier.size(64.dp).padding(bottom = 12.dp)
                     )
                     Text(
                         text = buildString {
                             append("ID: ${plugin.pluginId}\n")
                             append(Str.get(R.string.version_plugin_versionname_n, plugin.versionName))
-                            if (installedIds.contains(plugin.pluginId)) {
+                            if (isInstalled) {
                                 append("\n")
-                                append(Str.get(R.string.installed_version_d, installedMeta[plugin.pluginId]?.installedVersion ?: 0))
+                                append(Str.get(R.string.installed_version_d, installedVersion))
                             }
                             append("\n")
                             append(Str.get(R.string.author_plugin_author_n, plugin.author))
@@ -328,79 +328,158 @@ fun RepoScreen() {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            },
-            confirmButton = {
-                UnifiedButton(
-                    text = when {
-                        installedMeta[plugin.pluginId]?.hasUpdate == true -> Str.get(R.string.update)
-                        installedIds.contains(plugin.pluginId) -> Str.get(R.string.open)
-                        else -> Str.get(R.string.install)
-                    },
-                    onClick = {
-                        if (installedIds.contains(plugin.pluginId) &&
-                            installedMeta[plugin.pluginId]?.hasUpdate != true
-                        ) {
-                            pluginManager.openPlugin(plugin.pluginId, context)
+
+                    // 底部按钮网格：两列均分，去掉「关闭」；有更新时同时保留「打开」
+                    val dialogActions: List<Triple<String, ButtonVariant, () -> Unit>> = buildList {
+                        if (isInstalled && hasUpdate) {
+                            add(Triple(Str.get(R.string.update), ButtonVariant.Primary) {
+                                repoViewModel.downloadAndInstall(plugin)
+                                showDetailDialog = null
+                            })
+                            add(Triple(Str.get(R.string.open), ButtonVariant.Outlined) {
+                                pluginManager.openPlugin(plugin.pluginId, context)
+                                showDetailDialog = null
+                            })
+                        } else if (isInstalled) {
+                            add(Triple(Str.get(R.string.open), ButtonVariant.Primary) {
+                                pluginManager.openPlugin(plugin.pluginId, context)
+                                showDetailDialog = null
+                            })
                         } else {
-                            repoViewModel.downloadAndInstall(plugin)
+                            add(Triple(Str.get(R.string.install), ButtonVariant.Primary) {
+                                repoViewModel.downloadAndInstall(plugin)
+                                showDetailDialog = null
+                            })
                         }
-                        showDetailDialog = null
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-            },
-            dismissButton = {
-                UnifiedButton(
-                    text = Str.get(R.string.close),
-                    onClick = { showDetailDialog = null },
-                    variant = ButtonVariant.Outlined,
-                    modifier = Modifier.weight(1f)
-                )
+                        if (isInstalled) {
+                            add(Triple(Str.get(R.string.uninstall), ButtonVariant.Destructive) {
+                                scope.launch { pluginManager.uninstallPlugin(plugin.pluginId) }
+                                showDetailDialog = null
+                            })
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // 7.txt 第 3 条：底部文字按钮离屏幕边缘更远 —— 弹窗本身已有
+                            // dialogPadding(20dp)，这里再收进 24dp，左右合计约 44dp；
+                            // 底部同样多留一档，避免按钮贴着屏幕下沿。
+                            .padding(
+                                horizontal = AppDimens.spacingXXXLarge,
+                                vertical = AppDimens.spacingLarge
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (dialogActions.size == 1) {
+                            UnifiedButton(
+                                text = dialogActions[0].first,
+                                onClick = dialogActions[0].third,
+                                modifier = Modifier.fillMaxWidth().height(36.dp),
+                                variant = dialogActions[0].second,
+                                size = ButtonSize.Small
+                            )
+                        } else {
+                            dialogActions.chunked(2).forEach { rowActions ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowActions.forEach { action ->
+                                        UnifiedButton(
+                                            text = action.first,
+                                            onClick = action.third,
+                                            modifier = Modifier.weight(1f).height(36.dp),
+                                            variant = action.second,
+                                            size = ButtonSize.Small
+                                        )
+                                    }
+                                    if (rowActions.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         )
     }
+}
+
+/** 图标下载/缓存校验用：标准小写 hex SHA-256。 */
+private fun sha256Hex(bytes: ByteArray): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+    return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 
 @Composable
 fun CachedPluginIcon(
     iconUrl: String,
     contentDescription: String,
+    iconSha256: String = "",
     modifier: Modifier = Modifier
 ) {
-    var iconBitmap by remember(iconUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(iconUrl) {
-        if (iconUrl.isNotEmpty()) {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val expectedHash = iconSha256.trim().lowercase()
+    var iconBitmap by remember(iconUrl, expectedHash) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(iconUrl, expectedHash) {
+        if (iconUrl.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            try {
+                // 缓存里可能有旧版本仓库留下的 0 字节或损坏图标：先是 DiskCache 的
+                // 内容摘要校验，再用索引里的 iconSha256 核对，最后还要能真正解码。
+                val cached = com.UIN.Tool.cache.DiskCache.get(iconUrl, "icons")
+                val cachedBitmap = cached
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.takeIf { expectedHash.isEmpty() || sha256Hex(it) == expectedHash }
+                    ?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+                if (cachedBitmap != null) {
+                    iconBitmap = cachedBitmap
+                    return@withContext
+                }
+                if (cached != null) {
+                    AppLog.w(
+                        TAG,
+                        "cached icon rejected (hash=${sha256Hex(cached).take(12)}), refetching: $iconUrl"
+                    )
+                    com.UIN.Tool.cache.DiskCache.remove(iconUrl, "icons")
+                }
+
+                // 缓存缺失、损坏或与索引摘要不一致时无条件重新拉取：不发 If-None-Match，
+                // 否则服务器回 304 后又会拿回同一份坏缓存。
+                val connection = java.net.URL(iconUrl).openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 8000
+                connection.readTimeout = 8000
                 try {
-                    val cached = com.UIN.Tool.cache.DiskCache.get(iconUrl, "icons")
-                    if (cached != null) {
-                        iconBitmap = android.graphics.BitmapFactory.decodeByteArray(cached, 0, cached.size)
-                        return@withContext
+                    if (connection.responseCode == java.net.HttpURLConnection.HTTP_OK) {
+                        val data = connection.inputStream.use { it.readBytes() }
+                        // 索引提供了摘要就必须匹配，避免 CDN 回空文件/别的图片后写进缓存。
+                        val matches = data.isNotEmpty() &&
+                            (expectedHash.isEmpty() || sha256Hex(data) == expectedHash)
+                        if (!matches) {
+                            AppLog.w(
+                                TAG,
+                                "icon rejected (size=${data.size}, hash=${sha256Hex(data).take(12)}, " +
+                                    "expected=${expectedHash.take(12)}): $iconUrl"
+                            )
+                        } else {
+                            val bitmap = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size)
+                            if (bitmap != null) {
+                                com.UIN.Tool.cache.DiskCache.put(
+                                    iconUrl,
+                                    data,
+                                    connection.getHeaderField("ETag"),
+                                    connection.getHeaderField("Last-Modified"),
+                                    "icons"
+                                )
+                                iconBitmap = bitmap
+                            }
+                        }
                     }
-                    val url = java.net.URL(iconUrl)
-                    val connection = url.openConnection() as java.net.HttpURLConnection
-                    connection.connectTimeout = 8000
-                    connection.readTimeout = 8000
-                    val etag = com.UIN.Tool.cache.DiskCache.getEtag(iconUrl, "icons")
-                    val lastModified = com.UIN.Tool.cache.DiskCache.getLastModified(iconUrl, "icons")
-                    if (etag != null) connection.setRequestProperty("If-None-Match", etag)
-                    if (lastModified != null) connection.setRequestProperty("If-Modified-Since", lastModified)
-                    val responseCode = connection.responseCode
-                    if (responseCode == java.net.HttpURLConnection.HTTP_NOT_MODIFIED) {
-                        val cachedData = com.UIN.Tool.cache.DiskCache.get(iconUrl, "icons")
-                        if (cachedData != null) iconBitmap = android.graphics.BitmapFactory.decodeByteArray(cachedData, 0, cachedData.size)
-                        return@withContext
-                    }
-                    if (responseCode == java.net.HttpURLConnection.HTTP_OK) {
-                        val data = connection.inputStream.readBytes()
-                        connection.inputStream.close()
-                        com.UIN.Tool.cache.DiskCache.put(iconUrl, data, connection.getHeaderField("ETag"), connection.getHeaderField("Last-Modified"), "icons")
-                        iconBitmap = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size)
-                    }
-                } catch (_: Exception) { }
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (e: Exception) {
+                AppLog.w(TAG, "icon load failed: $iconUrl (${e.message})")
             }
         }
     }
@@ -429,17 +508,25 @@ fun RepoPluginCard(
     plugin: RepoPluginInfo,
     isInstalled: Boolean,
     hasUpdate: Boolean,
-    isDownloading: Boolean,
-    downloadProgress: Int,
+    installState: RepoViewModel.InstallState? = null,
     onInstall: () -> Unit,
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
+    onCancel: () -> Unit = {},
     onOpen: () -> Unit,
     onClick: () -> Unit,
-    // F-15：任一插件安装进行中时，其它卡片的安装/更新按钮一并禁用（单飞）
-    installEnabled: Boolean = true
+    onLongClick: () -> Unit
 ) {
+    val phase = installState?.phase
+
     UnifiedCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            ),
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
             Row(
@@ -449,6 +536,7 @@ fun RepoPluginCard(
                 CachedPluginIcon(
                     iconUrl = plugin.iconUrl,
                     contentDescription = plugin.name,
+                    iconSha256 = plugin.iconSha256,
                     modifier = Modifier.size(40.dp).padding(end = 8.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -492,42 +580,141 @@ fun RepoPluginCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 UnifiedCaptionText(plugin.getFormattedSize())
-        when {
-                    isDownloading -> {
-                        UnifiedButton(
-                            text = "${downloadProgress}%",
-                            onClick = {},
-                            modifier = Modifier.height(32.dp),
-                            loading = true
-                        )
+                when (phase) {
+                    RepoViewModel.InstallPhase.DOWNLOADING -> {
+                        // 7.txt 第 4 条：下载中提供暂停；暂停后换成继续 + 取消。
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            DownloadProgressBadge(installState?.progress ?: 0)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            UnifiedIconButton(
+                                icon = Icons.Default.Pause,
+                                onClick = onPause,
+                                iconSize = 20.dp,
+                                contentDescription = Str.get(R.string.plugin_install_pause),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    isInstalled && hasUpdate -> {
-                        UnifiedButton(
-                            text = Str.get(R.string.update),
-                            onClick = onInstall,
-                            enabled = installEnabled,
-                            modifier = Modifier.height(32.dp)
-                        )
+                    RepoViewModel.InstallPhase.PAUSED -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            UnifiedCaptionText(Str.get(R.string.plugin_install_paused))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            UnifiedIconButton(
+                                icon = Icons.Default.PlayArrow,
+                                onClick = onResume,
+                                iconSize = 20.dp,
+                                contentDescription = Str.get(R.string.plugin_install_resume),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            UnifiedIconButton(
+                                icon = Icons.Default.Close,
+                                onClick = onCancel,
+                                iconSize = 20.dp,
+                                contentDescription = Str.get(R.string.cancel),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    isInstalled -> {
-                        UnifiedButton(
-                            text = Str.get(R.string.open),
-                            onClick = onOpen,
-                            modifier = Modifier.height(32.dp),
-                            variant = ButtonVariant.Outlined
-                        )
+                    RepoViewModel.InstallPhase.INSTALLING -> InstallingBadge()
+                    RepoViewModel.InstallPhase.FAILED -> {
+                        // 7.txt 第 2 条：失败后必须能重试，不能变成点了没反应的死按钮。
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            UnifiedIconButton(
+                                icon = Icons.Default.Close,
+                                onClick = onCancel,
+                                iconSize = 20.dp,
+                                contentDescription = Str.get(R.string.cancel),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            UnifiedButton(
+                                text = Str.get(R.string.plugin_install_retry),
+                                onClick = onInstall,
+                                modifier = Modifier.height(32.dp)
+                            )
+                        }
                     }
                     else -> {
-                        UnifiedButton(
-                            text = Str.get(R.string.install),
-                            onClick = onInstall,
-                            enabled = installEnabled,
-                            modifier = Modifier.height(32.dp)
-                        )
+                        when {
+                            isInstalled && hasUpdate -> {
+                                UnifiedButton(
+                                    text = Str.get(R.string.update),
+                                    onClick = onInstall,
+                                    modifier = Modifier.height(32.dp)
+                                )
+                            }
+                            isInstalled -> {
+                                UnifiedButton(
+                                    text = Str.get(R.string.open),
+                                    onClick = onOpen,
+                                    modifier = Modifier.height(32.dp),
+                                    variant = ButtonVariant.Outlined
+                                )
+                            }
+                            else -> {
+                                UnifiedButton(
+                                    text = Str.get(R.string.install),
+                                    onClick = onInstall,
+                                    modifier = Modifier.height(32.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
+            if (phase == RepoViewModel.InstallPhase.FAILED && !installState?.error.isNullOrBlank()) {
+                UnifiedCaptionText(
+                    text = installState?.error.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            if (phase == RepoViewModel.InstallPhase.DOWNLOADING ||
+                phase == RepoViewModel.InstallPhase.PAUSED
+            ) {
+                val target = ((installState?.progress ?: 0) / 100f)
+                val animatedProgress by animateFloatAsState(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 280),
+                    label = "repoPluginDownload"
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                UnifiedLinearProgressIndicator(progress = animatedProgress)
+                val total = installState?.total ?: 0
+                if (total > 0) {
+                    UnifiedCaptionText(
+                        text = "${formatSize(installState?.downloaded ?: 0)} / ${formatSize(total)}",
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun DownloadProgressBadge(progress: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(14.dp),
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        UnifiedCaptionText(Str.get(R.string.plugin_install_downloading_progress, progress))
+    }
+}
+
+@Composable
+private fun InstallingBadge() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(14.dp),
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        UnifiedCaptionText(Str.get(R.string.plugin_install_installing))
     }
 }
 

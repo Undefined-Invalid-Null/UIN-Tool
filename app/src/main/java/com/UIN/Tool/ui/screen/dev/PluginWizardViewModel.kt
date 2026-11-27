@@ -51,7 +51,6 @@ class PluginWizardViewModel(
     var pluginNotice = mutableStateOf("")
 
     // ==================== 扩展配置 ====================
-    var permissions = mutableStateOf<List<String>>(emptyList())
     var minHostVersion = mutableStateOf("1")
     var category = mutableStateOf("")
     var updateUrl = mutableStateOf("")
@@ -115,7 +114,7 @@ class PluginWizardViewModel(
         )
 
         try {
-            val javaCode = TemplateUtils.generateJavaCode(context, "native", vars)
+            val javaCode = TemplateUtils.generateJavaCode(context, vars)
             if (javaCode.isNotEmpty()) {
                 fileList.value = listOf(javaFilePath)
                 fileContents.value = mapOf(javaFilePath to javaCode)
@@ -366,7 +365,6 @@ class PluginWizardViewModel(
             put("mainClass", if (uiType == "native") mainClass.value else "")
             put("uiType", uiType)
             put("entry", if (uiType == "web") entryPath.value else "")
-            put("permissions", permissions.value.joinToString(","))
             put("notice", pluginNotice.value)
             put("category", category.value)
             put("updateUrl", updateUrl.value)
@@ -424,25 +422,35 @@ class PluginWizardViewModel(
 
 1. 编辑 `src/` 下的 Java 源码，实现 `PluginInterface` 接口。
 2. `onCreateView` 返回插件主界面（原生 View）。
-3. 调用宿主能力（日志、存储、HTTP 等）需先在该插件的权限管理页授权。
-4. 打包前先在「管理 -> 运行日志」确认无编译错误。"""
+3. 颜色、圆角、字号、间距统一从 `UinTheme` 取（`getColorSurface`、
+   `getRadiusCard`、`getTextBodySize`、`getSpaceMedium` 等），不要硬编码。
+4. 直接打开与「从文件管理器打开」两种入口都要能用：
+   无投递数据时照常显示完整界面，有数据时在
+   `onHostEvent("host.open", data)` 里读取 `openDataJson`。
+5. 完成时调用 `PluginContext.finish(Bundle)` 发回执（`refresh` / `focus` / `message`）。
+6. 调用宿主能力（日志、HTTP 等）需先在 plugin.json 里声明权限；存储不需要声明。
+7. 打包前先在「管理 -> 运行日志」确认无编译错误。"""
                     buildSteps = """### 环境要求
 
 - JDK 8 或更高版本
-- Android SDK（包含 d8 工具）
-- host-sdk.jar（从 UIN Tool 导出模板时附带）
+- Android SDK 的 build-tools（包含 `d8`）
+- `android.jar`（`${'$'}ANDROID_HOME/platforms/android-XX/android.jar`）
+- `host-sdk.jar`（导出模板时附带，必须和命令在同一目录）
 
 ### 编译命令
 
 ```bash
-# 1. 编译 Java 源码
-javac -source 8 -target 8 -cp host-sdk.jar -d . $(find src -name '*.java')
+# 1. 编译 Java 源码（-source/-target 8，不能省略）
+#    android.jar 用来解析 Activity / View 等系统类，缺了 javac 会报找不到符号
+javac -source 8 -target 8 -cp android.jar:host-sdk.jar -d classes $(find src -name '*.java')
 
 # 2. 打包为 JAR
-jar cvf plugin.jar $(find . -name '*.class')
+jar cf plugin.jar -C classes .
 
 # 3. 转换为 DEX
-d8 --release --lib android.jar --min-api 21 --output . plugin.jar
+#    --classpath host-sdk.jar 与 --min-api 23 都不能少：
+#    宿主接口里有 default 方法，缺了 d8 不 desugar，运行时会崩溃。
+d8 --release --lib android.jar --classpath host-sdk.jar --min-api 23 --output . plugin.jar
 
 # 4. 重命名为 plugin.dex
 mv classes.dex plugin.dex
@@ -470,10 +478,15 @@ CUI 插件为脚本型插件，无需 Java 编译，直接打包即可。"""
                     devGuide = """## 开发说明
 
 1. 编辑 `web/index.html` 编写前端页面，通过 `UINPlugin` 调用宿主能力。
-2. 后端由 `scripts/start.sh` 启动（读取宿主导入的 `PORT` 环境变量），
+2. 直接打开与「从文件管理器打开」两种入口都要能用：
+   没有 `filePath` 时照常显示完整界面。
+3. 完成时调用 `UINPlugin.finish({...})` 发回执（`refresh` / `focus` / `message`）。
+4. 后端由 `scripts/start.sh` 启动（读取宿主导入的 `PORT` 环境变量），
    `scripts/backend/server.py` 为示例服务（含 `/health` 健康检查）。
-3. 前端调用后端统一走 `UINPlugin.callBackendApi(path, method, body)`，无需关心端口。
-4. 调用宿主能力（剪贴板、存储、HTTP 等）需先在该插件的权限管理页授权。"""
+5. 前端调用后端统一走
+   `UINPlugin.callBackendApi(path, method, body, callbackId)`，
+   结果回调到 `window.UINPluginCallbacks[callbackId]`，插件不需要知道端口。
+6. 调用宿主能力（剪贴板、HTTP 等）需先在 plugin.json 里声明权限；存储不需要声明。"""
                     buildSteps = """### 无需编译
 
 前端 + 脚本后端无需 Java 编译，直接打包即可。"""
@@ -486,8 +499,11 @@ CUI 插件为脚本型插件，无需 Java 编译，直接打包即可。"""
                     devGuide = """## 开发说明
 
 1. 编辑 `web/index.html` 编写前端页面，通过 `UINPlugin` 调用宿主能力。
-2. 调用宿主能力（剪贴板、存储、HTTP 等）需先在该插件的权限管理页授权。
-3. 无需后端时，前端直接调用 `UINPlugin` 的 JS 桥方法即可。"""
+2. 直接打开与「从文件管理器打开」两种入口都要能用：
+   没有 `filePath` 时照常显示完整界面。
+3. 完成时调用 `UINPlugin.finish({...})` 发回执（`refresh` / `focus` / `message`）。
+4. 无需后端时，前端直接调用 `UINPlugin` 的 JS 桥方法即可。
+5. 调用宿主能力（剪贴板、HTTP 等）需先在 plugin.json 里声明权限；存储不需要声明。"""
                     buildSteps = """### 无需编译
 
 纯前端插件无需 Java 编译，直接打包即可。"""

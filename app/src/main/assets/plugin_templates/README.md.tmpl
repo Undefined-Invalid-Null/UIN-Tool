@@ -26,6 +26,86 @@
 
 ---
 
+## 两种打开方式
+
+同一个插件有两种入口，**两种都必须能用**：
+
+| 入口 | 投递数据 | 插件该做什么 |
+|------|----------|--------------|
+| 从插件列表直接打开 | 无 | 当作普通工具首页，不能报「未接收到文件」 |
+| 从文件管理器打开 | 有 `filePath` | 读取并处理这个文件 |
+
+Web 插件用 `UINPlugin.getOpenData()` 取投递数据；原生插件在
+`onHostEvent("host.open", data)` 里取 `data.getString("openDataJson")`。
+
+```javascript
+var data = JSON.parse(UINPlugin.getOpenData() || '{}');
+var path = data.filePath || (data.files && data.files[0] && data.files[0].filePath) || null;
+if (path) {
+    // 文件模式
+} else {
+    // 直接打开，照常显示完整界面
+}
+```
+
+---
+
+## 完成回执 finish()
+
+处理完文件后调用 `finish()`，宿主会刷新文件列表，并把 `focus` 指向的文件
+滚动到视野内。**回执只是建议**，宿主不会自动打开任何文件。
+
+```javascript
+UINPlugin.finish(JSON.stringify({
+    refresh: true,                       // 默认就是 true，可省略
+    focus: '/storage/emulated/0/a.txt',  // 可选，必须真实存在
+    message: '已处理 12 个文件'           // 可选，纯文本，最多 200 字
+}));
+```
+
+```java
+Bundle result = new Bundle();
+result.putBoolean("refresh", true);
+result.putString("focus", path);
+result.putString("message", "已处理 12 个文件");
+pluginContext.finish(result);
+```
+
+- `refresh`：刷新文件列表，默认 `true`。
+- `focus`：只滚动/高亮，不打开。不存在、不可读、不在共享存储内都会被静默忽略。
+- `message`：显示一条提示。超长、含控制字符会被截断或过滤。
+- 不调用 `finish()` 也没关系，宿主退出插件时会自动刷新。
+
+---
+
+## 桥 API 版本
+
+模板生成的插件与当前宿主使用同一套 `UINPlugin` 桥方法，**不提供历史别名**。
+
+- 权限探测 / 请求：`UINPlugin.checkPermission('android.permission.CAMERA')`、`requestPermission(...)`、`requestPermissions(...)`。
+- 旧的 `checkCapability` / `hasPermission` 已从桥中移除；继续调用会在插件里抛出 JavaScript 错误。
+- 其他桥方法以当前 `UINPlugin` 对象和「开发」页的桥 API 文档为准，不要照搬旧示例。
+
+---
+
+## 原生插件控件（UinViews）
+
+原生（Java）插件不要再手写 `new Button()`、自己拼 `GradientDrawable`。宿主通过 `com.UIN.Tool.plugin.UinViews` 提供统一控件工厂：
+
+- `UinViews.card(context, title, subtitle)`：卡片（surface 底 + 大圆角 + 标题竖条）。
+- `UinViews.button(context, label, role)`：统一按钮，`role` 取 `BUTTON_PRIMARY` / `BUTTON_OUTLINE` / `BUTTON_TEXT` / `BUTTON_DESTRUCTIVE`。
+- `UinViews.input(context, hint, password)`、`chip(...)`、`listItem(...)`、`text(...)`。
+- `UinViews.checkbox(context, label)`、`toggle(context, label)`：复选与开关，勾选色、轨道色跟主题。
+- `UinViews.slider(context, max, value)`、`progress(context, max, value)`：滑杆与进度条，进度/滑块/轨道同一套颜色。
+- `UinViews.dropdown(context, items, selectedIndex, callback)`：下拉选择，宿主自绘菜单（surface 底、圆角、选中项主题色），不使用系统 `Spinner`。
+- `UinViews.segmented(context, options, selectedIndex, callback)`：分段选择，选中态由宿主切换。
+- `UinViews.divider(context)`：1dp 分隔线，颜色取宿主 divider 令牌。
+- `shape` / `shapeWithStroke` / `ripple` / `alpha` / `dp`：与宿主同一套圆角、涟漪和主题色。
+
+颜色、圆角、字号仍从 `UinTheme` 读取；`UinViews` 只负责把语义变成宿主风格的控件。这样插件在深色/浅色主题下与宿主界面一致，也不会因为系统 Button 的默认阴影和内边距显得突兀。
+
+---
+
 ## 编译打包
 
 {{BUILD_STEPS}}
@@ -40,6 +120,22 @@
 {{PACKAGE_FILES}}
 ```
 
+> 用插件向导的「打包」按钮会自动完成 ZIP 打包与 JAR v1 签名。
+> 如果手工打包，请再用 `jarsigner`（或向导的签名密钥）签名，否则安装时会被标记为未签名。
+
+---
+
+## 签名（7.1.0 起）
+
+UIN Tool 的插件包使用 **JAR v1 签名**（`META-INF/MANIFEST.MF`、`*.SF`、`*.RSA` / `*.EC`），
+不是只对文件算一个哈希。安装时会逐个校验包内文件并读取签名证书。
+
+- 用插件向导打包时会自动签名：默认密钥在本机生成并复用，也可以导入自己的 JKS / PKCS12。
+- 同一插件持续使用同一把密钥，后续更新才能保持同一签名身份。
+- 换设备前在「管理」→「插件信任」导出默认 JKS，到新设备再导入，可沿用原来的签名。
+- 已签名的插件不能被无签名包更新；换签名会先给出强警告，确认后才允许安装。
+- 官方证书内置并锁定，未知签名安装前会要求确认。
+
 ---
 
 ## 导入运行
@@ -48,7 +144,7 @@
 2. 点击底部「管理」
 3. 点击「导入插件」
 4. 选择生成的 .tpk 文件
-5. 在「工具」中运行插件
+5. 在「工具」中运行插件，或从文件管理器把文件交给它
 
 ---
 
@@ -56,16 +152,14 @@
 
 在 UIN Tool 的「管理」->「运行日志」中查看插件加载日志、错误和异常。
 
-在代码中输出日志：
-
-```java
-// Java 中
-com.UIN.Tool.utils.LogUtils.i("{{PLUGIN_ID}}", "调试信息");
+```javascript
+// Web 插件 JS
+UINPlugin.callHost('log', '调试信息');
 ```
 
-```javascript
-// Web 插件 JS 中
-UINPlugin.callHost('log', '调试信息');
+```java
+// 原生插件
+android.util.Log.i("{{PLUGIN_ID}}", "调试信息");
 ```
 
 ---
@@ -74,14 +168,40 @@ UINPlugin.callHost('log', '调试信息');
 
 Q: 插件导入后不显示？
 
-· 检查 plugin.json 格式是否正确
+· 检查 `plugin.json` 格式是否正确
 · 检查打包内容是否完整（见「打包为 TPK」）
 · 查看运行日志中的错误信息
+
+Q: 从文件管理器打不开？
+
+· 确认 `plugin.json` 里写了 `openWith`，且 `mimeTypes` 覆盖该文件类型
+· 确认宿主已获得存储 / 文件访问权限
+
+Q: 直接打开时提示「未接收到文件」？
+
+· 这是插件自己的提示，不是宿主报错。直接打开时本来就应当没有文件，
+  请把界面做成完整可用的工具首页。
+
+Q: 修改了插件文件后出现「已修改」角标？
+
+· 插件安装后文件被改动过。功能通常仍可用，但安装包与当前内容不一致。
+· 如果改的是 `plugin.json`，宿主会拒绝加载，请重新导入插件。
+
+Q: 安装时提示「未知插件签名」？
+
+· 插件已签名，但这张证书不在本机信任表里。
+· 确认来源可信后可选「信任此签名并安装」；之后同一签名不再提示。
+· 可以在「管理」→「插件信任」查看、信任或撤销签名证书。
+
+Q: 为什么更新插件时提示签名证书已变化？
+
+· 新包用了与已安装版本不同的密钥。正常轮换密钥会这样，别人重新打包也会这样。
+· 确认是自己换的密钥再继续；错误签名不应安装。
 
 Q: 后端无法启动？
 
 · 确认「后端启动命令」已填写（默认 `sh scripts/start.sh`）
-· 确认运行环境已安装所需依赖（Termux 用 pkg，proot 容器用 apk）
+· 确认运行环境已安装所需依赖（Termux 用 `pkg`，Debian 系容器用 `apt`）
 · 查看运行日志中的启动输出
 
 ---
@@ -103,4 +223,4 @@ v{{PLUGIN_VERSION_NAME}} ({{PLUGIN_VERSION}})
 ## 联系方式
 
 · 作者：{{PLUGIN_AUTHOR}}
-· 插件ID：{{PLUGIN_ID}}
+· 插件ID：`{{PLUGIN_ID}}`

@@ -4,35 +4,66 @@
     <meta charset="UTF-8">
     <!-- C-13：禁止加载远程脚本（远程代码可拿到全部 UINPlugin 桥方法） -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob: http: https:; font-src 'self' data: https:; connect-src http: https: ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>{{PLUGIN_NAME}}</title>
     <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: sans-serif; padding: 20px; background: #f5f5f5; }
-        .container { max-width: 600px; margin: 0 auto; }
-        .card { background: white; border-radius: 12px; padding: 20px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
-        button { background: #37474F; color: white; border: none; padding: 12px 20px; border-radius: 8px; width: 100%; cursor: pointer; }
+        /* 颜色/圆角来自宿主注入的 --uin-*；下面的值只用于浏览器预览 */
+        :root {
+            --uin-primary: #37474F;
+            --uin-text-primary: #1A1A1A;
+            --uin-text-secondary: #5F6368;
+            --uin-background: #F5F6F8;
+            --uin-surface: #FFFFFF;
+            --uin-surface-variant: #EEF1F4;
+            --uin-card-radius: 16px;
+            --uin-button-radius: 12px;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --uin-text-primary: #ECEDEF;
+                --uin-text-secondary: #A8ADB4;
+                --uin-background: #121417;
+                --uin-surface: #1C1F23;
+                --uin-surface-variant: #24282D;
+            }
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; padding: 16px;
+            font-family: -apple-system, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
+            background: var(--uin-background); color: var(--uin-text-primary);
+        }
+        .card {
+            background: var(--uin-surface); border-radius: var(--uin-card-radius);
+            padding: 20px;
+        }
+        h1 { font-size: 20px; margin: 0 0 6px; }
+        p { margin: 0 0 16px; color: var(--uin-text-secondary); font-size: 14px; }
+        button {
+            width: 100%; min-height: 44px; padding: 10px 18px;
+            border: 0; border-radius: var(--uin-button-radius);
+            background: var(--uin-primary); color: #fff;
+            font: inherit; font-weight: 600; cursor: pointer;
+        }
+        button.ghost {
+            margin-top: 8px;
+            background: var(--uin-surface-variant); color: var(--uin-text-primary);
+        }
     </style>
 </head>
 <body>
-    <div class="container">
-        <div class="card">
-            <h1 id="title">{{PLUGIN_NAME}}</h1>
-            <p id="desc">{{PLUGIN_DESCRIPTION}}</p>
-            <button onclick="UINPlugin.callHost('toast', 'Hello from WebView!')">点击测试</button>
-            <button onclick="UINPlugin.callHost('finish', '')" style="margin-top: 8px; background: #f44336;">关闭</button>
-        </div>
+    <div class="card">
+        <h1 id="title">{{PLUGIN_NAME}}</h1>
+        <p id="desc">{{PLUGIN_DESCRIPTION}}</p>
+        <button onclick="UINPlugin.callHost('toast', 'Hello from WebView!')">点击测试</button>
+        <button class="ghost" onclick="UINPlugin.callHost('finish', '')">关闭</button>
     </div>
     <script>
-        // Web 插件入口
-        console.log('Web 插件已加载');
-        
-        // 监听生命周期
-        window.addEventListener('resume', () => console.log('恢复'));
-        window.addEventListener('pause', () => console.log('暂停'));
-        
-        // 更新插件信息（可从 Java 获取）
-        // UINPlugin.callPlugin('getInfo', '');
+        // 空白模板：先跑通「页面 + 桥」，再往上加功能。
+        // 想直接看控件写法，用向导里的「完整示例」模板。
+        console.log('[plugin] loaded');
+        window.addEventListener('resume', function () { console.log('[plugin] resume'); });
+        window.addEventListener('pause', function () { console.log('[plugin] pause'); });
     </script>
 </body>
 </html>

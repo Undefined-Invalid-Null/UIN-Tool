@@ -3,7 +3,6 @@ package com.UIN.Tool
 
 import com.UIN.Tool.utils.Str
 import android.app.ActivityManager
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -66,6 +65,8 @@ import com.UIN.Tool.data.local.PreferenceManager
 import com.UIN.Tool.log.Logger
 import com.UIN.Tool.plugin.PluginHostActivity
 import com.UIN.Tool.plugin.PluginManager
+import com.UIN.Tool.plugin.PluginRiskNotice
+import com.UIN.Tool.ui.components.RiskNoticeDialog
 import com.UIN.Tool.ui.components.unified.*
 import com.UIN.Tool.ui.components.UpdateDialog
 import com.UIN.Tool.ui.components.unified.UnifiedAlertDialog
@@ -125,6 +126,12 @@ class MainActivity : AppCompatActivity() {
     // ✅ 使用 mutableStateOf 管理退出对话框状态
     private var showExitDialog by mutableStateOf(false)
 
+    // 8.txt 第 1 条：插件安全提示改到进入主页面后显示，不再在引导页弹窗。
+    private var showRiskNotice by mutableStateOf(false)
+
+    // 8.txt 第 3 条：存储权限弹窗改用统一 Compose 弹窗，底部两个按钮等宽。
+    private var showStoragePermissionDialog by mutableStateOf(false)
+
     private val manageStorageLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -134,6 +141,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             AppLog.w(TAG, Str.get(R.string.storage_permission_denied))
             AppToast.showLong(this, Str.get(R.string.storage_permission_is_required_for))
+            showPermissionDialog()
         }
     }
 
@@ -260,6 +268,36 @@ class MainActivity : AppCompatActivity() {
                         }
                     )
                     com.UIN.Tool.ui.components.LongTaskHost()
+
+                    // 8.txt 第 1 条：插件安全提示只在进入主页面后弹一次。
+                    if (showRiskNotice) {
+                        RiskNoticeDialog(
+                            title = Str.get(R.string.risk_notice_title),
+                            message = Str.get(R.string.risk_notice_body),
+                            onDismiss = {
+                                PluginRiskNotice.markOnboardingSeen(this@MainActivity)
+                                showRiskNotice = false
+                            }
+                        )
+                    }
+
+                    // 8.txt 第 3 条：存储权限弹窗使用统一组件，授权/退出等宽。
+                    if (showStoragePermissionDialog) {
+                        UnifiedConfirmDialog(
+                            title = Str.get(R.string.storage_permission_required),
+                            message = Str.get(R.string.uin_tool_needs_access_to_all_files_to),
+                            confirmText = Str.get(R.string.grant),
+                            dismissText = Str.get(R.string.exit),
+                            onConfirm = {
+                                showStoragePermissionDialog = false
+                                requestManageStoragePermission()
+                            },
+                            onDismiss = {
+                                showStoragePermissionDialog = false
+                                finishAffinity()
+                            }
+                        )
+                    }
                 }
             }
 
@@ -568,19 +606,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPermissionDialog() {
         if (isDestroyed || isFinishing) return
         AppLog.d(TAG, Str.get(R.string.showing_permission_request_dialog))
-        AlertDialog.Builder(this)
-            .setTitle(Str.get(R.string.storage_permission_required))
-            .setMessage(Str.get(R.string.uin_tool_needs_access_to_all_files_to))
-            .setPositiveButton(Str.get(R.string.grant)) { _, _ ->
-                AppLog.action(TAG, Str.get(R.string.user_tapped), Str.get(R.string.grant))
-                requestManageStoragePermission()
-            }
-            .setNegativeButton(Str.get(R.string.exit)) { _, _ ->
-                AppLog.action(TAG, Str.get(R.string.user_tapped), Str.get(R.string.exit))
-                finishAffinity()
-            }
-            .setCancelable(false)
-            .show()
+        showStoragePermissionDialog = true
     }
 
     private fun requestManageStoragePermission() {
@@ -599,6 +625,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkAndSetWorkFolder() {
         AppLog.enter(TAG, "checkAndSetWorkFolder")
+        // 8.txt 第 1 条：确认进入主页面且存储权限已就绪后再提示插件风险。
+        if (PluginRiskNotice.shouldShowOnboarding(this)) {
+            showRiskNotice = true
+        }
         try {
             var workFolder = preferenceManager.getWorkFolder()
 
@@ -646,8 +676,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         pluginManager.refreshPlugins()
-        // C-03：登记前台宿主，供插件权限弹窗解析 Activity（PluginManager 只持有 applicationContext）
-        pluginManager.onHostActivityResumed(this)
     }
 
     override fun onPause() {
@@ -663,7 +691,6 @@ class MainActivity : AppCompatActivity() {
             com.UIN.Tool.plugin.SharedSupervisor.onHostExit()
             AppLog.i(TAG, Str.get(R.string.app_exit))
         }
-        pluginManager.onHostActivityDestroyed(this)
     }
 
     @Deprecated("Using Activity Result API")
@@ -674,10 +701,6 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         AppLog.d(TAG, "onRequestPermissionsResult, requestCode: $requestCode")
-        // C-03：插件声明权限的真实回执（PluginPermissionDetail / PluginManage 在本 Activity 内发起）
-        if (pluginManager.dispatchPermissionResult(requestCode, grantResults)) {
-            return
-        }
         if (requestCode == 100) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 AppLog.success(TAG, Str.get(R.string.storage_permission_granted))

@@ -85,6 +85,7 @@ class GitHubApiService(
                     tpkPath = tpkPath,
                     iconUrl = if (iconPath.isNotEmpty()) "$baseUrl/$iconPath" else "$baseUrl/plugins/$pluginId/icon.png",
                     iconPath = iconPath,
+                    iconSha256 = (pluginMap["iconSha256"] as? String).orEmpty().trim().lowercase(),
                     sourceId = source.sourceId,
                     sourceName = source.getDisplayName()
                 )

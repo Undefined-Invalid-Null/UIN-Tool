@@ -236,7 +236,7 @@ fun TrashScreen(onBack: () -> Unit) {
             title = item.name,
             content = {
                 Text(
-                    text = item.originalPath.ifBlank { item.name },
+                    text = StorageBypass.toDisplayPath(item.originalPath).ifBlank { item.name },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -503,7 +503,7 @@ private fun TrashRow(item: TrashStore.Item, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = item.originalPath,
+                text = StorageBypass.toDisplayPath(item.originalPath),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

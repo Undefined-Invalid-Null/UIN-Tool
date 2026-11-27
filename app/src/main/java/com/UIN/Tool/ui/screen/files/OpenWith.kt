@@ -624,7 +624,14 @@ fun openFileWithPlugin(
     context: Context,
     plugin: PluginInfo,
     file: File,
-    mime: String = mimeOf(file)
+    mime: String = mimeOf(file),
+    /**
+     * 由调用方提供的启动器（文件页用它附加回执 token，见 [com.UIN.Tool.plugin.PluginResultBus]）。
+     *
+     * 非空时不再加 `FLAG_ACTIVITY_NEW_TASK`（任务归属交给 PluginHostActivity 自己的
+     * `documentLaunchMode`）；为空则沿用旧行为：直接 `startActivity` + NEW_TASK。
+     */
+    launch: ((Intent) -> Unit)? = null
 ): Boolean {
     return try {
         val data = JSONObject().apply {
@@ -664,13 +671,12 @@ fun openFileWithPlugin(
             data.put("files", JSONArray().apply { put(JSONObject(data.toString())) })
             withContext(Dispatchers.Main) {
                 try {
-                    context.startActivity(
-                        Intent(context, PluginHostActivity::class.java).apply {
-                            putExtra(PluginHostActivity.EXTRA_PLUGIN_ID, plugin.pluginId)
-                            putExtra(PluginHostActivity.EXTRA_OPEN_DATA, data.toString())
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
+                    val intent = Intent(context, PluginHostActivity::class.java).apply {
+                        putExtra(PluginHostActivity.EXTRA_PLUGIN_ID, plugin.pluginId)
+                        putExtra(PluginHostActivity.EXTRA_OPEN_DATA, data.toString())
+                        if (launch == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (launch != null) launch(intent) else context.startActivity(intent)
                 } catch (e: Exception) {
                     AppLog.w(TAG, "launch plugin ${plugin.pluginId} failed: ${e.message}")
                     AppToast.warning(context, Str.get(R.string.files_open_failed))

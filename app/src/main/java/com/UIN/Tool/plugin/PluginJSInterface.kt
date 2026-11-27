@@ -24,6 +24,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.os.VibrationEffect
@@ -60,7 +61,9 @@ import kotlin.math.roundToInt
 class PluginJSInterface(
     private val context: Context,
     private val pluginId: String,
-    private val pluginInfo: PluginInfo
+    private val pluginInfo: PluginInfo,
+    /** 当前会话的回执状态；由 [PluginHostActivity] 注入，其他场景为 null（finish 静默无效） */
+    private val session: PluginSession? = null
 ) {
 
     companion object {
@@ -88,54 +91,9 @@ class PluginJSInterface(
         /** C-15：openUrl / callHost("openUrl") 的 scheme 白名单 */
         private val ALLOWED_URL_SCHEMES = setOf("http", "https", "mailto", "tel")
 
-        /**
-         * 声明式能力注册表：桥方法名 → 所需的插件声明权限（任一满足即可放行）。
-         * 作为中央 allowlist 的唯一真源，敏感接口统一经 [checkCapability] 校验，
-         * 避免各方法自行散落 if 判断、漏查或前后不一致。
-         * 未收录的方法视为非敏感，不做限制。
-         */
-        private val CAPABILITY_MAP: Map<String, List<String>> = mapOf(
-            // 设备标识（READ_PHONE_STATE）
-            "getDeviceId" to listOf(Manifest.permission.READ_PHONE_STATE),
-            "getSerialNumber" to listOf(Manifest.permission.READ_PHONE_STATE),
-            "getMacAddress" to listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ACCESS_WIFI_STATE),
-            "getAndroidId" to listOf(Manifest.permission.READ_PHONE_STATE),
-            "getOperatorInfo" to listOf(Manifest.permission.READ_PHONE_STATE),
-            // 位置
-            "getLocation" to listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-            "getAddress" to listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-            // Wi-Fi / 网络
-            "getWifiInfo" to listOf(Manifest.permission.ACCESS_WIFI_STATE, Manifest.permission.ACCESS_NETWORK_STATE),
-            "getSignalStrength" to listOf(Manifest.permission.ACCESS_WIFI_STATE),
-            "getIpAddress" to listOf(Manifest.permission.ACCESS_NETWORK_STATE),
-            // 剪贴板（读写均需插件声明相应自定义权限，杜绝未声明插件读剪贴板）
-            "getClipboard" to listOf("READ_CLIPBOARD"),
-            "paste" to listOf("READ_CLIPBOARD"),
-            "clearClipboard" to listOf("READ_CLIPBOARD"),
-            "setClipboard" to listOf("WRITE_CLIPBOARD"),
-            "copyToClipboard" to listOf("WRITE_CLIPBOARD"),
-            // HTTP / 下载（需声明 INTERNET）
-            "httpGet" to listOf(Manifest.permission.INTERNET),
-            "httpPost" to listOf(Manifest.permission.INTERNET),
-            "httpPut" to listOf(Manifest.permission.INTERNET),
-            "httpDelete" to listOf(Manifest.permission.INTERNET),
-            "downloadFile" to listOf(Manifest.permission.INTERNET),
-            // C-16：网络探测原先完全不校验 → 未声明 INTERNET 的插件也能 ping/DNS 探测内网
-            "ping" to listOf(Manifest.permission.INTERNET),
-            "resolveDns" to listOf(Manifest.permission.INTERNET),
-            "dns" to listOf(Manifest.permission.INTERNET),
-            "dnsLookup" to listOf(Manifest.permission.INTERNET),
-            // C-16：发通知原先不查声明（含 Android 13+ POST_NOTIFICATIONS）
-            "sendNotification" to listOf(
-                Manifest.permission.POST_NOTIFICATIONS,
-                Manifest.permission.VIBRATE
-            ),
-            // 存储 / 文件（需声明存储权限；撤销/封禁后拒绝读写）
-            "storage" to listOf(
-                Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            )
-        )
+        // 7.1.0：声明式权限系统已整体删除。plugin.json 里的 permissions
+        // 字段仍会被解析以兼容老插件，但不再参与任何放行/拒绝判断。
+        // 桥方法只按宿主实际持有的 Android 权限决定能否返回真实数据。
     }
 
     private val pendingPermissionCallbacks = mutableMapOf<String, String>()
@@ -152,9 +110,9 @@ class PluginJSInterface(
     private val cachedPluginContext: PluginContext? by lazy {
         try {
             val pluginDir = File(Constants.PLUGIN_DIR, pluginId)
-            // v.txt 第 3 条（用户）：绝对路径（共享外部存储原路径）只在插件声明并
-            // 获得了存储能力时放行 —— 每次解析动态问 checkCapability，权限撤销后立即失效。
-            PluginContext(context, pluginDir.absolutePath) { checkCapability("storage") }
+            // 存储能力不再需要声明：相对路径仍锁在插件 data/，绝对路径由
+            // PluginContext.getSafeFile() 限制在共享外部存储根目录内。
+            PluginContext(context, pluginDir.absolutePath) { true }
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.failed_to_get_plugincontext), e)
             null
@@ -259,6 +217,15 @@ class PluginJSInterface(
             // 6.2.0 批次53：打开宿主代码编辑器（与原生 PluginEditorApi 同源实现）。
             // data = JSON：{"path": 绝对路径(必填, 文件或目录), "project_dir": 目录(可选, 一并挂目录树)}
             "openEditor" -> openEditor(params)
+            // 5.txt 第 6 条：内置文件选择器能力。
+            // data = JSON：{"callbackId": "...", "mime": "*/*"}  →  单个文件
+            // data = JSON：{"callbackId": "...", "mimes": ["*/*","application/zip"]}  →  多个文件
+            // data = JSON：{"callbackId": "..."}  →  选择目录
+            // data = JSON：{"callbackId": "...", "name": "a.txt", "mime": "text/plain"}  →  保存文件
+            "pickFile" -> pickFile(params)
+            "pickFiles" -> pickFiles(params)
+            "pickDirectory" -> pickDirectory(params)
+            "saveFile" -> saveFile(params)
             else -> Logger.w(TAG, Str.get(R.string.unknown_call_action, action))
         }
     }
@@ -297,6 +264,88 @@ class PluginJSInterface(
         }
     }
 
+    // ==================== 5.txt 第 6 条：内置文件选择器 ====================
+
+    private fun pickFile(params: String) {
+        try {
+            val o = JSONObject(params)
+            val callbackId = o.optString("callbackId", "")
+            val mime = o.optString("mime", "*/*")
+            if (callbackId.isEmpty()) {
+                Logger.w(TAG, "pickFile: missing callbackId")
+                return
+            }
+            val host = hostActivity()
+            if (host == null) {
+                sendCallback(callbackId, JSONObject().apply { put("ok", false); put("error", "host_unavailable") }.toString())
+                return
+            }
+            host.pickFile(callbackId, mime)
+        } catch (e: Exception) {
+            Logger.e(TAG, "pickFile failed", e)
+        }
+    }
+
+    private fun pickFiles(params: String) {
+        try {
+            val o = JSONObject(params)
+            val callbackId = o.optString("callbackId", "")
+            val mimes = o.optString("mimes", "*/*")
+            if (callbackId.isEmpty()) {
+                Logger.w(TAG, "pickFiles: missing callbackId")
+                return
+            }
+            val host = hostActivity()
+            if (host == null) {
+                sendCallback(callbackId, JSONObject().apply { put("ok", false); put("error", "host_unavailable") }.toString())
+                return
+            }
+            host.pickFiles(callbackId, arrayOf(mimes))
+        } catch (e: Exception) {
+            Logger.e(TAG, "pickFiles failed", e)
+        }
+    }
+
+    private fun pickDirectory(params: String) {
+        try {
+            val o = JSONObject(params)
+            val callbackId = o.optString("callbackId", "")
+            if (callbackId.isEmpty()) {
+                Logger.w(TAG, "pickDirectory: missing callbackId")
+                return
+            }
+            val host = hostActivity()
+            if (host == null) {
+                sendCallback(callbackId, JSONObject().apply { put("ok", false); put("error", "host_unavailable") }.toString())
+                return
+            }
+            host.pickDirectory(callbackId)
+        } catch (e: Exception) {
+            Logger.e(TAG, "pickDirectory failed", e)
+        }
+    }
+
+    private fun saveFile(params: String) {
+        try {
+            val o = JSONObject(params)
+            val callbackId = o.optString("callbackId", "")
+            val name = o.optString("name", "file.txt")
+            val mime = o.optString("mime", "*/*")
+            if (callbackId.isEmpty()) {
+                Logger.w(TAG, "saveFile: missing callbackId")
+                return
+            }
+            val host = hostActivity()
+            if (host == null) {
+                sendCallback(callbackId, JSONObject().apply { put("ok", false); put("error", "host_unavailable") }.toString())
+                return
+            }
+            host.saveFile(callbackId, name, mime)
+        } catch (e: Exception) {
+            Logger.e(TAG, "saveFile failed", e)
+        }
+    }
+
     @JavascriptInterface
     fun callPlugin(method: String, params: String?) {
         Logger.i(TAG, Str.get(R.string.calling_plugin_method_method_params, method, params))
@@ -306,7 +355,7 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getDeviceId(): String {
-        if (!hasPluginPermission(Manifest.permission.READ_PHONE_STATE)) return "permission_denied"
+        if (!hasPermission(Manifest.permission.READ_PHONE_STATE)) return "permission_denied"
         return try {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -325,7 +374,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getAndroidId(): String {
-        if (!checkCapability("getAndroidId")) return "permission_denied"
         return try {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
         } catch (e: Exception) {
@@ -335,7 +383,7 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getSerialNumber(): String {
-        if (!hasPluginPermission(Manifest.permission.READ_PHONE_STATE)) return "permission_denied"
+        if (!hasPermission(Manifest.permission.READ_PHONE_STATE)) return "permission_denied"
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Build.getSerial() ?: "unknown"
@@ -349,8 +397,8 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getMacAddress(): String {
-        if (!hasPluginPermission(Manifest.permission.READ_PHONE_STATE) &&
-            !hasPluginPermission(Manifest.permission.ACCESS_WIFI_STATE)
+        if (!hasPermission(Manifest.permission.READ_PHONE_STATE) &&
+            !hasPermission(Manifest.permission.ACCESS_WIFI_STATE)
         ) return "permission_denied"
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
@@ -692,12 +740,53 @@ class PluginJSInterface(
         pendingPermissionCallbacks.clear()
     }
 
+    // ==================== 18. 会话回执 ====================
+
+    /**
+     * 告诉宿主「我做完了」。参数与 [PluginSession] 一致：
+     *
+     * ```js
+     * UINPlugin.finish({
+     *   refresh: true,
+     *   focus: "/storage/emulated/0/Download/a.txt",   // 可选：让用户看到哪个文件
+     *   message: "已导出报告"                           // 可选：纯文本，限长 200 字
+     * });
+     * ```
+     *
+     * 不调也没关系：退出时宿主照样刷新当前窗格。重复调用只生效第一次；
+     * 非法参数静默忽略（插件拿不到任何「路径存不存在」的反馈）。
+     */
+    @JavascriptInterface
+    fun finish(json: String?) {
+        val target = session ?: run {
+            Logger.d(TAG, "finish ignored: no session bound (not running in PluginHostActivity)")
+            return
+        }
+        val result = Bundle()
+        if (!json.isNullOrBlank()) {
+            try {
+                val obj = JSONObject(json)
+                result.putBoolean(PluginSession.KEY_REFRESH, obj.optBoolean(PluginSession.KEY_REFRESH, true))
+                if (obj.has(PluginSession.KEY_FOCUS)) {
+                    result.putString(PluginSession.KEY_FOCUS, obj.optString(PluginSession.KEY_FOCUS, ""))
+                }
+                if (obj.has(PluginSession.KEY_MESSAGE)) {
+                    result.putString(PluginSession.KEY_MESSAGE, obj.optString(PluginSession.KEY_MESSAGE, ""))
+                }
+            } catch (e: Exception) {
+                // 参数不是合法 JSON 就当成「刷新一次」，不向插件暴露错误细节
+                Logger.w(TAG, "finish payload parse failed: ${e.message}")
+            }
+        }
+        target.finish(result)
+    }
+
     // ==================== 4. 位置 ====================
 
     @JavascriptInterface
     fun getLocation(): String {
-        if (!hasPluginPermission(Manifest.permission.ACCESS_FINE_LOCATION) &&
-            !hasPluginPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
         ) return "permission_denied"
         return try {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -727,8 +816,8 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getAddress(lat: Double, lng: Double): String {
-        if (!hasPluginPermission(Manifest.permission.ACCESS_FINE_LOCATION) &&
-            !hasPluginPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
         ) return "permission_denied"
         return try {
             val geocoder = android.location.Geocoder(context)
@@ -1000,7 +1089,7 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getIpAddress(): String {
-        if (!checkCapability("getIpAddress")) return "0.0.0.0"
+        if (!hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)) return "0.0.0.0"
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {
@@ -1024,8 +1113,8 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getWifiInfo(): String {
-        if (!hasPluginPermission(Manifest.permission.ACCESS_WIFI_STATE) &&
-            !hasPluginPermission(Manifest.permission.ACCESS_NETWORK_STATE)
+        if (!hasPermission(Manifest.permission.ACCESS_WIFI_STATE) &&
+            !hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)
         ) return "permission_denied"
         return try {
             val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -1050,8 +1139,8 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getSignalStrength(): Int {
-        if (!hasPluginPermission(Manifest.permission.ACCESS_WIFI_STATE) &&
-            !hasPluginPermission(Manifest.permission.ACCESS_NETWORK_STATE)
+        if (!hasPermission(Manifest.permission.ACCESS_WIFI_STATE) &&
+            !hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)
         ) return -100
         return try {
             val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -1064,7 +1153,7 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getOperatorInfo(): String {
-        if (!hasPluginPermission(Manifest.permission.READ_PHONE_STATE)) return "permission_denied"
+        if (!hasPermission(Manifest.permission.READ_PHONE_STATE)) return "permission_denied"
         return try {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
             JSONObject().apply {
@@ -1275,7 +1364,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun setStorage(key: String, value: String) {
-        if (storageDenied()) return
 
         if (key.isEmpty()) return
         ensureMigration()
@@ -1284,7 +1372,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorage(key: String): String {
-        if (storageDenied()) return ""
 
         if (key.isEmpty()) return ""
         ensureMigration()
@@ -1293,7 +1380,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun setStorageInt(key: String, value: Int) {
-        if (storageDenied()) return
 
         if (key.isEmpty()) return
         ensureMigration()
@@ -1302,7 +1388,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorageInt(key: String, defaultValue: Int): Int {
-        if (storageDenied()) return defaultValue
 
         if (key.isEmpty()) return defaultValue
         ensureMigration()
@@ -1311,7 +1396,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun setStorageLong(key: String, value: Long) {
-        if (storageDenied()) return
 
         if (key.isEmpty()) return
         ensureMigration()
@@ -1320,7 +1404,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorageLong(key: String, defaultValue: Long): Long {
-        if (storageDenied()) return defaultValue
 
         if (key.isEmpty()) return defaultValue
         ensureMigration()
@@ -1329,7 +1412,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun setStorageBool(key: String, value: Boolean) {
-        if (storageDenied()) return
 
         if (key.isEmpty()) return
         ensureMigration()
@@ -1338,7 +1420,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorageBool(key: String, defaultValue: Boolean): Boolean {
-        if (storageDenied()) return defaultValue
 
         if (key.isEmpty()) return defaultValue
         ensureMigration()
@@ -1347,7 +1428,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun setStorageFloat(key: String, value: Float) {
-        if (storageDenied()) return
 
         if (key.isEmpty()) return
         ensureMigration()
@@ -1356,7 +1436,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorageFloat(key: String, defaultValue: Float): Float {
-        if (storageDenied()) return defaultValue
 
         if (key.isEmpty()) return defaultValue
         ensureMigration()
@@ -1365,7 +1444,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun setStorageJSON(key: String, json: String) {
-        if (storageDenied()) return
 
         if (key.isEmpty()) return
         ensureMigration()
@@ -1379,7 +1457,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorageJSON(key: String): String {
-        if (storageDenied()) return "{}"
 
         if (key.isEmpty()) return "{}"
         ensureMigration()
@@ -1388,7 +1465,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun removeStorage(key: String) {
-        if (storageDenied()) return
 
         if (key.isEmpty()) return
         ensureMigration()
@@ -1397,7 +1473,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun clearStorage() {
-        if (storageDenied()) return
 
         ensureMigration()
         getPluginContext()?.clearAll()
@@ -1405,7 +1480,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun containsStorageKey(key: String): Boolean {
-        if (storageDenied()) return false
 
         if (key.isEmpty()) return false
         ensureMigration()
@@ -1414,7 +1488,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getAllStorage(): String {
-        if (storageDenied()) return "{}"
 
         ensureMigration()
         val pctx = getPluginContext() ?: return "{}"
@@ -1427,7 +1500,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorageKeys(): String {
-        if (storageDenied()) return "[]"
 
         ensureMigration()
         val pctx = getPluginContext() ?: return "[]"
@@ -1447,7 +1519,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun setStorageBatch(jsonData: String): Boolean {
-        if (storageDenied()) return false
 
         ensureMigration()
         return try {
@@ -1468,7 +1539,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorageBatch(keys: String): String {
-        if (storageDenied()) return "{}"
 
         ensureMigration()
         return try {
@@ -1489,7 +1559,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getStorageStats(): String {
-        if (storageDenied()) return "{}"
 
         ensureMigration()
         val pctx = getPluginContext() ?: return "{}"
@@ -1510,7 +1579,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getPluginDataSize(): String {
-        if (storageDenied()) return "0"
 
         ensureMigration()
         val pctx = getPluginContext() ?: return "0"
@@ -1524,7 +1592,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun clearAllPluginData() {
-        if (storageDenied()) return
 
         ensureMigration()
         getPluginContext()?.deleteAllPluginData()
@@ -1533,7 +1600,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getDataVersion(): Int {
-        if (storageDenied()) return 0
 
         ensureMigration()
         return getPluginContext()?.getDataVersion() ?: 0
@@ -1541,7 +1607,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun exportData(): String {
-        if (storageDenied()) return "{}"
 
         ensureMigration()
         val pctx = getPluginContext() ?: return "{}"
@@ -1560,7 +1625,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun importData(jsonData: String): Boolean {
-        if (storageDenied()) return false
 
         ensureMigration()
         return try {
@@ -1589,7 +1653,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun writeFile(fileName: String, content: String): Boolean {
-        if (storageDenied()) return false
 
         if (fileName.isEmpty()) return false
         ensureMigration()
@@ -1598,7 +1661,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun readFile(fileName: String): String? {
-        if (storageDenied()) return null
 
         if (fileName.isEmpty()) return null
         ensureMigration()
@@ -1607,7 +1669,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun deleteFile(fileName: String): Boolean {
-        if (storageDenied()) return false
 
         if (fileName.isEmpty()) return false
         ensureMigration()
@@ -1616,7 +1677,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun fileExists(fileName: String): Boolean {
-        if (storageDenied()) return false
 
         if (fileName.isEmpty()) return false
         ensureMigration()
@@ -1625,7 +1685,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun listFiles(): String {
-        if (storageDenied()) return "[]"
 
         ensureMigration()
         val pctx = getPluginContext() ?: return "[]"
@@ -1638,7 +1697,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getFileSize(fileName: String): Long {
-        if (storageDenied()) return 0L
 
         if (fileName.isEmpty()) return 0L
         ensureMigration()
@@ -1647,7 +1705,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getFileInfo(fileName: String): String {
-        if (storageDenied()) return "{}"
 
         if (fileName.isEmpty()) return "{}"
         ensureMigration()
@@ -1672,7 +1729,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getFileList(directory: String): String {
-        if (storageDenied()) return "[]"
 
         ensureMigration()
         val pctx = getPluginContext() ?: return "[]"
@@ -1698,7 +1754,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun createDir(dirName: String): Boolean {
-        if (storageDenied()) return false
 
         if (dirName.isEmpty()) return false
         ensureMigration()
@@ -1708,7 +1763,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun deleteDir(dirName: String): Boolean {
-        if (storageDenied()) return false
 
         if (dirName.isEmpty()) return false
         ensureMigration()
@@ -1718,7 +1772,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun isDirectory(fileName: String): Boolean {
-        if (storageDenied()) return false
 
         if (fileName.isEmpty()) return false
         ensureMigration()
@@ -1728,7 +1781,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun renameFile(oldName: String, newName: String): Boolean {
-        if (storageDenied()) return false
 
         if (oldName.isEmpty() || newName.isEmpty()) return false
         ensureMigration()
@@ -1739,7 +1791,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun copyFile(srcName: String, dstName: String): Boolean {
-        if (storageDenied()) return false
 
         if (srcName.isEmpty() || dstName.isEmpty()) return false
         ensureMigration()
@@ -1750,7 +1801,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun moveFile(srcName: String, dstName: String): Boolean {
-        if (storageDenied()) return false
 
         if (srcName.isEmpty() || dstName.isEmpty()) return false
         ensureMigration()
@@ -1761,7 +1811,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun exists(path: String): Boolean {
-        if (storageDenied()) return false
 
         if (path.isEmpty()) return false
         ensureMigration()
@@ -1771,7 +1820,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun clearCache() {
-        if (storageDenied()) return
 
         ensureMigration()
         getPluginContext()?.clearPluginCache()
@@ -1799,10 +1847,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun httpGet(url: String, callbackId: String) {
-        if (!checkCapability("httpGet")) {
-            sendCallback(callbackId, Str.get(R.string.success_false_error_missing_network))
-            return
-        }
         if (url.isEmpty()) {
             sendCallback(callbackId, Str.get(R.string.success_false_error_url_must_not_be))
             return
@@ -1841,10 +1885,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun httpPost(url: String, jsonBody: String, callbackId: String) {
-        if (!checkCapability("httpPost")) {
-            sendCallback(callbackId, Str.get(R.string.success_false_error_missing_network))
-            return
-        }
         if (url.isEmpty()) {
             sendCallback(callbackId, Str.get(R.string.success_false_error_url_must_not_be))
             return
@@ -1885,10 +1925,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun httpPut(url: String, jsonBody: String, callbackId: String) {
-        if (!checkCapability("httpPut")) {
-            sendCallback(callbackId, Str.get(R.string.success_false_error_missing_network))
-            return
-        }
         if (url.isEmpty()) {
             sendCallback(callbackId, Str.get(R.string.success_false_error_url_must_not_be))
             return
@@ -1929,10 +1965,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun httpDelete(url: String, callbackId: String) {
-        if (!checkCapability("httpDelete")) {
-            sendCallback(callbackId, Str.get(R.string.success_false_error_missing_network))
-            return
-        }
         if (url.isEmpty()) {
             sendCallback(callbackId, Str.get(R.string.success_false_error_url_must_not_be))
             return
@@ -1971,10 +2003,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun downloadFile(url: String, fileName: String, callbackId: String) {
-        if (!checkCapability("downloadFile")) {
-            sendCallback(callbackId, Str.get(R.string.success_false_error_missing_network))
-            return
-        }
         if (url.isEmpty() || fileName.isEmpty()) {
             sendCallback(callbackId, Str.get(R.string.success_false_error_url_or_file_name))
             return
@@ -2042,17 +2070,14 @@ class PluginJSInterface(
     @JavascriptInterface
     fun checkPermission(permission: String): Boolean {
         if (permission.isEmpty()) return false
-        // C-04：原先只有 requestPermission 校验 plugin.json 声明，checkPermission 不校验——
-        // 插件可在页面里盲探宿主已授权的任意权限（配合 isBlocked 还能看到撤销态）。
-        // 统一为「必须声明 + 未被封禁 + 系统已授予」。
-        if (!pluginInfo.permissions.contains(permission)) return false
-        // 伪权限（剪贴板）仅需声明且未被撤销即可
-        if (isPseudoPermission(permission)) {
-            return !isBlocked(permission)
+        // 存储类探测：按宿主实际能力回答，避免「文件能读写，但探测结果为 false」。
+        if (PermissionUtils.isStoragePermission(permission)) {
+            return PermissionUtils.isStorageAvailable(context)
         }
-        return !isBlocked(permission) &&
-                (PermissionUtils.hasPermission(context, permission) ||
-                        PermissionUtils.hasSpecialPermission(context, permission))
+        // 剪贴板伪权限：没有对应的 Android 权限，宿主自身即可读写。
+        if (permission == "READ_CLIPBOARD" || permission == "WRITE_CLIPBOARD") return true
+        return PermissionUtils.hasPermission(context, permission) ||
+            PermissionUtils.hasSpecialPermission(context, permission)
     }
 
     @JavascriptInterface
@@ -2061,18 +2086,24 @@ class PluginJSInterface(
             sendCallback(callbackId, Str.get(R.string.success_false_error_permission_name_must))
             return
         }
-        if (!pluginInfo.permissions.contains(permission)) {
-            Logger.w(TAG, Str.get(R.string.plugin_not_declared_permission_pluginid, pluginId, permission))
-            sendCallback(callbackId, permissionDeniedJson())
+        // 存储类请求：直接按宿主能力回答，不弹插件权限门。
+        if (PermissionUtils.isStoragePermission(permission)) {
+            if (PermissionUtils.isStorageAvailable(context)) {
+                sendCallback(callbackId, Str.get(R.string.success_true_message_permission_granted))
+            } else {
+                try {
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    intent.data = Uri.parse("package:${context.packageName}")
+                    context.startActivity(intent)
+                    sendCallback(callbackId, Str.get(R.string.success_false_message_please_enable))
+                } catch (e: Exception) {
+                    sendCallback(callbackId, errJson(Str.get(R.string.failed_to_open_settings_e_message_2, e.message)))
+                }
+            }
             return
         }
         if (checkPermission(permission)) {
             sendCallback(callbackId, Str.get(R.string.success_true_message_permission_granted))
-            return
-        }
-        // 已被权限管理撤销（封禁）：不发起系统请求，直接拒绝
-        if (isBlocked(permission)) {
-            sendCallback(callbackId, permissionDeniedJson())
             return
         }
         if (PermissionUtils.isSpecialPermission(permission)) {
@@ -2106,13 +2137,6 @@ class PluginJSInterface(
             val permList = mutableListOf<String>()
             for (i in 0 until permArray.length()) {
                 val perm = permArray.getString(i)
-                // 仅允许请求插件已声明的权限
-                if (!pluginInfo.permissions.contains(perm)) {
-                    Logger.w(TAG, Str.get(R.string.plugin_not_declared_permission_pluginid, pluginId, perm))
-                    continue
-                }
-                // 已被权限管理撤销（封禁）：不发起系统请求
-                if (isBlocked(perm)) continue
                 if (!checkPermission(perm)) permList.add(perm)
             }
             if (permList.isEmpty()) {
@@ -2296,7 +2320,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun copyToClipboard(text: String) {
-        if (!checkCapability("copyToClipboard")) return
         if (text.isEmpty()) {
             showToast(Str.get(R.string.content_is_empty))
             return
@@ -2314,7 +2337,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun setClipboard(text: String): Boolean {
-        if (!checkCapability("setClipboard")) return false
         return try {
             copyToClipboard(text)
             true
@@ -2325,7 +2347,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun getClipboard(): String {
-        if (!checkCapability("getClipboard")) return ""
         return try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = clipboard.primaryClip
@@ -2340,11 +2361,10 @@ class PluginJSInterface(
     }
 
     @JavascriptInterface
-    fun paste(): String = if (checkCapability("paste")) getClipboard() else ""
+    fun paste(): String = getClipboard()
 
     @JavascriptInterface
     fun clearClipboard() {
-        if (!checkCapability("clearClipboard")) return
         try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
@@ -2396,10 +2416,12 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun sendNotification(title: String, message: String) {
-        // C-16：通知属敏感能力，纳入声明式能力校验（原先无任何校验）
-        if (!checkCapability("sendNotification")) {
-            Logger.w(TAG, "sendNotification denied for $pluginId")
-            return
+        // Android 13+ 未授予 POST_NOTIFICATIONS 时系统会静默丢弃通知；
+        // 这里不再做声明式拦截，仅记录一次，方便插件作者排查。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            Logger.w(TAG, "sendNotification: POST_NOTIFICATIONS not granted, notification may be dropped")
         }
         try {
             val pendingIntent = PendingIntent.getActivity(
@@ -2698,11 +2720,6 @@ class PluginJSInterface(
     
     @JavascriptInterface
     fun ping(host: String, callbackId: String) {
-        // C-16：网络探测纳入声明式能力校验（未声明 INTERNET 即拒绝）
-        if (!checkCapability("ping")) {
-            sendCallback(callbackId, permissionDeniedJson())
-            return
-        }
         if (host.isEmpty()) {
             sendCallback(callbackId, errJson(Str.get(R.string.host_must_not_be_empty)))
             return
@@ -2750,11 +2767,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun resolveDns(host: String, callbackId: String) {
-        // C-16：同 ping，DNS 解析纳入声明式能力校验
-        if (!checkCapability("resolveDns")) {
-            sendCallback(callbackId, permissionDeniedJson())
-            return
-        }
         if (host.isEmpty()) {
             sendCallback(callbackId, errJson(Str.get(R.string.host_must_not_be_empty)))
             return
@@ -2780,8 +2792,6 @@ class PluginJSInterface(
 
     @JavascriptInterface
     fun dnsLookup(host: String): String {
-        // C-16：同 ping
-        if (!checkCapability("dnsLookup")) return permissionDeniedJson()
         if (host.isEmpty()) return errJson(Str.get(R.string.host_must_not_be_empty))
         return try {
             val all = InetAddress.getAllByName(host)
@@ -2815,6 +2825,17 @@ class PluginJSInterface(
                 Logger.e(TAG, Str.get(R.string.callback_execution_failed_callbackid, callbackId), e)
             }
         }
+    }
+
+    /** 文件选择器结果回调给 JS：{ok: true, uri: "content://..."} 或 {ok: false, error: "..."} */
+    fun sendFilePickerResult(callbackId: String?, uri: String?) {
+        if (callbackId == null || callbackId.isEmpty()) return
+        val data = JSONObject().apply {
+            put("ok", uri != null)
+            put("uri", uri ?: "")
+            if (uri == null) put("error", "user_cancelled")
+        }.toString()
+        sendCallback(callbackId, data)
     }
 
     /** C-37：流式读响应体并按 [MAX_HTTP_RESPONSE_BYTES] 封顶；超限返回 null（调用方报错） */
@@ -2907,62 +2928,4 @@ class PluginJSInterface(
                 PermissionUtils.hasSpecialPermission(context, permission)
     }
 
-    /** 该插件是否在权限管理中对该权限执行了撤销（封禁） */
-    private fun isBlocked(permission: String): Boolean {
-        return PluginPermissionManager.isPermissionBlocked(context, pluginId, permission)
-    }
-
-    /**
-     * 严格 allowlist：敏感接口必须同时满足：
-     * 1) 插件在 plugin.json 中声明了该权限；
-     * 2) 宿主已实际授权（运行时/特殊权限）；
-     * 3) 未被权限管理撤销（封禁）。
-     * 未声明、被撤销或未授权一律拒绝，返回 denied。
-     */
-    private fun hasPluginPermission(permission: String): Boolean {
-        if (permission.isEmpty()) return false
-        if (isBlocked(permission)) {
-            Logger.w(TAG, Str.get(R.string.plugin_not_declared_permission_pluginid, pluginId, permission))
-            return false
-        }
-        if (!pluginInfo.permissions.contains(permission)) {
-            Logger.w(TAG, Str.get(R.string.plugin_not_declared_permission_pluginid, pluginId, permission))
-            return false
-        }
-        return hasPermission(permission)
-    }
-
-    /**
-     * 伪权限：非真实 Android 权限（如剪贴板 READ_CLIPBOARD/WRITE_CLIPBOARD），
-     * 仅要求插件在 plugin.json 中声明即可，无需宿主运行时授权。
-     */
-    private fun isPseudoPermission(permission: String): Boolean {
-        return permission == "READ_CLIPBOARD" || permission == "WRITE_CLIPBOARD"
-    }
-
-    /**
-     * 声明式能力中央校验：按 [CAPABILITY_MAP] 查表。
-     * - 未收录的方法：非敏感，直接放行 true。
-     * - 已收录的方法：要求插件声明了列表中的任一权限；
-     *   真实 Android 权限还需宿主运行时已授权，伪权限仅需声明；
-     *   且该权限未被权限管理撤销（封禁）。
-     */
-    private fun checkCapability(method: String): Boolean {
-        val required = CAPABILITY_MAP[method] ?: return true
-        for (permission in required) {
-            if (!pluginInfo.permissions.contains(permission)) continue
-            if (isBlocked(permission)) continue
-            if (isPseudoPermission(permission)) return true
-            if (hasPermission(permission)) return true
-        }
-        Logger.w(TAG, Str.get(R.string.plugin_capability_denied_pluginid_method, pluginId, method))
-        return false
-    }
-
-    /** 权限被拒时的统一 JSON 响应 */
-    private fun permissionDeniedJson(): String =
-        "{\"success\":false,\"error\":\"permission_denied\"}"
-
-    /** 存储/文件类 API 是否被拒（插件未声明存储权限或该权限已被撤销/封禁） */
-    private fun storageDenied(): Boolean = !checkCapability("storage")
 }

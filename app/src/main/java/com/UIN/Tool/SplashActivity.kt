@@ -781,7 +781,8 @@ fun PermissionExplainDialog(
                     UnifiedDialogTextButton(
                         onClick = onRequest,
                         modifier = Modifier
-                            .weight(2f)
+                            // 9.txt 第 1 条：授权/退出等分宽度，不再让主按钮占 2/3。
+                            .weight(1f)
                             .height(48.dp),
                         // 主色那颗降级后就拿原本要铺的主色写字
                         contentColor = colorScheme.primary
@@ -792,7 +793,8 @@ fun PermissionExplainDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(Str.get(R.string.grant_2), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        // 9.txt 第 1 条：文案统一为「授权」，与其它弹窗一致。
+                        Text(Str.get(R.string.grant), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -947,7 +949,8 @@ fun PermissionDeniedDialog(
                     UnifiedDialogTextButton(
                         onClick = onGoSettings,
                         modifier = Modifier
-                            .weight(2f)
+                            // 9.txt 第 1 条：权限弹窗两个按钮等分。
+                            .weight(1f)
                             .height(48.dp),
                         contentColor = colorScheme.primary
                     ) {

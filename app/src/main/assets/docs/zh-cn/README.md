@@ -4,9 +4,9 @@
 
 | 项目 | 信息 |
 |------|------|
-| 文档版本 | 7.0.0 |
-| 对应应用版本 | v7.0.0 (Build 27) |
-| 最后更新 | 2026年11月19日 |
+| 文档版本 | 7.1.0 |
+| 对应应用版本 | v7.1.0 (Build 28) |
+| 最后更新 | 2026年11月27日 |
 
 > **签名变更（7.0.0 起）**：本版改用新的签名密钥。从旧版覆盖安装会被系统拒绝（提示「应用未安装」或签名不一致），请先卸载旧版再安装；卸载会清除应用数据，请提前备份。
 
@@ -27,7 +27,7 @@
 
 ### 三、原生插件开发
 - [3.1 基本结构](#31-基本结构)
-- [3.2 支持的 Android 控件](#32-支持的-android-控件)
+- [3.2 宿主控件（UinViews）](#32-宿主控件uinviews)
 - [3.3 布局示例](#33-布局示例)
 - [3.4 访问插件资源](#34-访问插件资源)
 - [3.5 插件数据存储 API](#35-插件数据存储-api)
@@ -69,12 +69,11 @@
 - [7.5 数据迁移](#75-数据迁移)
 - [7.6 数据版本管理](#76-数据版本管理)
 
-### 八、权限系统（v4.4.0 完善）
-- [8.1 权限交互模型](#81-权限交互模型)
-- [8.2 权限状态管理](#82-权限状态管理)
-- [8.3 权限请求的实际流程](#83-权限请求的实际流程)
-- [8.4 权限声明](#84-权限声明)
-- [8.5 权限类型](#85-权限类型)
+### 八、插件安全模型（7.1.0 起）
+- [8.1 声明式权限已删除](#81-声明式权限已删除)
+- [8.2 宿主保留的安全措施](#82-宿主保留的安全措施)
+- [8.3 桥方法与系统权限](#83-桥方法与系统权限)
+- [8.4 风险提示](#84-风险提示)
 
 ### 九、插件说明功能
 - [9.1 概述](#91-概述)
@@ -94,7 +93,7 @@
 - [11.5 设备信息 API](#115-设备信息-api)
 - [11.6 传感器 API](#116-传感器-api)
 - [11.7 系统 API](#117-系统-api)
-- [11.8 权限 API](#118-权限-api)
+- [11.8 系统权限 API](#118-系统权限-api)
 - [11.9 后端通信 API](#119-后端通信-api)
 - [11.10 数据统计 API](#1110-数据统计-api)
 - [11.11 位置与事件 API](#1111-位置与事件-api)
@@ -183,7 +182,7 @@
 | 版本名 | 显示版本号 | 1.0.0 | ✅ |
 | 主类名 | 入口类的完整路径（原生插件） | com.example.MainPlugin | ✅ |
 | 入口文件 | Web 插件入口（Web 插件） | web/index.html | ✅ |
-| 权限 | 插件声明的权限（弹窗多选） | 见 8.4 | ❌ |
+| 权限 | 已删除；字段仅兼容旧插件 | — | ❌ |
 | 最低宿主版本 | 最低宿主版本号 | 1 | ❌ |
 | 分类 | 插件分类名 | 工具 | ❌ |
 | 更新地址 | 插件更新检测地址 | https://.../plugin.json | ❌ |
@@ -195,7 +194,7 @@
 | MIME 类型 | openWith 支持的文件类型（逗号分隔） | text/*,application/pdf | ❌ |
 | 接收类型 | openWith 接受文本 / 链接 / 文件 | 全开 | ❌ |
 
-> 图标、插件代码、资源文件在向导后续步骤中配置。`signature` 字段已随 6.2.0 移除（防篡改改用 SHA-256 文件指纹 TOFU 校验），勿再写入。
+> 图标、插件代码、资源文件在向导后续步骤中配置。`signature` 字段已随 6.2.0 移除（7.1.0 起安装身份改由 TPK 的 JAR v1 签名承担），勿再写入。
 >
 > v5.5.0 起向导字段精简：不再提供「最大内存 / 最长 CPU 时间 / 最大并发任务数（资源限制）、依赖项、API 级别、后端保活」等输入项（这些字段不写向导生成的 plugin.json；`backendMaxRetries`/`backendLogLevel`/`backendEnv` 等为预留字段，见 12.3.3）。「插件说明（notice）」保留。
 
@@ -262,6 +261,8 @@
 
 ### 3.1 基本结构
 
+7.1.0 起原生插件界面统一使用宿主 `UinViews`：颜色、圆角、字号与间距都来自 `UinTheme`，深色与换肤自动跟随。不要再手写色值，也不要直接 `new Button(context)` 套系统默认样式。
+
 ```kotlin
 package com.example
 
@@ -269,15 +270,13 @@ import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
 import com.UIN.Tool.plugin.PluginInterface
+import com.UIN.Tool.plugin.UinTheme
+import com.UIN.Tool.plugin.UinViews
 
 class MainPlugin : PluginInterface {
 
-    private var context: Context? = null
     private var rootView: View? = null
     private var clickCount = 0
 
@@ -285,46 +284,36 @@ class MainPlugin : PluginInterface {
         context: Context,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View? {
-        this.context = context
-        val appContext = context.applicationContext
-
-        val layout = LinearLayout(appContext).apply {
+    ): View {
+        val page = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(50, 50, 50, 50)
+            setBackgroundColor(UinTheme.getColorBackground(context))
+            setPadding(
+                UinTheme.dp(context, 16f),
+                UinTheme.dp(context, 16f),
+                UinTheme.dp(context, 16f),
+                UinTheme.dp(context, 24f)
+            )
         }
 
-        val title = TextView(appContext).apply {
-            text = "我的插件"
-            textSize = 24f
-            setTextColor(0xFF37474F.toInt())
-            setPadding(0, 0, 0, 20)
+        val card = UinViews.card(context, "示例插件", "所有控件都来自宿主")
+        val counter = UinViews.text(
+            context,
+            "点击次数：0",
+            UinTheme.getColorTextSecondary(context),
+            UinTheme.getTextBodySize(context).toFloat()
+        )
+        val button = UinViews.button(context, "点我", UinViews.BUTTON_PRIMARY)
+        button.setOnClickListener {
+            clickCount++
+            counter.text = "点击次数：$clickCount"
         }
 
-        val counterText = TextView(appContext).apply {
-            text = "点击次数: 0"
-            textSize = 16f
-            setTextColor(0xFF666666.toInt())
-            setPadding(0, 0, 0, 20)
-        }
-
-        val button = Button(appContext).apply {
-            text = "点击我"
-            setBackgroundColor(0xFF37474F.toInt())
-            setTextColor(0xFFFFFFFF.toInt())
-            setOnClickListener {
-                clickCount++
-                counterText.text = "点击次数: $clickCount"
-                Toast.makeText(context, "点击了 $clickCount 次", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        layout.addView(title)
-        layout.addView(counterText)
-        layout.addView(button)
-
-        rootView = layout
-        return rootView
+        card.addView(counter)
+        card.addView(button)
+        page.addView(card)
+        rootView = page
+        return page
     }
 
     override fun onResume() { }
@@ -335,39 +324,56 @@ class MainPlugin : PluginInterface {
 }
 ```
 
-### 3.2 支持的 Android 控件
+> `PluginContext` 同时是回执入口：完成操作后调用 `(context as PluginContext).finish(Bundle().apply { putBoolean("refresh", true) })`，宿主会刷新列表并按需定位文件。
 
-| 控件 | 说明 | 常用方法 |
-|------|------|----------|
-| TextView | 文本显示 | setText(), setTextSize(), setTextColor() |
-| EditText | 文本输入 | getText(), setHint() |
-| Button | 按钮 | setText(), setOnClickListener() |
-| ImageView | 图片显示 | setImageResource(), setImageBitmap() |
-| LinearLayout | 线性布局 | setOrientation(), setGravity() |
-| RelativeLayout | 相对布局 | addRule() |
-| FrameLayout | 帧布局 | 层叠视图 |
-| ScrollView | 滚动视图 | 包裹内容 |
-| ProgressBar | 进度条 | setProgress(), setVisibility() |
-| CheckBox | 复选框 | setChecked(), isChecked() |
-| Switch | 开关 | setChecked(), isChecked() |
+### 3.2 宿主控件（UinViews）
+
+| 方法 | 返回 | 说明 |
+|------|------|------|
+| `text(context, value, color, sizePx)` | TextView | 普通文本，颜色与字号由主题给出 |
+| `card(context, title, subtitle)` | LinearLayout | 卡片容器，标题左侧带主题色竖条 |
+| `button(context, label, role)` | Button | 统一按钮；role 取 `BUTTON_PRIMARY` / `BUTTON_OUTLINE` / `BUTTON_TEXT` / `BUTTON_DESTRUCTIVE` |
+| `input(context, hint, password)` | EditText | 输入框，聚焦时切换到主题色描边 |
+| `checkbox(context, label)` | CheckBox | 复选框 |
+| `toggle(context, label)` | Switch | 开关 |
+| `slider(context, max, value)` | SeekBar | 滑杆 |
+| `progress(context, max, value)` | ProgressBar | 横向进度条 |
+| `dropdown(context, items, selectedIndex, onSelected)` | LinearLayout | 下拉选择，PopupWindow 自绘；`onSelected` 用 `UinViews.OnItemSelected` |
+| `segmented(context, options, selectedIndex, onSelected)` | LinearLayout | 分段选择；`onSelected` 用 `UinViews.OnSegmentSelected` |
+| `divider(context)` | View | 1dp 分隔线 |
+| `chip(context, label, color)` | TextView | 小标签 / 徽标 |
+| `listItem(context, avatar, title, subtitle, trailing, onClick)` | View | 列表项，整行可点 |
+| `shape(fill, radius)` / `shapeWithStroke(fill, stroke, radius, width)` | GradientDrawable | 统一圆角底与描边 |
+| `ripple(color, content)` / `alpha(color, factor)` / `dp(context, value)` | GradientDrawable / Int / Int | 涟漪底、颜色透明度、dp 转 px 的工具方法 |
+
+> 颜色统一从 `UinTheme` 取：`getColorPrimary`、`getColorTextPrimary`、`getColorSurface`、`getColorDivider` 等；尺寸用 `UinTheme.dp(context, x)`。`Spinner` 已不再导出，下拉请使用 `dropdown`。> 颜色统一从 `UinTheme` 取：`getColorPrimary`、`getColorTextPrimary`、`getColorSurface`、`getColorDivider` 等；尺寸用 `UinTheme.dp(context, x)`。`Spinner` 已不再导出，下拉请使用 `dropdown`。
 
 ### 3.3 布局示例
 
 ```kotlin
-// 线性布局（垂直）
-val layout = LinearLayout(appContext).apply {
-    orientation = LinearLayout.VERTICAL
-    layoutParams = ViewGroup.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    )
-}
+val card = UinViews.card(context, "设置", null)
 
-// 线性布局（水平）
-val rowLayout = LinearLayout(appContext).apply {
-    orientation = LinearLayout.HORIZONTAL
-    gravity = Gravity.CENTER_VERTICAL
-}
+card.addView(UinViews.text(
+    context, "选择模式", UinTheme.getColorTextSecondary(context),
+    UinTheme.getTextCaptionSize(context).toFloat()
+))
+card.addView(UinViews.segmented(
+    context,
+    arrayOf("简洁", "完整"),
+    0
+) { index -> /* 切换模式 */ })
+
+card.addView(UinViews.divider(context))
+card.addView(UinViews.input(context, "输入名称", false))
+card.addView(UinViews.checkbox(context, "记住这次选择"))
+
+card.addView(UinViews.button(context, "保存", UinViews.BUTTON_PRIMARY).apply {
+    setOnClickListener {
+        // 读取输入框与复选框的状态
+    }
+})
+
+page.addView(card)
 ```
 
 ### 3.4 访问插件资源
@@ -491,16 +497,13 @@ val dataVersion = pctx.getDataVersion()       // 读取（默认 0）
 pctx.markDataMigrated()                       // 标记已迁移
 val migrated = pctx.isDataMigrated()
 
-// ============ 权限状态管理 ============
-// v5.5.0 起废弃 permission_state（0/1/2 单值）API，改为按权限逐一判断（授予 / 封禁）。
-// 旧接口保留兼容但不再驱动交互流程，请改用 PluginPermissionManager 的
-// checkPluginPermission / setPermissionBlocked / getPluginPermissionStatus。
-// 示例（旧接口，已废弃）：
-val state = pctx.getPermissionState()         // 0/1/2（@Deprecated）
-pctx.setPermissionState(1)  // 1=已授权（@Deprecated）
-pctx.shouldShowPermissionDialog()             // state==0 时 true（@Deprecated）
-pctx.getPermissionStateDescription()          // "未授权"/"已授权"/"已拒绝"（@Deprecated）
-pctx.clearPermissionState()                   // 重置为未授权（@Deprecated）
+// ============ 权限状态（已废弃） ============
+// 7.1.0 起插件声明式权限已删除；以下接口仅为二进制兼容保留，调用不产生任何效果。
+val state = pctx.getPermissionState()         // 返回旧的兼容值，不再参与判断
+pctx.setPermissionState(1)                    // 仅写入兼容值
+pctx.shouldShowPermissionDialog()             // 返回值不再驱动任何弹窗
+pctx.getPermissionStateDescription()          // 兼容描述
+pctx.clearPermissionState()                   // 清除兼容值
 ```
 
 ---
@@ -535,8 +538,7 @@ your-plugin/
     "mainClass": "",
     "apiLevel": 21,
     "uiType": "web",
-    "entry": "web/index.html",
-    "permissions": "android.permission.INTERNET,android.permission.VIBRATE"
+    "entry": "web/index.html"
 }
 ```
 
@@ -861,6 +863,8 @@ if __name__ == "__main__":
 
 > 旧式字段 `backendPort`、`backendEntry`、`backendBinary`、`backendPreCommand` 等不再被新式流程使用；插件加载时 `migrateLegacyBackend()` 会自动把它们转换为 `backendStartCommand`（内存中完成，不写回插件文件）。
 
+**二进制后端**：插件目录在共享存储上通常以 `noexec` 挂载，启动脚本不能直接 `exec` 插件目录里的二进制（会得到 `Permission denied`）。先把二进制复制到 `$TMPDIR`、`/tmp` 或 `$HOME` 这类可执行目录再运行。后端要同时跑在内置 proot（Debian / glibc）和实体 Termux（bionic）里，因此二进制应为**静态链接的 Linux aarch64 可执行文件**；Android NDK 的 bionic 动态产物在 Debian 容器里缺少 `/system/bin/linker64`。
+
 ### 5.5 前端与后端通信
 
 前端统一通过 `UINPlugin.callBackendApi` 代理调用，宿主代发 HTTP 请求到 `http://127.0.0.1:<动态端口>/<path>`，前端无需关心实际端口：
@@ -956,7 +960,7 @@ function callBackend() {
 - 适合：命令行工具、脚本自动化、交互式解释器、服务控制台等
 - 插件页面只显示一个占位提示，真正的界面就是全屏终端
 - 终端中可以使用宿主自带的 bash、python3 等命令
-- 脚本可通过 `backendPreCommand` 中的 `export PLUGIN_ID=... PLUGIN_DIR=$(pwd)` 获取插件信息
+- 宿主会自动注入 `PLUGIN_ID`、`PLUGIN_DIR`、`WORK_DIR`；插件还声明了后端时，会先启动后端并把实际端口注入 `PORT`。启动命令里再 export 同名变量可覆盖宿主的默认值
 
 ### 6.2 目录结构与 plugin.json
 
@@ -992,15 +996,15 @@ plugin.tpk
     "backendEntry": "",
     "backendAutoStart": false,
     "backendKeepAlive": false,
-    "backendPreCommand": "export PLUGIN_ID=com.example.cuitest PLUGIN_DIR=$(pwd); python3 scripts/script.py"
+    "backendPreCommand": "python3 scripts/script.py"
 }
 ```
 
 | 字段 | 说明 |
 |------|------|
 | `uiType` | 固定为 `"cui"`，决定宿主走全屏终端流程 |
-| `entry` | CUI 插件没有页面入口，留空 |
-| `backendPreCommand` | **启动命令**：插件每次打开时，在插件目录中执行 `bash -lc "<此命令>"`。必须用 `export PLUGIN_ID=... PLUGIN_DIR=$(pwd)` 自行注入环境变量，因为终端会话不会自动注入 |
+| `entry` | CUI 插件没有页面入口。可填一个 shell 脚本（如 `scripts/monitor.sh`）；`backendPreCommand` 为空时宿主执行 `sh <entry>` |
+| `backendPreCommand` | **启动命令**：插件每次打开时，在插件目录中执行 `bash -lc "<此命令>"`。宿主已自动注入 `PLUGIN_ID` / `PLUGIN_DIR` / `WORK_DIR` / （有后端时的）`PORT`，这里只需写真正要运行的命令 |
 | `backend` | 可选。填 `""` 表示纯终端；也可配合后端字段同时启动一个 HTTP 后端 |
 | `backendRuntime` | 预留字段，宿主不消费；实际执行环境由「管理 → 后端运行设置」的全局配置决定 |
 
@@ -1013,7 +1017,7 @@ plugin.tpk
    - 标签：启动命令（插件打开时在终端中执行）
    - 默认值：`python3 scripts/script.py`
    - 留空时默认执行 `python3 scripts/script.py`
-   - 建议加上 `export PLUGIN_ID=... PLUGIN_DIR=$(pwd)` 前缀以获取插件环境信息
+   - 宿主会自动注入 `PLUGIN_ID` / `PLUGIN_DIR` / `WORK_DIR`；需要时也可以在命令里自行 export 覆盖
 
 向导会自动生成一个 `scripts/script.py` 示例脚本（含 `code.interact()` 交互式解释器）：
 
@@ -1041,11 +1045,12 @@ code.interact(banner="", local=locals())
 
 | 环境变量 | 说明 | 获取方式 |
 |----------|------|----------|
-| `PLUGIN_ID` | 插件 ID | 需在启动命令中 `export PLUGIN_ID=...` |
-| `PLUGIN_DIR` | 插件目录 | 需在启动命令中 `export PLUGIN_DIR=$(pwd)` |
+| `PLUGIN_ID` | 插件 ID | 宿主自动注入，可在启动命令中覆盖 |
+| `PLUGIN_DIR` | 插件目录 | 宿主自动注入，可在启动命令中覆盖 |
+| `PORT` | 后端实际端口 | 插件声明后端时由宿主注入；纯 CUI 没有 |
 | `PWD` | 当前目录 | 终端默认就是插件目录 |
 
-> 终端会话**不会**自动注入 `PLUGIN_ID` / `PLUGIN_DIR`，必须在 `backendPreCommand` 中手动 export（如内置 cuitest 插件所示）。
+> 宿主会在执行 `backendPreCommand` 前自动注入 `PLUGIN_ID` / `PLUGIN_DIR` / `WORK_DIR`，有后端时还会注入 `PORT`。启动命令里再写 `export` 会覆盖宿主值，老插件按原样继续工作。
 
 Python 示例（带交互式 REPL）：
 
@@ -1065,9 +1070,9 @@ code.interact(banner="", local=locals())
 Shell 示例（直接跑命令后退出）：
 
 ```bash
-# backendPreCommand 示例：
-# export PLUGIN_ID=com.example.tool PLUGIN_DIR=$(pwd); bash scripts/run.sh
-echo "插件目录: $PWD"
+# backendPreCommand 示例（宿主已注入 PLUGIN_ID / PLUGIN_DIR）：
+# bash scripts/run.sh
+echo "插件目录: $PLUGIN_DIR"
 ls -la
 python3 scripts/tool.py
 ```
@@ -1078,16 +1083,19 @@ python3 scripts/tool.py
 
 1. 用户打开 CUI 插件 → `PluginHostActivity` 显示占位视图：「正在打开全屏终端执行命令...」
 2. 宿主按全局「后端运行设置」选择执行环境：内置 Debian 容器走环境流水线（Debian 就绪后进入容器）；实体 Termux 直接调用 `RUN_COMMAND`
-3. 以 `sh -lc "<启动命令>"`（`backendPreCommand`）在插件目录启动**全屏终端会话**：内置环境拉起 `SimpleTerminalActivity`（PRoot 容器），实体 Termux 走其 `RUN_COMMAND` intent（不再依赖悬浮窗权限）；启动命令留空时以登录 Shell 打开交互式会话
+3. 以 `sh -lc "<启动命令>"` 在插件目录启动**全屏终端会话**：内置环境拉起 `SimpleTerminalActivity`（PRoot 容器），实体 Termux 走其 `RUN_COMMAND` intent（不再依赖悬浮窗权限）；启动命令优先用 `backendPreCommand`，为空时执行 `sh <entry>`，两者都为空则以登录 Shell 打开交互式会话
+4. 插件同时声明了后端（`backend: "other"` + `backendAutoStart`）时，宿主**先启动后端、拿到实际端口**，再拉起终端并把 `PORT` 注入会话；后端启动失败仍会打开终端并提示失败原因
 4. 终端会话独立于插件页存活：脚本/Shell 退出后会话保留，按回车关闭；插件页关闭**不会**强制杀死终端（会话由内置终端页自身管理；`TermuxService` 已随 6.0.0 移除，应用内不再有该服务）
 
 ### 6.6 CUI 与后端/Proot 的关系
 
 - **纯 CUI**：`backend` 留空，只有终端，无 HTTP 后端
-- **CUI + 后端**：`backend: "other"` + `backendStartCommand` + `backendAutoStart: true`，宿主在拉起终端的同时后台启动后端
+- **CUI + 后端**：`backend: "other"` + `backendStartCommand` + `backendAutoStart: true`，宿主先启动后端，拿到实际端口后再拉起终端并注入 `PORT`
 - **CUI + Proot**：把全局后端运行环境设为「实体 Termux + Proot 容器」或内置 Debian，启动命令即在容器内执行，适合需要隔离环境的场景
 
-注意：CUI 的 `backendPreCommand` 是「每次打开都执行的启动命令」，与 Web 插件后端的 `backendStartCommand`（宿主后台 `sh -lc` 执行，用于启动 HTTP 服务）语义不同。
+注意：CUI 的 `backendPreCommand` / `entry` 是「每次打开都执行的启动命令」，与 Web 插件后端的 `backendStartCommand`（宿主后台 `sh -lc` 执行，用于启动 HTTP 服务）语义不同。
+
+CUI 终端里的请求不经过宿主，宿主无法据此刷新后端的「最近活动时间」。因此带后端的 CUI 插件不会按全局空闲时长自动回收：终端关闭后可在「插件管理」里手动停止后端，或退出 App 时随进程结束。
 
 ---
 
@@ -1280,98 +1288,39 @@ val migrated = pctx.isDataMigrated()
 
 ---
 
-## 八、权限系统
+## 八、插件安全模型（7.1.0 起）
 
-### 8.1 权限交互模型
+### 8.1 声明式权限已删除
 
-> v5.5.0 起，插件权限交互分为两类：**Web 插件**（有/无后端均可）与**原生插件**。
+7.1.0 起，插件不再通过 `plugin.json` 的 `permissions` 字段申请能力：
 
-**Web 插件**（`uiType: "web"`，含 `web+后端`）：
-- 权限管理页可管理其全部声明权限（授予 / 撤销 / 封禁），**无刷新按钮**——授权 / 撤销后列表自动刷新；按钮行提供「**全部授权**」/「**全部撤销**」短文案按钮（v5.5.0 起改短，保证完整显示）。
-- 打开插件时，宿主**先弹权限提示框再打开插件**（弹窗使用**宿主统一风格**渲染）：列出**尚未授予**的权限，提供「确定」「不再提示」「管理权限」三个选项——「管理权限」直接跳转到该插件的权限管理页。
+- `permissions` 字段仍会被解析，但**不再参与任何放行或拒绝判断**。
+- 开发向导不再生成权限字段，插件详情页与插件列表不再显示权限徽章。
+- 原生插件与宿主同进程、同 UID；CUI 与后端插件在 Termux / proot 中以宿主 UID 运行。它们都可以访问全部共享存储、执行任意命令。
+- **带后端的插件不受任何能力限制**：后端可直接读写文件、访问网络、执行命令，宿主无法在应用层拦截。
 
-**原生插件**（`uiType: "native"`）：
-- 原生插件是进程内 Android 代码，可直接调用系统 API，**权限由系统强制**（未授予时抛 `SecurityException`），宿主无法在应用层细粒度拦截或封禁。
-- 每次打开插件时，宿主**先弹权限提示框再打开插件**（弹窗使用**宿主统一风格**渲染）：列出插件声明（所需）的权限，提供「确定」「不再显示」两个选项。
-- 权限管理页**不列出**原生插件（原生权限由系统管理，应用层无法管控）。
+### 8.2 宿主保留的安全措施
 
-> 「不再提示/不再显示」选择按插件持久化（`plugin_permission_prompts` 偏好项），选择后可重新在权限管理页或其他入口重新触发。
+| 措施 | 说明 |
+|---|---|
+| 安装包指纹 | 首次安装记录来源与哈希；同一插件后续更新必须匹配 |
+| 完整性校验 | 安装后任何程序文件（含 `plugin.json`）被改，加载前都会提示「忽略 / 卸载 / 退出」；忽略后信任当前指纹，再改会重新提示 |
+| 私有镜像 | `plugin.json`、`web/`、`plugin.dex`、图标等程序文件复制到 `filesDir/plugin_bundles/<id>/` 并从那里加载；`data/`、`scripts/`、`backend/` 留在共享目录供 proot / Termux 使用 |
 
-### 8.2 权限状态管理
+以上措施保护的是**分发包的来源**和**安装后程序文件的完整性**，不是运行时隔离。原生插件与宿主同进程、同 UID；CUI / 后端插件即使套了 proot，内核里仍是宿主 UID。因此已安装的插件可以读写 `/data/data/<宿主包名>`，包括信任表、完整性基线、默认签名密钥和插件私有镜像。签名体系能回答「包是谁签的、装进来后有没有被换过」，不能阻止同 UID 的代码在运行时做任何宿主能做的事。真正隔离需要把插件运行时放进独立 UID（`isolatedProcess` 或独立伴生应用），7.1.0 没有实现。
 
-> 说明：v5.5.0 起废弃旧版「按状态自动弹窗」的 `permission_state`（0/1/2 单值）API。权限状态改为**按权限逐一判断**（授予 / 封禁），不再使用单一状态值驱动弹窗逻辑。旧接口保留兼容但不再用于交互流程。
+### 8.3 桥方法与系统权限
 
-### 8.3 权限请求的实际流程
+`checkPermission` / `requestPermission` / `requestPermissions` 是**唯一受支持的权限桥方法**，用于探测或请求**宿主自身的 Android 权限**：
 
-1. **打开插件时的权限提示**（弹窗使用**宿主统一风格**渲染）：Web 插件列出未授予权限（确定 / 不再提示 / 管理权限）；原生插件列出所需权限（确定 / 不再显示）——**先弹窗再打开插件**。
-2. **权限管理界面**：插件安装后，可在「插件管理 → 权限」中按插件管理声明的权限（仅 Web 插件，**无刷新按钮**，授权 / 撤销后自动刷新）。按钮行提供「**全部授权**」/「**全部撤销**」两个短文案按钮（v5.5.0 起由原「一键授权/撤销所有权限」改短，保证完整显示），支持对整插件批量操作。
-3. **JS 运行时请求**：Web 插件调用 `UINPlugin.checkPermission()` / `UINPlugin.requestPermission()` / `UINPlugin.requestPermissions()`：
-   - **普通权限**（相机、录音、定位等）：走系统运行时权限弹窗，结果经 callbackId 回传 `{"success","allGranted","results":{perm:bool}}`
-   - **特殊权限**（悬浮窗、无障碍、安装未知应用等）：宿主弹对话框引导用户去**系统设置页**手动授权，授权结果需用户自行返回
+- 结果只反映系统授权状态，不会因为插件未在 `plugin.json` 中声明而拒绝。
+- 普通权限走系统运行时权限弹窗；特殊权限引导用户去系统设置页手动开启。
+- 存储类探测按宿主实际能力回答；剪贴板伪权限（`READ_CLIPBOARD` / `WRITE_CLIPBOARD`）恒为可用。
+- 桥不再提供 `checkCapability` / `hasPermission` 等旧名字。调用它们会在插件里抛 JavaScript 错误，请改用 `checkPermission`。
 
-### 8.4 权限声明
+### 8.4 风险提示
 
-**两种声明格式均兼容**（宿主按优先级解析：JSON 数组优先，逗号分隔字符串其次）：
-
-```json
-{
-    "permissions": "android.permission.CAMERA,android.permission.RECORD_AUDIO,android.permission.ACCESS_FINE_LOCATION"
-}
-```
-
-```json
-{
-    "permissions": ["android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.ACCESS_FINE_LOCATION"]
-}
-```
-
-> 说明：旧版宿主只认逗号分隔字符串、会忽略 JSON 数组；v5.5.0 起 `parseStringList()` 对「权限、依赖、MIME 类型」等列表字段同时兼容两种格式，且向导在「权限」字段以**弹窗多选**方式生成字符串。伪权限（`READ_CLIPBOARD` / `WRITE_CLIPBOARD`）与真实权限一样在 `permissions` 中声明，仅需声明即生效，无需运行时授权。
-
-### 8.5 权限类型
-
-| 权限（简名） | 完整权限名 | 说明 | 类型 |
-|------|------|------|------|
-| READ_EXTERNAL_STORAGE | android.permission.READ_EXTERNAL_STORAGE | 读取外部存储 | 普通 |
-| WRITE_EXTERNAL_STORAGE | android.permission.WRITE_EXTERNAL_STORAGE | 写入外部存储 | 普通 |
-| INTERNET | android.permission.INTERNET | 访问网络 | 普通 |
-| CAMERA | android.permission.CAMERA | 相机 | 普通 |
-| RECORD_AUDIO | android.permission.RECORD_AUDIO | 录音 | 普通 |
-| ACCESS_FINE_LOCATION | android.permission.ACCESS_FINE_LOCATION | 精确位置 | 普通 |
-| ACCESS_COARSE_LOCATION | android.permission.ACCESS_COARSE_LOCATION | 粗略位置 | 普通 |
-| ACCESS_BACKGROUND_LOCATION | android.permission.ACCESS_BACKGROUND_LOCATION | 后台定位 | 特殊 |
-| CALL_PHONE | android.permission.CALL_PHONE | 拨打电话 | 普通 |
-| READ_PHONE_STATE | android.permission.READ_PHONE_STATE | 读取手机状态 | 普通 |
-| SEND_SMS | android.permission.SEND_SMS | 发送短信 | 普通 |
-| READ_SMS | android.permission.READ_SMS | 读取短信 | 普通 |
-| RECEIVE_SMS | android.permission.RECEIVE_SMS | 接收短信 | 普通 |
-| READ_CONTACTS | android.permission.READ_CONTACTS | 读取联系人 | 普通 |
-| WRITE_CONTACTS | android.permission.WRITE_CONTACTS | 写入联系人 | 普通 |
-| READ_CALENDAR | android.permission.READ_CALENDAR | 读取日历 | 普通 |
-| WRITE_CALENDAR | android.permission.WRITE_CALENDAR | 写入日历 | 普通 |
-| ACCESS_NETWORK_STATE | android.permission.ACCESS_NETWORK_STATE | 查询网络状态 | 普通 |
-| ACCESS_WIFI_STATE | android.permission.ACCESS_WIFI_STATE | 查询 Wi-Fi 状态 | 普通 |
-| VIBRATE | android.permission.VIBRATE | 振动 | 普通 |
-| WAKE_LOCK | android.permission.WAKE_LOCK | 保持屏幕/CPU 唤醒 | 普通 |
-| FLASHLIGHT | android.permission.FLASHLIGHT | 手电筒（旧版权限） | 普通 |
-| BLUETOOTH | android.permission.BLUETOOTH | 蓝牙（旧版权限） | 普通 |
-| BLUETOOTH_ADMIN | android.permission.BLUETOOTH_ADMIN | 蓝牙管理（旧版权限） | 普通 |
-| NFC | android.permission.NFC | 近场通信（NFC） | 普通 |
-| KILL_BACKGROUND_PROCESSES | android.permission.KILL_BACKGROUND_PROCESSES | 结束后台进程 | 普通 |
-| READ_LOGS | android.permission.READ_LOGS | 读取日志（需 adb 授权，直装应用拿不到） | 特殊 |
-| MANAGE_EXTERNAL_STORAGE | android.permission.MANAGE_EXTERNAL_STORAGE | 管理所有文件 | 特殊 |
-| SYSTEM_ALERT_WINDOW | android.permission.SYSTEM_ALERT_WINDOW | 悬浮窗 | 特殊 |
-| WRITE_SETTINGS | android.permission.WRITE_SETTINGS | 修改系统设置 | 特殊 |
-| REQUEST_INSTALL_PACKAGES | android.permission.REQUEST_INSTALL_PACKAGES | 安装未知应用 | 特殊 |
-| PACKAGE_USAGE_STATS | android.permission.PACKAGE_USAGE_STATS | 应用使用统计 | 特殊 |
-| ACCESSIBILITY | （无对应系统权限名，宿主按特殊权限处理） | 无障碍服务 | 特殊 |
-| SHIZUKU | （预留标签） | 借助 Shizuku 授权（宿主当前不校验，声明即可） | 预留 |
-| DHIZUKU | （预留标签） | 借助 Dhizuku 授权（宿主当前不校验，声明即可） | 预留 |
-| ROOT | （预留标签） | Root 能力（宿主当前不校验，声明即可） | 预留 |
-| POST_NOTIFICATIONS | android.permission.POST_NOTIFICATIONS | 发送通知（Android 13+） | 特殊 |
-| READ_CLIPBOARD | （伪权限） | 读取剪贴板（`getClipboard`/`paste`/`clearClipboard`） | 伪权限 |
-| WRITE_CLIPBOARD | （伪权限） | 写入剪贴板（`setClipboard`/`copyToClipboard`） | 伪权限 |
-
-> 向导「权限」弹窗已包含全部常用权限（含 `READ_CLIPBOARD` / `WRITE_CLIPBOARD`）；权限管理页对伪权限只做「声明 + 封禁」控制，不发起运行时授权。
+开屏、安装没有官方签名的插件、首次运行带后端的这类插件时，宿主会展示统一风险提示：插件可访问全部共享存储、执行任意命令，带后端的插件不受任何能力限制。只在你信任签名证书时安装。
 
 ---
 
@@ -1570,6 +1519,18 @@ UINPlugin.callHost('setKeepScreenOn', 'true');   // 屏幕常亮（字符串 tru
 UINPlugin.callHost('sendNotification', '标题,消息'); // 发送通知
 UINPlugin.callHost('takeScreenshot', '');        // 截图（需存储权限，存到下载目录 screenshots/）
 UINPlugin.callHost('openEditor', JSON.stringify({path: '/sdcard/a.txt'})); // 打开代码编辑器（v6.2.0：文件直接打开、目录为浏览模式；未知后缀按 txt 打开；可带 project_dir 挂项目树）
+
+**回执 API `UINPlugin.finish(json)`**
+
+```javascript
+UINPlugin.finish(JSON.stringify({
+    refresh: true,
+    focus: '/storage/emulated/0/a.txt',
+    message: '已处理 12 个文件'
+}));
+```
+
+> 只生效一次；`focus` 必须是共享存储内真实可读文件，否则静默丢弃；`message` 限 200 字；不调用也会在退出时自动刷新 (`refresh=true` 默认)。
 ```
 
 **对话框 / 加载（v4.4.4 起弹窗统一走宿主 Compose 队列）**
@@ -1874,19 +1835,23 @@ UINPlugin.getPluginDataDir();       // 插件数据目录绝对路径（writeFil
 UINPlugin.getBackendStatus();       // "running:{port}" / "starting" / "unknown"
 ```
 
-### 11.8 权限 API
+### 11.8 系统权限 API
+
+> 7.1.0 起这些方法只用于**探测 / 请求宿主的系统权限**，不再校验 `plugin.json` 里的 `permissions` 声明。
 
 ```javascript
-// 检查权限（普通 + 特殊权限）
+// 检查宿主是否已获得该 Android 权限（普通 + 特殊权限）
 UINPlugin.checkPermission('android.permission.CAMERA');
 
-// 请求单个权限（回调 {"success":bool, ...}）
+// 请求单个系统权限（回调 {"success":bool, ...}）
 // 特殊权限（悬浮窗/无障碍/安装未知应用等）弹对话框引导去系统设置页
 UINPlugin.requestPermission('android.permission.CAMERA', callbackId);
 
-// 批量请求（JSON 数组字符串，回调 {"success","allGranted","results":{perm:bool}}）
+// 批量请求系统权限（JSON 数组字符串，回调 {"success","allGranted","results":{perm:bool}}）
 UINPlugin.requestPermissions('["android.permission.CAMERA","android.permission.RECORD_AUDIO"]', callbackId);
 ```
+
+> 插件没有在 `plugin.json` 中声明权限也不会被拒绝；存储类探测按宿主实际能力回答，剪贴板伪权限恒为可用。
 
 ### 11.9 后端通信 API
 
@@ -1931,7 +1896,7 @@ UINPlugin.importData(exported);
 
 ### 11.11 位置与事件 API
 
-**位置**（需 `ACCESS_FINE_LOCATION` 或 `ACCESS_COARSE_LOCATION` 权限，见 8.5；未授权时返回 `"permission_denied"`）：
+**位置**（需 `ACCESS_FINE_LOCATION` 或 `ACCESS_COARSE_LOCATION` 权限，见 13.2；未授权时返回 `"permission_denied"`）：
 
 ```javascript
 // 获取当前位置（同步，返回 JSON 字符串）
@@ -1975,9 +1940,10 @@ UINPlugin.callPlugin('some_method', '{}');      // 预留：跨插件调用，�
 
 1. 在「开发」页面点击「创建插件」
 2. 按照向导完成配置
-3. 在最后一步点击「完成」
-4. 系统自动生成 TPK 包
-5. 位置：/storage/emulated/0/UIN_Tool/tpk/
+3. 在最后一步的「签名密钥」里选择默认密钥，或导入自己的 JKS / PKCS12
+4. 点击「完成」
+5. 系统自动生成 TPK 包并写入 JAR v1 签名
+6. 位置：/storage/emulated/0/UIN_Tool/tpk/
 
 方式二：手动打包
 
@@ -1985,6 +1951,9 @@ UINPlugin.callPlugin('some_method', '{}');      // 预留：跨插件调用，�
 2. 确保有 plugin.json 和必要文件
 3. 压缩为 ZIP 格式
 4. 重命名为 .tpk 扩展名
+5. 用 `jarsigner`（或向导导出的密钥）补一次 JAR v1 签名
+
+> 未签名的 TPK 仍可安装，但安装前会提示未签名；已签名的插件不能被无签名包更新。手工打包后请务必签名。
 
 > 原生插件例外：应用内没有可用的 DEX 编译器，向导在打包阶段会直接失败并删除旧产物，不会生成占位 `plugin.dex` 或 TPK。原生插件请走「方式二」，并自行放入真实 `plugin.dex`。
 
@@ -2067,7 +2036,6 @@ plugin.tpk
     "category": "工具",
     "uiType": "web",
     "entry": "web/index.html",
-    "permissions": "android.permission.INTERNET",
     "backend": "other",
     "backendStartCommand": "sh scripts/start.sh",
     "backendStartEntry": "scripts/start.sh",
@@ -2105,10 +2073,10 @@ plugin.tpk
 | `apiLevel` | int | `21` | ❌ | 要求的最低设备 Android API 等级（与 `Build.VERSION.SDK_INT` 比较，低于它则拒绝安装）。 |
 | `category` | string | `uncategorized` | ❌ | 插件分类名，用于插件管理页分类展示（缺省键为 `uncategorized`，界面按语言显示为「未分类」等）。 |
 | `sourceId` | string | `""` | ❌ | 宿主写入：该插件**安装来源**的源 ID（配合源管理记录来自哪个仓库/镜像）；手动导入的插件为空。一般由宿主维护，勿手写。 |
-| `signature` | string | `""` | ❌ | **已随 6.2.0 从模型/解析器移除**：写入该字段会被忽略，宿主不再读写它。防篡改改由**安装文件的 SHA-256 指纹（TOFU）**承担 —— 首次安装记录指纹，同版本更新包必须一致（不一致即拒装），版本升级记录新指纹。 |
+| `signature` | string | `""` | ❌ | **已随 6.2.0 从模型/解析器移除**：写入该字段会被忽略，宿主不再读写它。7.1.0 起安装身份由 **TPK 的 JAR v1 签名证书**决定：同一插件更新时签名必须一致（换签名强警告、无签名包不能更新已签名插件）；安装后的文件篡改由目录完整性指纹单独检查。 |
 | `uiType` | string | `native` | ✅ | 前端类型：`native`（原生 View）、`web`（WebView）、`cui`（全屏终端）。决定宿主的加载分支。 |
 | `entry` | string | `web/index.html` | Web✅ | Web 插件入口页面（相对插件根目录，宿主用 `file://<pluginDir>/<entry>` 加载）。CUI 留空。必须指向 HTML 页面；v5.1.0 向导已正确生成，旧版生成的插件若 `entry` 指向脚本路径需手动改回。 |
-| `permissions` | string | `""` | ❌ | 所需权限列表。**两种格式均可**：逗号分隔字符串（如 `android.permission.INTERNET,android.permission.VIBRATE`）或 JSON 数组。v5.5.0 起 `parseStringList()` 兼容两种格式；旧版只认逗号分隔字符串。含伪权限（`READ_CLIPBOARD`/`WRITE_CLIPBOARD`）。向导「权限」弹窗多选生成。 |
+| `permissions` | string | `""` | ❌ | **已废弃**。7.1.0 起不再参与任何放行或拒绝判断，仅保留解析以兼容旧插件；向导不再生成该字段。旧值仍支持逗号分隔字符串或 JSON 数组两种格式。 |
 | `dependencies` | string | `""` | ❌ | 依赖插件 ID 列表。**两种格式均可**（逗号分隔字符串或 JSON 数组）。宿主仅在安装时记录缺失项日志，不会阻止安装或启动。 |
 | `frontendConfig` | object | `{}` | ❌ | **预留字段**。随 JSON 正常读写（解析与序列化都已实现），但宿主**没有任何消费者** —— 填写后不产生任何行为，暂不建议使用。 |
 
@@ -2157,10 +2125,10 @@ plugin.tpk
 
 **匹配规则**：中转页按「内容类型」（`file` / `text` / `url`）先过滤 `enabled` 与 `accept*` 开关，再按 MIME 精确/通配匹配（规则 `*/*` 恒匹配；`xxx/*` 按类别前缀匹配，大小写不敏感；否则精确匹配；传入 MIME 为空、规则列表为空或含 `*/*` 视为接受任意）。始终展示候选列表（即使只有 1 个匹配插件）；无匹配时中转页提示「没有已安装的插件可以接收该内容」；多个匹配时展示可**实时搜索**（按 `label` / `pluginId` / `description` 过滤）的候选列表，用户点选后打开。
 
-**文件落地**：用户点选插件后，宿主才把分享的文件复制进插件目录的 `.incoming/`，并在 openData JSON 中写入 `filePath`（**复制后**本机绝对路径）、`incomingName`（复制后的文件名）与 `containerPath`（proot 容器内挂载路径 `/plugins/<id>/.incoming/<文件名>`），插件后端可挂载后直接读取。
+**文件落地**：能直通就直通。用户点选插件后，宿主先解析分享内容对应的真实文件；只要该文件在当前后端可见（内置 proot 默认按原路径挂载共享存储，实体 Termux 本机共享文件系统），就在 openData JSON 中写入原路径：`filePath` 与 `containerPath` 都是该绝对路径，`incomingName` 是原文件名，**不复制、不限大小**，插件改的就是原文件。
+- **复制兜底**：只有拿不到真实路径的 `content://`、文件位于其他应用私有目录，或后端看不到该路径（实体 Termux + proot、关闭了内置 proot 的共享存储 bind）时，才复制进插件目录的 `.incoming/`。此时 `filePath` 指向副本，`containerPath` 为 `/plugins/<id>/.incoming/<文件名>`。
 - **命名规则**：`<时间戳>_<消毒后原文件名>`；非法字符 `\ / : * ? " < > |` 及空白统一替换为 `_`，最长保留 120 字符，避免同名/含路径字符的文件互相覆盖。
-- `content://` 与 `file://` 来源都会被复制（`file://` 虽可直接读，也会复制一份到 `.incoming/`，`filePath` 指向该副本）。
-- 复制失败（URI 过期 / 无读取权限）时对应文件仍保留原始 `uri`，但无 `filePath` / `containerPath`。`.incoming/` **不会自动清理**：Web 插件的 JS `fs` API 被沙箱限制在插件 `data/` 目录，无法直接删除 `.incoming/` 内的文件，需由**后端进程**清理（proot 内容器内执行 `rm -f /plugins/<id>/.incoming/*`）；原生插件可用 `getPluginDir()` 访问并自行清理。
+- 兜底复制最多处理 50 个文件；复制失败（URI 过期 / 无读取权限）时对应文件仍保留原始 `uri`，但无 `filePath` / `containerPath`。`.incoming/` **不会自动清理**：Web 插件的 JS `fs` API 被沙箱限制在插件 `data/` 目录，无法直接删除 `.incoming/` 内的文件，需由**后端进程**清理（proot 内容器内执行 `rm -f /plugins/<id>/.incoming/*`）；原生插件可用 `getPluginDir()` 访问并自行清理。
 
 **openData JSON 结构**（宿主注入，插件只读）：
 
@@ -2172,8 +2140,8 @@ plugin.tpk
 | `url` | string | `kind=url` 时的链接 |
 | `text` | string | `kind=text` 时的纯文本；`kind=url` 时若发送方在分享链接的同时还附带了 `EXTRA_TEXT`，也会带上 |
 | `uri` / `name` | string | `kind=file` 时的原始 Uri（字符串）与显示文件名 |
-| `filePath` | string | `kind=file` 时：来源为 `file://` 会在采集阶段写入本机路径；**选中插件复制进 `.incoming/` 后会被覆盖为该副本的绝对路径** |
-| `incomingName` / `containerPath` | string | 复制进 `.incoming/` 后的文件名与容器内路径（`kind=file`） |
+| `filePath` | string | `kind=file` 时后端实际可见的文件绝对路径：能直通时为原路径，复制兜底时为 `.incoming/` 副本路径 |
+| `incomingName` / `containerPath` | string | 文件名与后端可见路径；直通时为原文件名与原路径，复制兜底时为 `.incoming/` 内的文件名与容器路径（`kind=file`） |
 | `files` | array | 多文件（`SEND_MULTIPLE`）时的数组，每项含 `uri` / `name` / `mime` / `filePath` / `incomingName` / `containerPath` |
 | `streamCount` | int | 文件数量（多选时） |
 
@@ -2264,13 +2232,19 @@ plugin.tpk
     "versionName": "1.0.0",
     "uiType": "cui",
     "entry": "",
-    "backendPreCommand": "export PLUGIN_ID=com.example.cui PLUGIN_DIR=$(pwd); python3 scripts/script.py"
+    "backendPreCommand": "python3 scripts/script.py"
 }
 ```
 
 ### 12.4 导出内置模板（v4.5.0）
 
-在「开发」页面点击「**导出模板**」，应用会将内置的打包插件从 `assets/test_plugins/`（debug 与 release 构建均内置，便于用户借鉴）复制到 `/storage/emulated/0/UIN_Tool/templates/`，并自动生成 `README.txt` 说明。这些模板可直接导入体验，覆盖 CUI 终端、自定义后端、Termux 后端、全接口测试、存储测试、原生插件、Web 纯前端等类型。
+在「开发」页面点击「**导出模板**」，应用会将内置的打包插件从 `assets/test_plugins/`（debug 与 release 构建均内置，便于用户借鉴）复制到 `/storage/emulated/0/UIN_Tool/templates/`，并自动生成 `README.txt` 说明。这些模板可直接导入体验，覆盖 CUI 终端、自定义后端、Termux 后端、全接口测试、原生插件、Web 纯前端等类型。
+
+> 这些测试插件用 `tools/test-keys/test-plugins-v2.jks` 里的公开测试密钥签名（别名与口令见该目录的 README）。该密钥在 debug 与 release 构建里都不是官方锚点，导入时会按「未知签名」要求确认。只有用正式 release 证书签名的插件才会被识别为官方。
+
+> 内置模板已全部改用当前桥 API：提示与弹窗统一走 `UINPlugin.callHost('toast' / 'alert', ...)`，权限探测统一走 `UINPlugin.checkPermission(...)`，不再调用 `showToast` / `showAlert` / `checkCapability` / `hasPermission` 等旧方法。
+
+> 本次同时更换了模板签名密钥。已经导入过旧版内置模板的用户，在更新时会看到「签名者已变更」，需要重新确认一次。
 
 | 模板文件 | 说明 |
 |----------|------|
@@ -2278,7 +2252,6 @@ plugin.tpk
 | `com.example.othertest.tpk` | 自定义后端插件示例（other 模式，启动命令拉起） |
 | `com.example.termuxtest.tpk` | Termux 后端插件示例（Python 后端） |
 | `com.test.allapi.tpk` | 全接口测试插件 |
-| `com.test.storage.tpk` | 存储测试插件 |
 | `com.uin.compression.tpk` | 文件压缩工具插件示例（Web + 后端） |
 | `NativeTestPlugin.tpk` | 原生插件示例 |
 | `web_plugin_template.tpk` | Web 纯前端插件模板（无后端，无 `plugin.dex`/`src/`） |
@@ -2296,6 +2269,7 @@ plugin.tpk
 | 索引文件 | 仓库根目录的 `source.json`（宿主按源配置的 owner/repo/branch 拉取，约 5 分钟缓存） |
 | 插件条目 | `plugins` 数组，至少包含 `pluginId`、`name`、`version`、`versionName`、`tpkPath` |
 | TPK 位置 | `tpkPath` 为相对仓库根目录的路径；下载地址 = 源 base URL + `tpkPath` |
+| 图标 | `iconPath` 指向图标（PNG）；推荐同时提供 `iconSha256`（小写 hex）。宿主下载后按摘要校验，不一致就不显示也不写缓存 |
 | 仓库可见性 | 必须是公开仓库 |
 
 > 说明：宿主**不再逐仓库分页拉取** —— 插件列表按**源索引**获取（每个源维护自己的 `source.json`，宿主用 `SourceIndexFetcher` 拉取并聚合，约 5 分钟缓存，条目带官方 / 社区信任级别）；只有「应用自身更新检查」才调 GitHub Releases 接口（`per_page=30`）。
@@ -2467,7 +2441,7 @@ Web 插件修改 HTML/CSS/JS 后，关闭并重新打开插件即可，无需重
 
 Q4: 插件无法调用宿主权限？
 
-在「管理」→「权限管理」→「插件权限」中为插件授予所需权限。
+7.1.0 起插件不再声明权限。插件需要系统权限时，宿主会走系统运行时权限弹窗；也可在「管理」→「应用权限」中查看和申请宿主自身的权限。
 
 Q5: 如何调试插件？
 
@@ -2481,9 +2455,9 @@ Q7: 更新插件会丢失数据吗？
 
 不会。更新插件时自动保留 data/ 目录，用户数据不丢失。
 
-Q8: 权限状态会持久化吗？
+Q8: 插件权限状态会持久化吗？
 
-会。权限状态永久保存。Web 插件只提示尚未授予的权限，已授予的不再弹窗；原生插件每次打开仍会列出其声明的权限，除非用户选择「不再显示」。
+不会再有单独的插件权限状态。插件声明式权限已删除，插件能否使用某项能力只取决于宿主是否已获得对应的 Android 系统权限。
 
 Q9: Web 插件支持哪些 API？
 
@@ -2499,15 +2473,15 @@ Web 插件可使用 UINPlugin.clearStorage() 和 UINPlugin.clearCache()。
 
 Q12: 如何重置插件权限？
 
-v5.5.0 起权限状态按权限逐一管理（授予 / 封禁），可在「插件管理 → 权限」页面为 Web 插件重置权限（授予 / 撤销 / 封禁）或解除「不再提示/不再显示」设置；原生插件权限由系统管理。旧版 `clearPermissionState()`（permission_state 单值）接口已废弃。
+已无插件权限可重置。7.1.0 起声明式权限删除，旧接口（`getPermissionState` / `setPermissionState` / `clearPermissionState` 等）仅为兼容保留且不再生效。需要撤销系统权限时，去系统设置里修改宿主应用的权限。
 
 Q13: CUI 插件脚本如何获取插件 ID 和目录？
 
-终端会话不会自动注入环境变量，需要在启动命令中手动 export，例如：`export PLUGIN_ID=com.example.xxx PLUGIN_DIR=$(pwd); python3 scripts/script.py`。
+宿主会自动注入 `PLUGIN_ID`、`PLUGIN_DIR`、`WORK_DIR`（有后端时还有 `PORT`），脚本里直接使用即可。需要不同的值时可以在启动命令中自行 export 覆盖。
 
 Q14: 如何导出内置插件模板？
 
-在「开发」页面点击「导出模板」，内置的 8 个打包插件会被复制到 `/storage/emulated/0/UIN_Tool/templates/`，并生成 README.txt。
+在「开发」页面点击「导出模板」，内置的 7 个打包插件会被复制到 `/storage/emulated/0/UIN_Tool/templates/`，并生成 README.txt。
 
 Q15: 导出模板一直显示「导出中...」？
 
@@ -2564,6 +2538,7 @@ Q15: 导出模板一直显示「导出中...」？
 - **侧边栏**：分三段 —— 存储（内部存储卡片，显示已用/总量）、打开（编辑器、终端、提取安装包）、管理（后台任务、回收站、设置、远程管理）。
 - **双窗格**：默认布局可在设置中选单窗格或双窗格；分隔条比例支持固定、可变（拖动后记住）、默认（每次进入复位）。
 - **单窗格**：返回键可设为「先返回上一级」或「直接退出」，并可选择是否记住上次目录。
+- **根目录范围**：设置 → 根目录可在「内部存储」与 `/` 之间切换。受限的 `Android/data`、`Android/obb` 通过零宽字符路径直接读取；`/`、`/data`、`/data/app` 一级列不出时，用挂载点与已安装包信息拼出目录树，已知完整路径的子目录可正常浏览。
 
 ### 19.2 浏览、排序与过滤
 
@@ -2576,10 +2551,10 @@ Q15: 导出模板一直显示「导出中...」？
 ### 19.3 文件操作
 
 - **动作菜单**：长按文件或目录打开，包含复制、移动、删除、重命名、属性、选择、分享、打开方式、对比、隐藏、书签，以及按文件类型出现的压缩、解压、添加到归档。
-- **复制 / 移动**：先「拿起」，走到目标目录后再粘贴；右下角浮出粘贴按钮。单窗格与双窗格使用同一套流程。
+- **复制 / 移动**：双窗格下短按「复制 / 移动」会直接送到另一窗格当前目录；单窗格、对面不可写、两边同目录或对面停在归档里时，退回「拿起 → 走到目标目录再粘贴」，右下角浮出粘贴按钮。长按始终是「拿起」。
 - **批量重命名**：支持模板（`#p` 原名、`#e` 后缀、`#n` 序号、`#z` 补零序号、`#f` 全名、`##` 字面井号）或查找替换（可用正则与 `$1` 捕获组），并可统一大小写；执行前有预览，空名、斜杠、重名、已存在都会拦截。
 - **属性**：名称、父目录、类型、大小、修改时间、MIME，长按任意一行复制该值；文本文件额外显示行数与字符数。
-- **覆盖备份**：开启后，被覆盖的文件会先复制到回收站，保留最近 200 份。
+- **覆盖备份**：开启后，被覆盖的文件会先复制到回收站，保留最近 200 份，且总量不超过 2 GB。
 
 ### 19.4 回收站
 
@@ -2656,9 +2631,9 @@ Q15: 导出模板一直显示「导出中...」？
 
 | 项目 | 信息 |
 |------|------|
-| 文档版本 | 7.0.0 |
-| 对应应用版本 | v7.0.0 (Build 27) |
-| 最后更新 | 2026年11月19日 |
+| 文档版本 | 7.1.0 |
+| 对应应用版本 | v7.1.0 (Build 28) |
+| 最后更新 | 2026年11月27日 |
 
 ---
 

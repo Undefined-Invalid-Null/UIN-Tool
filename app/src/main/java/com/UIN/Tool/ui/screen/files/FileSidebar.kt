@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
@@ -123,6 +125,18 @@ fun FileNavDrawer(
                 onClick = { onPick(storage.path) }
             )
         }
+
+        // 应用私有目录（/data/data/<包名>）：内置容器 rootfs、插件数据、缓存都在这里。
+        // 排查问题或清空间时需要一个能直接点进去的入口，否则只能靠终端。
+        val appContext = LocalContext.current
+        // filesDir = /data/data/<包名>/files，父目录就是私有根目录。
+        // 不用 ApplicationInfo.dataDir：那是 API 24 才有的字段，minSdk 23 会 NoSuchFieldError。
+        val appDataDir = remember { appContext.filesDir.parentFile?.absolutePath ?: appContext.filesDir.absolutePath }
+        DrawerRow(
+            icon = Icons.Default.Folder,
+            label = Str.get(R.string.files_sidebar_app_private),
+            onClick = { onPick(appDataDir) }
+        )
 
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

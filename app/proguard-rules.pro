@@ -86,3 +86,25 @@
 -keep class org.bouncycastle.** { *; }
 -dontwarn org.bouncycastle.**
 -dontwarn javax.naming.**
+
+# ============================================================
+# ARSCLib 内嵌的 android 框架接口副本（release 首启必崩的 P0）
+# ============================================================
+# io.github.reandroid:ARSCLib:1.4.0 的 classes.jar 里打包了两份框架接口：
+#     android/util/AttributeSet.class
+#     android/content/res/XmlResourceParser.class
+# 它们只是为了让 ARSCLib 的 ResXmlPullParser 编译通过，但作为 **program**
+# 输入进 R8 后，R8 会把它们当成自己的类改名（7.0.0 release 里
+# android.util.AttributeSet 被改成了 wb0）。结果 AppCompatDelegateImpl 的
+#     onCreateView(View, String, Context, AttributeSet)
+# 在运行时没有实现框架的 LayoutInflater.Factory2 抽象方法，任何 Compose
+# Activity 一 setContent() → installDecor() 就抛：
+#     java.lang.AbstractMethodError: abstract method
+#     "android.view.View LayoutInflater$Factory2.onCreateView(View,String,Context,AttributeSet)"
+#
+# 保留这两个类的原名，描述符才会和框架一致。运行时 ClassLoader 采用
+# parent-first，boot classpath 里的框架接口优先，APK 里这份副本不会被使用。
+-keep,allowshrinking class android.util.AttributeSet { *; }
+-keep,allowshrinking class android.content.res.XmlResourceParser { *; }
+-dontwarn android.util.AttributeSet
+-dontwarn android.content.res.XmlResourceParser

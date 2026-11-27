@@ -457,7 +457,7 @@ private fun SearchResultRow(r: SearchResult, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = r.path,
+                text = StorageBypass.toDisplayPath(r.path),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
