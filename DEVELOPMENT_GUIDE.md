@@ -389,6 +389,8 @@ RELEASE_STORE_PASSWORD
 RELEASE_KEY_PASSWORD      # 与库口令相同可留空
 RELEASE_KEY_ALIAS         # 本仓库当前是 uin_tool（不填时 workflow 默认也用它）
 RELEASE_CERT_SHA256       # 可选：期望的证书 SHA-256，填了就强校验
+                          # 带冒号（76:65:...）或不带（76652ef9...）都行，
+                          # 也可带 SHA256: 前缀，CI 会归一化后逐位比对
 ```
 
 - Release 正文：有 `release-notes/{versionName}.md` 就整份使用（自己写标题与分节），

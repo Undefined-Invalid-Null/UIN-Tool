@@ -13,6 +13,7 @@
 #   RELEASE_KEY_ALIAS         密钥别名
 # 可选：
 #   RELEASE_CERT_SHA256       期望的签名证书 SHA-256 指纹，填了就强校验（防签错 key）
+#                             带冒号 / 不带冒号 / 带 SHA256: 前缀都可以，CI 归一化后比对
 #
 # 缺 Secrets 会在构建前就失败并给出提示，不会白跑二十分钟。
 
@@ -200,7 +201,25 @@ jobs:
           "$apksigner" verify --print-certs "$rel" | tee "$RUNNER_TEMP/certs-release.txt"
           "$apksigner" verify --print-certs "$dbg" | tee "$RUNNER_TEMP/certs-debug.txt"
           if [ -n "$EXPECTED_CERT" ]; then
-            if ! grep -qi "$EXPECTED_CERT" "$RUNNER_TEMP/certs-release.txt"; then
+            # apksigner 输出的是无分隔符的小写十六进制（76652ef9...），
+            # 而 keytool / 证书页给的是带冒号的大写（76:65:...），
+            # 所以两边都归一化成「纯小写 hex」再比，别直接 grep。
+            norm_cert() {
+              printf '%s' "$1" \
+                | tr '[:upper:]' '[:lower:]' \
+                | tr -d '[:space:]:-' \
+                | sed -e 's/^sha256//' -e 's/^fingerprint//' -e 's/^0x//'
+            }
+            want=$(norm_cert "$EXPECTED_CERT")
+            got_line=$(grep -i 'certificate SHA-256 digest' "$RUNNER_TEMP/certs-release.txt" | head -1)
+            got=$(norm_cert "${got_line#*digest:}")
+            echo "expected(sha256)=$want"
+            echo "actual(sha256)=$got"
+            if ! printf '%s' "$want" | grep -Eq '^[0-9a-f]{64}$'; then
+              echo "::error::RELEASE_CERT_SHA256 不是 64 位十六进制（允许带冒号或 SHA256: 前缀）"
+              exit 1
+            fi
+            if [ "$want" != "$got" ]; then
               echo "::error::release 签名证书指纹与 RELEASE_CERT_SHA256 不符"
               exit 1
             fi
