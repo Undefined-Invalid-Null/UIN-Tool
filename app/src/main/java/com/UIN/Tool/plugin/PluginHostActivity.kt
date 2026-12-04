@@ -136,6 +136,16 @@ class PluginHostActivity : AppCompatActivity() {
 
     /** 占位层的兜底计时器：onPageFinished 迟迟不来时也不能一直挡着页面 */
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** L-8：onPageFinished 的 300ms 延迟通知；销毁时统一取消，避免打到已销毁页面。 */
+    private val backendReadyNotifyRunnable = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        if (isBackendReady) sendBackendReadyToWebView(backendPort)
+        webView?.evaluateJavascript(
+            "if (window._onUINPluginReady) window._onUINPluginReady();",
+            null
+        )
+    }
     private val hideLoadingRunnable = Runnable { hideLoadingOverlay() }
 
 /**
@@ -290,6 +300,7 @@ private val backendKey: String
         }
         // 意图中转数据（系统「用…打开」传入的文件/文本/URL）
         openDataJson = intent.getStringExtra(EXTRA_OPEN_DATA)
+        Logger.i(TAG, "📥 外部打开数据: " + (if (openDataJson.isNullOrEmpty()) "无" else "有"))
         // 回执 token：只有从文件管理器进来才有，直接打开插件时为空
         resultToken = intent.getStringExtra(EXTRA_RESULT_TOKEN)
 
@@ -500,6 +511,7 @@ private val backendKey: String
         }
 
         Logger.success(TAG, Str.get(R.string.conditions_met_starting_backend))
+        showBackendLoadingNoticeOnce()
         isBackendStarting = true
         setupBackendTimeout()
 
@@ -534,7 +546,7 @@ private val backendKey: String
                 sendBackendReadyToWebView(port)
             } else {
                 Logger.e(TAG, Str.get(R.string.backend_start_failed_error, error))
-                maybeShowRealTermuxGuidance()
+                showBackendStartFailed(error)
             }
         }
     }
@@ -619,8 +631,7 @@ private val backendKey: String
                 sendBackendReadyToWebView(port)
                 onDone?.invoke(port)
             } else {
-                AppToast.showLong(this, Str.get(R.string.backend_start_failed_error_unknown_e, error ?: Str.get(R.string.unknown_error)))
-                maybeShowRealTermuxGuidance()
+                showBackendStartFailed(error)
                 onDone?.invoke(null)
             }
         }
@@ -670,6 +681,7 @@ private val backendKey: String
                 notifyNativeOpenData()
             } else {
                 injectOpenData()
+                webView?.let { reloadPageForNewOpenData(it) }
             }
         }
     }
@@ -705,7 +717,7 @@ private val backendKey: String
                 // C-43：原先只把 isBackendStarting 置回 false，用户面对的是无提示的卡住
                 val message = Str.get(R.string.backend_start_timed_out)
                 if (!isDestroyed && !isFinishing) {
-                    com.UIN.Tool.utils.AppToast.error(this, message)
+                    showPluginInfoDialog(Str.get(R.string.backend_not_ready), message)
                 }
             }
         }
@@ -715,51 +727,14 @@ private val backendKey: String
         )
     }
 
-    // C-07：原先 showEnvProgress 只发 Toast，dismissEnvProgress 是空函数——
-    // 9 处调用点以为自己在收起进度弹窗，实际根本没有进度条，环境准备阶段
-    // 用户只看到一闪而过的 Toast、无法判断是否卡死。改为真实的不可取消进度对话框。
-    private var envProgressDialog: android.app.ProgressDialog? = null
-
+    // 环境准备 / 启动后端过程保持安静：不弹 Toast，也不挡界面。
+    // 只有「首次运行带后端的插件」提示一次加载中，失败时再弹窗说明。
     private fun showEnvProgress(message: String) {
-        if (isDestroyed || isFinishing) return
-        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            runOnUiThread { showEnvProgress(message) }
-            return
-        }
-        val existing = envProgressDialog
-        if (existing != null && existing.isShowing) {
-            try {
-                existing.setMessage(message)
-            } catch (_: Exception) {
-            }
-            return
-        }
-        try {
-            val dialog = android.app.ProgressDialog(this).apply {
-                isIndeterminate = true
-                setMessage(message)
-                setCancelable(false)
-                setCanceledOnTouchOutside(false)
-            }
-            envProgressDialog = dialog
-            dialog.show()
-        } catch (e: Exception) {
-            Logger.e(TAG, "failed to show env progress: ${e.message}")
-            envProgressDialog = null
-            com.UIN.Tool.utils.AppToast.show(this, message)
-        }
+        Logger.d(TAG, message)
     }
 
-    private fun dismissEnvProgress() {
-        val dialog = envProgressDialog
-        envProgressDialog = null
-        if (dialog == null) return
-        try {
-            if (dialog.isShowing) dialog.dismiss()
-        } catch (e: Exception) {
-            Logger.e(TAG, "failed to dismiss env progress: ${e.message}")
-        }
-    }
+    /** 启动提示已静默，无需手动收起；保留空实现兼容原有调用点。 */
+    private fun dismissEnvProgress() = Unit
 
     // ============================================================
     // 插件说明弹窗
@@ -840,6 +815,37 @@ private val backendKey: String
     fun showPluginInfoDialog(title: String, message: String, onDismiss: (() -> Unit)? = null) {
         Logger.d(TAG, "📩 showPluginInfoDialog: $title")
         enqueuePluginDialog(PluginDialogRequest.Info(title, message, onDismiss))
+    }
+
+    /**
+     * 用户第一次运行「带后端」的插件时提示一次后端正在加载。
+     *
+     * 这是全局的一次性提示，与具体插件无关：只要用户已经用过任意带后端的插件，
+     * 之后无论第一次打开哪个后端插件都不再显示。标记在弹窗时立即写入，避免
+     * 启动失败重试时反复打扰；真正的失败原因由 [showBackendStartFailed] 弹窗说明。
+     */
+    private fun showBackendLoadingNoticeOnce() {
+        val prefs = getSharedPreferences("plugin_backend_notices", MODE_PRIVATE)
+        val key = "loading_notice_shown"
+        if (prefs.getBoolean(key, false)) return
+        prefs.edit().putBoolean(key, true).apply()
+        showPluginInfoDialog(
+            Str.get(R.string.backend_loading_notice_title),
+            Str.get(R.string.backend_loading_notice_message)
+        )
+    }
+
+    /** 后端未成功启用：实体 Termux 走具体配置引导，其他后端弹通用失败说明。 */
+    private fun showBackendStartFailed(error: String?) {
+        if (isFinishing || isDestroyed) return
+        if (BackendConfig.isRealTermux(this)) {
+            maybeShowRealTermuxGuidance()
+        } else {
+            showPluginInfoDialog(
+                Str.get(R.string.backend_not_ready),
+                Str.get(R.string.backend_start_failed_error_unknown_e, error ?: Str.get(R.string.unknown_error))
+            )
+        }
     }
 
     // ============================================================
@@ -1423,9 +1429,23 @@ private val backendKey: String
             Logger.success(TAG, Str.get(R.string.retained_session_webview_reused))
             (retained.parent as? ViewGroup)?.removeView(retained)
             webView = retained
+            // 本次启动是否携带了新的投递数据（从文件管理器/系统分享进来）。
+            // 没有携带时（例如从插件列表直接打开）沿用保留页面上次的数据，
+            // 避免页面还显示旧文件、UINPlugin.getOpenData() 却已变成 "{}"。
+            val previousOpenData = PluginManager.takeRetainedOpenData(currentPluginId)
+            val hasNewOpenData = !openDataJson.isNullOrEmpty()
+            if (!hasNewOpenData && !previousOpenData.isNullOrEmpty()) {
+                openDataJson = previousOpenData
+                Logger.i(TAG, "📥 沿用保留会话上次的投递数据")
+            }
             bindWebViewClients(retained)
             injectJSInterface()
             injectOpenData()
+            // 页面只在 DOMContentLoaded 读一次 getOpenData()，新数据必须重载页面才会生效。
+            // 与上次完全相同的数据（例如旋转屏幕重建）不重载，避免丢掉页面状态。
+            if (hasNewOpenData && openDataJson != previousOpenData) {
+                reloadPageForNewOpenData(retained)
+            }
             if (isBackendReady) sendBackendReadyToWebView(backendPort)
             Logger.success(TAG, Str.get(R.string.retained_session_rebound_clients))
         } else {
@@ -1523,6 +1543,13 @@ private val backendKey: String
 
     /** 绑定 WebViewClient / WebChromeClient（绑定当前 Activity，供新建与复用共用） */
     private fun bindWebViewClients(webView: WebView) {
+        // M-9：file:// 页面本身仍要能加载，但禁止它用 XHR/fetch 读取其它本地文件，
+        // 也禁止 content:// 访问。保留会话复用的 WebView 同样在这里补齐设置。
+        runCatching {
+            webView.settings.allowFileAccessFromFileURLs = false
+            webView.settings.allowUniversalAccessFromFileURLs = false
+            webView.settings.allowContentAccess = false
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                 if (url == null) return false
@@ -1561,15 +1588,8 @@ private val backendKey: String
                 if (com.UIN.Tool.utils.UIConfig.isInitialized()) {
                     view?.evaluateJavascript(com.UIN.Tool.utils.UIConfig.getThemeCssInjectionScript(), null)
                 }
-                Handler(Looper.getMainLooper()).postDelayed({
-                    if (isBackendReady) {
-                        sendBackendReadyToWebView(backendPort)
-                    }
-                    webView?.evaluateJavascript(
-                        "if (window._onUINPluginReady) window._onUINPluginReady();",
-                        null
-                    )
-                }, 300)
+                mainHandler.removeCallbacks(backendReadyNotifyRunnable)
+                mainHandler.postDelayed(backendReadyNotifyRunnable, 300)
             }
 
             override fun onReceivedError(
@@ -1714,6 +1734,7 @@ private val backendKey: String
     private fun runCuiPipeline() {
         val info = pluginInfo ?: return
         Logger.i(TAG, "🔍 runCuiPipeline(), backend=${BackendConfig.getImplementation(this)}")
+        if (info.hasBackend()) showBackendLoadingNoticeOnce()
 
         if (BackendConfig.isRealTermux(this)) {
             if (info.hasBackend()) {
@@ -1909,20 +1930,25 @@ private val backendKey: String
     // JS 接口
     // ============================================================
 
-    /** 插件自身目录的 file:// 前缀（用于 origin 校验；与 WebView 实际加载目录一致） */
-    private fun pluginFileRoot(): String {
-        val pluginDir = webRootDir ?: PluginPaths.bundleDir(currentPluginId)
-        return "file://${pluginDir.absolutePath}/"
-    }
-
     /** 当前页面是否属于插件自身 file:// 目录 */
     private fun isPluginOwnOrigin(url: String?): Boolean {
         if (url == null) return false
-        if (url.startsWith("file://")) {
-            return url.startsWith(pluginFileRoot())
+        // L-11：`data:` / `about:blank` 只用于 loadDataWithBaseURL 注入的初始页面。
+        // 这里不是权限边界 —— JS 桥是整个 WebView 级的，且 file/content 访问已关闭；
+        // 区分它只是为了决定「页面加载完成后要不要注入桥和主题」。
+        if (url.startsWith("data:") || url == "about:blank") return true
+        if (!url.startsWith("file://")) return false
+        // M-9：不能只比较字符串前缀 —— `file://<root>/../other` 前缀能过，
+        // WebView 规范化后却会读到插件目录外。这里 canonical 后再判断。
+        return try {
+            val rawPath = Uri.parse(url).path ?: return false
+            val root = (webRootDir ?: PluginPaths.bundleDir(currentPluginId)).canonicalFile
+            val target = File(rawPath).canonicalFile
+            val rootPath = root.path.trimEnd(File.separatorChar)
+            target.path == rootPath || target.path.startsWith(rootPath + File.separator)
+        } catch (_: Exception) {
+            false
         }
-        // loadDataWithBaseURL 注入的数据 URL 视作插件自身内容
-        return url.startsWith("data:") || url.startsWith("about:blank")
     }
 
     /** 是否允许在 WebView 内加载（仅插件自身 file:// 内容；其余一律交由外部打开） */
@@ -1988,6 +2014,19 @@ private val backendKey: String
                 "try{window.dispatchEvent(new CustomEvent('uin:open-data',{detail:$json}));}catch(e){}",
             null
         )
+    }
+
+    /**
+     * 页面已经加载完成时又收到新的投递数据：只更新 window.UINOpenData / 派发事件
+     * 不够——多数插件（包括内置模板）只在 DOMContentLoaded 里读一次
+     * getOpenData()，不会监听后续事件，界面会一直停在上一次的「直接打开 / 旧文件」。
+     * 因此重新加载当前页面，让插件带着新数据重新初始化；后端与终端会话不受影响。
+     */
+    private fun reloadPageForNewOpenData(wv: WebView) {
+        if (openDataJson.isNullOrEmpty()) return
+        Logger.i(TAG, "🔄 收到新的投递数据，重新加载插件页面")
+        // post 到下一帧：复用保留 WebView 时，调用点还在 addView 之前。
+        wv.post { wv.reload() }
     }
 
     /** 获取外部打开数据 JSON（WebView 插件可通过 UINPlugin.getOpenData() 读取） */
@@ -2290,6 +2329,7 @@ private val backendKey: String
         if (isFinishing) deliverPluginResult()
 
         isDestroyed = true
+        mainHandler.removeCallbacks(backendReadyNotifyRunnable)
         hideLoadingOverlay()
         super.onDestroy()
 
@@ -2312,7 +2352,17 @@ private val backendKey: String
         if (retainSession) {
             webView?.let {
                 (it.parent as? ViewGroup)?.removeView(it)
-                PluginManager.retainSharedWebView(currentPluginId, it)
+                // H-1：保留的 WebView 不再持有本 Activity。
+                // 桥对象、client 都是内部类/匿名对象，会捕获 Activity；全部摘掉后
+                // 旧 Activity 才能被回收。重开时 injectJSInterface()/bindWebViewClients()
+                // 会重新绑定到新 Activity。
+                runCatching { it.removeJavascriptInterface("UINPlugin") }
+                // 桥里的传感器监听、挂起回调也要一并注销，否则它们仍持有旧 Activity。
+                runCatching { injectedJsInterface?.destroy() }
+                injectedJsInterface = null
+                it.webViewClient = WebViewClient()
+                it.webChromeClient = WebChromeClient()
+                PluginManager.retainSharedWebView(currentPluginId, it, openDataJson)
                 Logger.success(TAG, Str.get(R.string.retained_session_webview_cached))
             }
         }

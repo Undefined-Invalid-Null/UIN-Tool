@@ -72,6 +72,9 @@ object PluginShortcutHelper {
             }
             var flags = PendingIntent.FLAG_UPDATE_CURRENT
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // L-3：requestPinAppWidget 的回调需要系统向 PendingIntent 里补结果，
+                // 必须用 MUTABLE。这里是指向本应用显式组件的广播，外部无法改目标，
+                // 也不携带敏感数据，风险可接受。
                 flags = flags or PendingIntent.FLAG_MUTABLE
             }
             val successCallback = PendingIntent.getBroadcast(

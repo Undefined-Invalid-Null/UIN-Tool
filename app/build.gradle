@@ -75,8 +75,8 @@ android {
         applicationId "com.UIN.Tool"
         minSdk 23
         targetSdk 28
-        versionCode 28
-        versionName "7.1.0"
+        versionCode 29
+        versionName "8.0.0"
 
         manifestPlaceholders.UIN_PACKAGE_NAME = "com.UIN.Tool"
         manifestPlaceholders.UIN_APP_NAME = "UIN Tool"

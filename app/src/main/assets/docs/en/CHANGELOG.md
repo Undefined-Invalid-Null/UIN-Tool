@@ -12,6 +12,56 @@ This document records all important version updates and feature changes of UIN T
 
 ---
 
+## [8.0.0] - 2026-12-04
+
+> Built-in graphical desktop: Xvfb and x11vnc installed on demand, with a pure Kotlin VNC client; the merged-usr rootfs makes the package smaller.
+
+### Graphical Desktop
+
+- New "Graphical Desktop" entry with full-desktop (Openbox / XFCE / LXDE) and single-app modes; installs and switches on the built-in container, Termux local and Termux proot, with components fetched by apt/pkg instead of bundled in the APK
+- Built-in RFB client (raw + copyrect) and Compose viewer with touch/trackpad modes, gestures, bottom virtual keys, paste, xdotool CJK input and two-way clipboard sync
+- Threshold-based tap/drag separation, long-press right click, two-finger right click / scroll, three-finger middle click / pan, pinch zoom and black-border pointer moves; pointer acceleration by physical speed; clicks hold the button for about a frame so remote windows do not swallow fast taps
+- No forced landscape: each orientation remembers its zoom and centre; fit, 1:1, zoom in/out and percentage are available, the toolbar collapses to a draggable handle, and the navigation bar returns while the keyboard is open
+- Program panel search by name or command; single-app sessions can open more programs and get a window manager automatically; installed desktop records are stored per backend
+- Launcher shows live install/startup progress, lists missing packages, then apt-get/pkg output; it times out only after three minutes without output, with a thirty-minute cap, and scrolls back to the progress area on start
+- Leaving the page keeps sessions alive: the first install and the desktop continue in the background behind a notification, and reopening reconnects; the viewer toolbar and notification can stop the session after confirmation
+- Automatic reconnect keeps the last frame and still allows zooming; session exit shows the exit code and log in place
+- Failure/exit cards can restart the session; program launches inherit the session's DISPLAY / DBUS / XDG environment and show the reason when a program exits within 1.5 s
+- Fixed interrupted dpkg: proot uses link2symlink, installs clear locks and run dpkg --configure -a / apt-get -f install, with a "Fix and retry" action
+- Fixed XFCE / LXDE black screens by installing icon/theme/dbus packages and rebuilding caches, providing XDG / DESKTOP_SESSION, clearing stale sessions and the compositor; desktop logs go to uin-desktop.log, with a log tail and Openbox fallback on crash
+- New 1920×1080 / 1920×1200 / 2560×1440 / 2560×1600 presets chosen by physical resolution; DPI scales with height so higher resolution only sharpens the UI
+- Launcher chips use UnifiedChip and the entry icon is a theme-coloured vector; viewer overlays and hints use host components and AppToast
+- Plugin API adds callHost('x11', ...): open / attach / stop / list / install and exit events
+
+### Terminal and Theme
+
+- Gradients are decoupled from styles and follow only light/dark mode; switching Default/Neumorphism no longer rewrites them
+- The terminal page follows the app theme throughout: canvas, text, cursor, toolbar, drawer and key bar; bright ANSI colours are darkened in light mode
+- Swipe the bottom key bar left to open the command input; Enter sends. The field uses the normal system keyboard, wraps long commands up to 5 lines, keeps spacing between buttons, and hides on right swipe or ×
+- The session drawer has rounded right corners, fills the content height and uses shorter rows, fitting more sessions
+- Plugin backend startup shows no Toast and does not block the page: the first time you use any backend plugin, one explanation appears; later runs, including the first run of other backend plugins, stay silent. A dialog appears only when startup fails
+
+### Package
+
+- Merged-usr rootfs: assets drop from 42.1 MiB to 24.1 MiB
+- Container space check is now 8× the asset size
+
+### Security hardening
+
+- Supervisor control commands are now signed; the supervisor script is copied to Termux-private tmp and checked against a SHA-256 hash before execution, so a replaced script in shared storage is rejected
+- Remote FTP/HTTP bind only to the LAN address by default; missing credentials generate a random password; `/` is rejected as a share root; credential comparison is constant-time
+- External "open with" file copies moved to an IO thread with per-file and total limits and `.part` staging; plugin file reads are capped at 20 MB so a huge file cannot exhaust the host heap (Web plugins still trust plugin origin as their only security boundary)
+- Update APKs are checked against the installed package name and signing certificate both after download and before install; logs redact password / token / Bearer values before writing
+- Retained WebViews detach the old Activity's JS bridge; file-URL cross-origin access is disabled; oversized VNC desktops report an error instead of crashing
+- Crash auto-restart is limited to 3 times per 60 seconds; legacy integrity records without a backend baseline are no longer treated as verified; rootfs extraction rejects symlinks and hard links that escape the target directory
+
+### Other
+
+- Fixed sample plugins whose "Finish and return" only sent a receipt without exiting: samples and built-in templates now call `UINPlugin.finish(json)` first, then `UINPlugin.callHost('finish','')`; installed old samples are upgraded to this version automatically after an app update
+- The file manager fast scrollbar now appears only when a directory has at least 50 entries, so it no longer covers file names in small lists
+- Version 8.0.0 / versionCode 29
+- Docs: new "Graphical Desktop" chapter in Help.md with renumbering; new "Graphical Plugin Development" chapter in README.md; x11 API reference promoted to its own section with TOC and cross-references updated
+
 ## [7.1.0] - 2026-11-27
 
 > Plugin security and file management release: TPK now uses JAR v1 signing with a trust store, integrity checks and a private mirror; native plugins move to the host UinViews controls; the file picker is rewritten as a single pane with swipe multi-select.
@@ -1290,9 +1340,9 @@ v4.0.0 is a major refactoring, please note before upgrading:
 
 | Item | Info |
 |------|------|
-| Document Version | 7.0.0 |
-| Last Updated | November 19, 2026 |
-| Corresponding App Version | v7.0.0 (Build 27) |
+| Document Version | 8.0.0 |
+| Last Updated | December 4, 2026 |
+| Corresponding App Version | v8.0.0 (Build 29) |
 
 ---
 

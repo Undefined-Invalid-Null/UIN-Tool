@@ -25,7 +25,13 @@ object PermissionUtils {
                 } else true
             }
             "WRITE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE" -> {
-                hasSpecialPermission(context, "MANAGE_EXTERNAL_STORAGE")
+                // M-10：Android 6–10 上这两个是普通运行时权限，不能按 MANAGE 分支
+                // 直接返回 true，否则插件探测会误以为已授权。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    hasSpecialPermission(context, "MANAGE_EXTERNAL_STORAGE")
+                } else {
+                    hasPermission(context, permission)
+                }
             }
             "SYSTEM_ALERT_WINDOW" -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -91,9 +97,13 @@ object PermissionUtils {
             permission == "MANAGE_EXTERNAL_STORAGE"
 
     fun isStorageAvailable(context: Context): Boolean =
+        // M-10：不能直接问 hasSpecialPermission(MANAGE_EXTERNAL_STORAGE) ——
+        // 它在 Android 6–10 上恒为 true，会把「运行时权限尚未授予」误报成已授权。
+        // 11+ 才额外接受「所有文件访问」这一条。
         hasPermission(context, "WRITE_EXTERNAL_STORAGE") ||
             hasPermission(context, "READ_EXTERNAL_STORAGE") ||
-            hasSpecialPermission(context, "MANAGE_EXTERNAL_STORAGE")
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                android.os.Environment.isExternalStorageManager())
 
     fun isSpecialPermission(permission: String): Boolean {
         return permission in setOf(

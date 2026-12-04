@@ -51,6 +51,11 @@ class PluginContext(
     private val lock = ReentrantReadWriteLock()
     private val fileLock = Any()
 
+    companion object {
+        /** L-6：单次 readFile/readFileBytes 的体积上限，避免插件把超大文件整份拉进内存。 */
+        private const val MAX_READ_BYTES = 20L * 1024 * 1024
+    }
+
     // ==================== 会话回执（插件 → 宿主）====================
 
     /**
@@ -356,11 +361,14 @@ class PluginContext(
         synchronized(fileLock) {
             val file = getSafeFile(fileName) ?: return null
             return try {
-                if (file.exists()) {
-                    file.readText()
-                } else {
+                if (!file.exists()) {
                     Logger.w(TAG, Str.get(R.string.file_not_found_filename, fileName))
                     null
+                } else if (file.length() > MAX_READ_BYTES) {
+                    Logger.w(TAG, "readFile refused (too large): ${file.length()} bytes, $fileName")
+                    null
+                } else {
+                    file.readText()
                 }
             } catch (e: Exception) {
                 Logger.e(TAG, Str.get(R.string.failed_to_read_file_filename, fileName), e)
@@ -373,10 +381,13 @@ class PluginContext(
         synchronized(fileLock) {
             val file = getSafeFile(fileName) ?: return null
             return try {
-                if (file.exists()) {
-                    file.readBytes()
-                } else {
+                if (!file.exists()) {
                     null
+                } else if (file.length() > MAX_READ_BYTES) {
+                    Logger.w(TAG, "readFileBytes refused (too large): ${file.length()} bytes, $fileName")
+                    null
+                } else {
+                    file.readBytes()
                 }
             } catch (e: Exception) {
                 Logger.e(TAG, Str.get(R.string.failed_to_read_file_filename, fileName), e)

@@ -8,6 +8,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Looper
+import android.os.SystemClock
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -15,35 +20,47 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.GravityCompat
+import androidx.core.view.WindowCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,12 +70,16 @@ import com.UIN.Tool.plugin.ProotContainerManager
 import com.UIN.Tool.proot.ProotInstaller
 import com.UIN.Tool.proot.ProotRuntime
 import com.UIN.Tool.proot.RootfsManager
+import com.UIN.Tool.terminal.TerminalColors
 import com.UIN.Tool.terminal.TerminalSession
 import com.UIN.Tool.terminal.TerminalSessionClient
+import com.UIN.Tool.terminal.TextStyle
 import com.UIN.Tool.ui.components.unified.UnifiedButton
+import com.UIN.Tool.ui.components.unified.UnifiedCard
 import com.UIN.Tool.ui.components.unified.UnifiedDialog
+import com.UIN.Tool.ui.components.unified.UnifiedIconButton
+import com.UIN.Tool.ui.components.unified.UnifiedTextField
 import com.UIN.Tool.ui.components.unified.ButtonVariant
-import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.DarkBackground
 import com.UIN.Tool.ui.theme.DarkSurface
 import com.UIN.Tool.ui.theme.DarkSurfaceVariant
@@ -73,6 +94,7 @@ import com.UIN.Tool.view.TerminalView
 import com.UIN.Tool.view.TerminalViewClient
 import java.io.File
 import com.UIN.Tool.utils.AppToast
+import com.UIN.Tool.utils.UIConfig
 
 class SimpleTerminalActivity : AppCompatActivity() {
 
@@ -80,7 +102,13 @@ class SimpleTerminalActivity : AppCompatActivity() {
     private var terminalView: TerminalView? = null
     private var drawerLayout: DrawerLayout? = null
     private var statusText: TextView? = null
-    private var extraKeysContainer: LinearLayout? = null
+    private var extraKeysContainer: SwipeRevealLayout? = null
+    private var terminalInputRow: LinearLayout? = null
+    private var terminalInputField: EditText? = null
+    private var terminalInputSend: TextView? = null
+    private var terminalInputHide: TextView? = null
+    private var lastInputSendAt = 0L
+    private var suppressInputWatcher = false
     private var dialogHost: ComposeView? = null
 
     private val sessions = mutableListOf<TerminalSession>()
@@ -97,15 +125,36 @@ class SimpleTerminalActivity : AppCompatActivity() {
     // 后面的名字全部错位到别的会话 → 改用会话唯一句柄 mHandle
     private val sessionNames = mutableMapOf<String, String>()
 
-    // ==================== Theme Colors (Dark) ====================
-    private val colorBackground = DarkBackground
-    private val colorSurface = DarkSurface
-    private val colorSurfaceVariant = DarkSurfaceVariant
-    private val colorTextPrimary = DarkTextPrimary
-    private val colorTextSecondary = DarkTextSecondary
-    private val colorPrimary = DarkPrimaryGray
-    private val colorOutline = DarkOutline
-    private val colorActive = DarkPrimaryGray
+    // ==================== Theme Colors ====================
+    // j.txt 第 1 条：终端画布也跟随 App 背景，文字 / 光标同步换成主题前景色，
+    // 不再固定深色。工具栏、侧边栏、按键条继续用同一套主题配色。
+    private var colorBackground = DarkBackground.toArgb()
+    private var colorSurface = DarkSurface.toArgb()
+    private var colorSurfaceVariant = DarkSurfaceVariant.toArgb()
+    private var colorTextPrimary = DarkTextPrimary.toArgb()
+    private var colorTextSecondary = DarkTextSecondary.toArgb()
+    private var colorPrimary = DarkPrimaryGray.toArgb()
+    private var colorOutline = DarkOutline.toArgb()
+    private var colorOnPrimary = Color.WHITE
+    private var isDarkTheme = true
+
+    /** 读取 UI 个性化里的当前配色；读不到就沿用深色兜底。 */
+    private fun resolveThemeColors() {
+        if (!UIConfig.isInitialized()) return
+        val dark = UIConfig.shouldUseDarkTheme()
+        isDarkTheme = dark
+        fun color(key: String, fallback: Int): Int = runCatching {
+            Color.parseColor(UIConfig.getColorStringForMode(key, dark))
+        }.getOrDefault(fallback)
+        colorBackground = color("background", colorBackground)
+        colorSurface = color("surface", colorSurface)
+        colorSurfaceVariant = color("surface_variant", colorSurfaceVariant)
+        colorTextPrimary = color("text_primary", colorTextPrimary)
+        colorTextSecondary = color("text_secondary", colorTextSecondary)
+        colorPrimary = color("primary", colorPrimary)
+        colorOutline = color("divider", colorOutline)
+        colorOnPrimary = color("text_primary_inverse", colorOnPrimary)
+    }
 
     private val terminalViewClient = object : TerminalViewClient {
         override fun onScale(scale: Float): Float {
@@ -184,8 +233,14 @@ class SimpleTerminalActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = colorBackground.toArgb()
-        window.navigationBarColor = colorBackground.toArgb()
+        resolveThemeColors()
+        applyTerminalPalette()
+        window.statusBarColor = colorBackground
+        window.navigationBarColor = colorBackground
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isDarkTheme
+            isAppearanceLightNavigationBars = !isDarkTheme
+        }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
         // 读取外部传入的命令（CUI 插件使用）
@@ -195,17 +250,88 @@ class SimpleTerminalActivity : AppCompatActivity() {
         bindViews()
         setupToolbar()
         setupExtraKeys()
+        setupTerminalInput()
         setupSidebar()
         setupDialogHost()
+        applyChrome()
 
         // 环境检查（prepareRuntime）在 startSession 内统一执行
         startNewSession()
     }
 
+    override fun onResume() {
+        super.onResume()
+        val before = themeSignature()
+        resolveThemeColors()
+        if (before != themeSignature()) {
+            // 从设置页改完深浅色或主题色再回来：外围 chrome、侧栏与终端
+            // 调色板一起换，不用退出终端页。
+            window.statusBarColor = colorBackground
+            window.navigationBarColor = colorBackground
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !isDarkTheme
+                isAppearanceLightNavigationBars = !isDarkTheme
+            }
+            applyChrome()
+            setupSidebar()
+            applyTerminalPalette()
+            updateStatus()
+        }
+    }
+
+    /** 当前主题配色 + 深浅色标记，用来判断从设置页回来时是否需要整体重刷。 */
+    private fun themeSignature(): Int = listOf(
+        colorBackground,
+        colorSurface,
+        colorSurfaceVariant,
+        colorTextPrimary,
+        colorTextSecondary,
+        colorPrimary,
+        colorOutline,
+        colorOnPrimary,
+        if (isDarkTheme) 1 else 0
+    ).hashCode()
+
     override fun onDestroy() {
         sessions.forEach { it.finishIfRunning() }
         sessions.clear()
         super.onDestroy()
+    }
+
+    /**
+     * 把 App 主题写进终端调色板：
+     * - 背景 = 当前背景色，默认前景 = 当前正文色，光标 = 主题色；
+     * - 浅色主题下再把终端自带的白色 / 亮色压暗，避免白字白底。
+     */
+    private fun applyTerminalPalette() {
+        val palette = TerminalColors.COLOR_SCHEME.mDefaultColors
+        System.arraycopy(defaultTerminalPalette, 0, palette, 0, palette.size)
+        palette[TextStyle.COLOR_INDEX_FOREGROUND] = colorTextPrimary
+        palette[TextStyle.COLOR_INDEX_BACKGROUND] = colorBackground
+        // 光标块要和正文一样醒目；主题色在深色背景下可能偏暗，这里用正文色。
+        palette[TextStyle.COLOR_INDEX_CURSOR] = colorTextPrimary
+        if (!isDarkTheme) {
+            for (i in 0 until 16) {
+                val c = palette[i]
+                if (TerminalColors.getPerceivedBrightnessOfColor(c) > 150) {
+                    palette[i] = darkenForLightBackground(c)
+                }
+            }
+            palette[TextStyle.COLOR_INDEX_FOREGROUND] = colorTextPrimary
+        }
+        // 已经存在的会话持有自己的调色板副本，需要重置一次才会看到新颜色。
+        sessions.forEach { it.emulator?.mColors?.reset() }
+        terminalView?.invalidate()
+    }
+
+    private fun darkenForLightBackground(color: Int): Int {
+        val factor = 0.55f
+        return Color.argb(
+            Color.alpha(color),
+            (Color.red(color) * factor).toInt().coerceIn(0, 255),
+            (Color.green(color) * factor).toInt().coerceIn(0, 255),
+            (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+        )
     }
 
     private fun prepareRuntime(): Boolean {
@@ -226,9 +352,17 @@ class SimpleTerminalActivity : AppCompatActivity() {
         drawerLayout = findViewById(R.id.terminal_drawer)
         statusText = findViewById(R.id.terminal_status_text)
         extraKeysContainer = findViewById(R.id.extra_keys_container)
+        terminalInputRow = findViewById(R.id.terminal_input_row)
+        terminalInputField = findViewById(R.id.terminal_input_field)
+        terminalInputSend = findViewById(R.id.terminal_input_send)
+        terminalInputHide = findViewById(R.id.terminal_input_hide)
+        extraKeysContainer?.apply {
+            onSwipeLeft = { showTerminalInput() }
+            onSwipeRight = { hideTerminalInput() }
+        }
 
         terminalView?.apply {
-            setBackgroundColor(colorBackground.toArgb())
+            setBackgroundColor(colorBackground)
             setTextSize(textSizePx)
             // D-22：常亮改为「有活动会话才常亮」，全会话退出/挂掉后不再耗电
             keepScreenOn = sessions.any { it.isRunning }
@@ -237,6 +371,20 @@ class SimpleTerminalActivity : AppCompatActivity() {
             setTerminalViewClient(terminalViewClient)
         }
         updateStatus()
+    }
+
+    /** 工具栏 / 侧边栏 / 按键条统一成当前主题。 */
+    private fun applyChrome() {
+        drawerLayout?.setBackgroundColor(colorBackground)
+        findViewById<View>(R.id.terminal_main)?.setBackgroundColor(colorBackground)
+        terminalView?.setBackgroundColor(colorBackground)
+        findViewById<View>(R.id.terminal_toolbar)?.setBackgroundColor(colorSurface)
+        extraKeysContainer?.setBackgroundColor(colorSurface)
+        // 侧栏圆角与配色由 Compose 内部绘制，View 层保持透明。
+        findViewById<View>(R.id.terminal_sidebar)?.setBackgroundColor(Color.TRANSPARENT)
+        statusText?.setTextColor(colorTextSecondary)
+        (findViewById<TextView>(R.id.terminal_close_button))?.setTextColor(colorPrimary)
+        applyTerminalInputChrome()
     }
 
     private fun setupToolbar() {
@@ -264,7 +412,6 @@ class SimpleTerminalActivity : AppCompatActivity() {
     private var renamePosition by mutableStateOf(0)
     private var renameHandle by mutableStateOf<String?>(null)
     private var renameText by mutableStateOf("")
-    private var renameEditText: android.widget.EditText? = null
 
     @Composable
     private fun TerminalDialogHost() {
@@ -282,65 +429,11 @@ class SimpleTerminalActivity : AppCompatActivity() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        val textColor = MaterialTheme.colorScheme.onSurface
-                        val hintColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        val bgColor = MaterialTheme.colorScheme.surfaceVariant
-                        val primaryColor = MaterialTheme.colorScheme.primary
-                        val outlineColor = MaterialTheme.colorScheme.outline
-                        val radius = AppDimens.radiusMedium
-                        androidx.compose.ui.viewinterop.AndroidView(
-                            factory = { ctx ->
-                                android.widget.EditText(ctx).apply {
-                                    renameEditText = this
-                                    setText(renameText)
-                                    setSelectAllOnFocus(true)
-                                    isSingleLine = true
-                                    hint = Str.get(R.string.terminal_rename_session)
-                                    setTextColor(textColor.toArgb())
-                                    setHintTextColor(hintColor.toArgb())
-                                    background = android.graphics.drawable.GradientDrawable().apply {
-                                        setColor(bgColor.toArgb())
-                                        cornerRadius = radius.value * ctx.resources.displayMetrics.density
-                                        setStroke((1.5f * ctx.resources.displayMetrics.density).toInt(), outlineColor.toArgb())
-                                    }
-                                    setPadding(
-                                        (16 * ctx.resources.displayMetrics.density).toInt(),
-                                        (12 * ctx.resources.displayMetrics.density).toInt(),
-                                        (16 * ctx.resources.displayMetrics.density).toInt(),
-                                        (12 * ctx.resources.displayMetrics.density).toInt()
-                                    )
-                                    addTextChangedListener(object : android.text.TextWatcher {
-                                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                                            renameText = s?.toString() ?: ""
-                                        }
-                                        override fun afterTextChanged(s: android.text.Editable?) {}
-                                    })
-                                    setOnFocusChangeListener { _, hasFocus ->
-                                        if (hasFocus) {
-                                            background = android.graphics.drawable.GradientDrawable().apply {
-                                                setColor(bgColor.toArgb())
-                                                cornerRadius = radius.value * ctx.resources.displayMetrics.density
-                                                setStroke((1.5f * ctx.resources.displayMetrics.density).toInt(), primaryColor.toArgb())
-                                            }
-                                            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-                                            imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
-                                        } else {
-                                            background = android.graphics.drawable.GradientDrawable().apply {
-                                                setColor(bgColor.toArgb())
-                                                cornerRadius = radius.value * ctx.resources.displayMetrics.density
-                                                setStroke((1.5f * ctx.resources.displayMetrics.density).toInt(), outlineColor.toArgb())
-                                            }
-                                        }
-                                    }
-                                    post {
-                                        requestFocus()
-                                        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-                                        imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                        UnifiedTextField(
+                            value = renameText,
+                            onValueChange = { renameText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = Str.get(R.string.terminal_rename_session)
                         )
                     }
                 },
@@ -348,13 +441,12 @@ class SimpleTerminalActivity : AppCompatActivity() {
                     UnifiedButton(
                         text = Str.get(R.string.ok_2),
                         onClick = {
-                            val newName = renameEditText?.text?.toString()?.trim() ?: renameText
+                            val newName = renameText.trim()
                             if (newName.isNotEmpty()) {
                                 renameHandle?.let { sessionNames[it] = newName }
                                 updateSessionList()
                                 updateStatus()
                             }
-                            renameEditText = null
                             showRenameDialog = false
                         },
                         modifier = Modifier.weight(1f)
@@ -373,49 +465,132 @@ class SimpleTerminalActivity : AppCompatActivity() {
     }
 
     private fun setupSidebar() {
-        findViewById<TextView>(R.id.new_session_button)?.setOnClickListener {
-            startNewSession()
-            drawerLayout?.closeDrawers()
+        findViewById<ComposeView>(R.id.terminal_sidebar)?.setContent {
+            UINToolTheme(fillBackground = false, syncWindowBars = false) {
+                TerminalSidebar()
+            }
         }
+    }
+
+    private data class SidebarSession(
+        val handle: String,
+        val title: String,
+        val index: Int,
+        val selected: Boolean
+    )
+
+    private val sessionItems = mutableStateListOf<SidebarSession>()
+
+    @Composable
+    private fun TerminalSidebar() {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                // 右侧圆角贴着终端主界面，抽屉占满整个内容高度。
+                .background(
+                    MaterialTheme.colorScheme.surface,
+                    RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)
+                )
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = Str.get(R.string.terminal_sessions),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.Add,
+                    onClick = {
+                        startNewSession()
+                        drawerLayout?.closeDrawers()
+                    },
+                    contentDescription = Str.get(R.string.terminal_new_session),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(sessionItems, key = { it.handle }) { item ->
+                    UnifiedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            switchSession(item.index)
+                            drawerLayout?.closeDrawers()
+                        },
+                        onLongClick = { openRename(item.index, item.handle, item.title) },
+                        containerColor = if (item.selected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        } else null,
+                        // 会话行只放一行标题 + 关闭键，收紧内边距后高度明显更矮。
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (item.selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            UnifiedIconButton(
+                                icon = Icons.Default.Close,
+                                onClick = { closeSession(item.index) },
+                                contentDescription = Str.get(R.string.close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconSize = 16.dp,
+                                modifier = Modifier.requiredSize(32.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            UnifiedButton(
+                text = Str.get(R.string.terminal_new_session),
+                onClick = {
+                    startNewSession()
+                    drawerLayout?.closeDrawers()
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    private fun openRename(index: Int, handle: String, title: String) {
+        renamePosition = index
+        renameHandle = handle
+        renameText = sessionNames[handle] ?: title
+        showRenameDialog = true
     }
 
     private fun updateSessionList() {
-        val recyclerView = findViewById<RecyclerView>(R.id.session_list) ?: return
-        recyclerView.layoutManager = LinearLayoutManager(this)
-        recyclerView.adapter = object : RecyclerView.Adapter<SessionViewHolder>() {
-            override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): SessionViewHolder {
-                val view = layoutInflater.inflate(R.layout.terminal_session_item, parent, false)
-                return SessionViewHolder(view)
-            }
-            override fun onBindViewHolder(holder: SessionViewHolder, position: Int) {
-                val session = sessions[position]
-                val displayName = sessionNames[session.mHandle]
-                    ?: getString(R.string.terminal_session_number, position + 1)
-                holder.nameText.text = displayName
-                holder.nameText.setTextColor(if (position == currentSessionIndex) colorPrimary.toArgb() else colorTextPrimary.toArgb())
-                holder.itemView.setOnClickListener {
-                    switchSession(position)
-                    drawerLayout?.closeDrawers()
-                }
-                holder.itemView.setOnLongClickListener {
-                    renamePosition = position
-                    renameHandle = session.mHandle
-                    renameText = sessionNames[session.mHandle]
-                        ?: getString(R.string.terminal_session_number, position + 1)
-                    showRenameDialog = true
-                    true
-                }
-                holder.closeButton.setOnClickListener {
-                    closeSession(position)
-                }
-            }
-            override fun getItemCount() = sessions.size
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            // 会话标题 / 退出回调来自读线程，Compose 状态与 UI 统一回主线程改。
+            runOnUiThread { updateSessionList() }
+            return
         }
-    }
-
-    private class SessionViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-        val nameText: TextView = view.findViewById(R.id.session_name)
-        val closeButton: TextView = view.findViewById(R.id.session_close)
+        sessionItems.clear()
+        sessions.forEachIndexed { index, session ->
+            val displayName = sessionNames[session.mHandle]
+                ?: getString(R.string.terminal_session_number, index + 1)
+            sessionItems.add(
+                SidebarSession(
+                    handle = session.mHandle,
+                    title = displayName,
+                    index = index,
+                    selected = index == currentSessionIndex
+                )
+            )
+        }
     }
 
     /** 会话启动前的阻塞计算结果（D-02：必须在 IO 线程构建） */
@@ -489,6 +664,7 @@ class SimpleTerminalActivity : AppCompatActivity() {
         sessions.add(session)
         currentSessionIndex = sessions.size - 1
         currentSession = session
+        clearTerminalInputDraft()
 
         terminalView?.attachSession(session)
         terminalView?.onScreenUpdated()
@@ -503,6 +679,7 @@ class SimpleTerminalActivity : AppCompatActivity() {
         if (index < 0 || index >= sessions.size) return
         currentSessionIndex = index
         currentSession = sessions[index]
+        clearTerminalInputDraft()
         terminalView?.attachSession(sessions[index])
         terminalView?.onScreenUpdated()
         terminalView?.requestFocus()
@@ -566,6 +743,142 @@ class SimpleTerminalActivity : AppCompatActivity() {
         container.addView(createKeyRow(row2))
     }
 
+    /**
+     * 底部按键条向左滑动后显示的命令输入框。
+     *
+     * 使用系统普通键盘，长命令自动换行、最多显示 5 行（再多就内部滚动）。
+     * 按回车把内容送到当前会话（内部换行统一成 \r，结尾补一个 \r），
+     * 输入框保留焦点和键盘，方便连续输入多条命令。
+     */
+    private fun setupTerminalInput() {
+        val field = terminalInputField ?: return
+        // 多行显示但不接受「回车换行」：回车始终是发送，多行只用于长命令折行。
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        field.imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        field.maxLines = 5
+        field.minLines = 1
+        field.setHint(R.string.terminal_input_hint)
+        // 有些输入法把回车当换行提交（尤其多行输入框），这里兜底按发送处理。
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (suppressInputWatcher) return
+                val text = s?.toString().orEmpty()
+                if (text.indexOf('\n') < 0 && text.indexOf('\r') < 0) return
+                sendTerminalInput()
+            }
+        })
+        field.setOnEditorActionListener { _, actionId, event ->
+            val enterPressed = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER
+            if (actionId == EditorInfo.IME_ACTION_SEND ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                enterPressed
+            ) {
+                sendTerminalInput()
+                true
+            } else {
+                false
+            }
+        }
+        field.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_ENTER) {
+                if (event.action == KeyEvent.ACTION_DOWN) sendTerminalInput()
+                true
+            } else {
+                false
+            }
+        }
+        terminalInputSend?.setOnClickListener { sendTerminalInput() }
+        terminalInputHide?.setOnClickListener { hideTerminalInput() }
+        applyTerminalInputChrome()
+    }
+
+    private fun applyTerminalInputChrome() {
+        terminalInputRow?.setBackgroundColor(colorSurface)
+        terminalInputField?.apply {
+            setTextColor(colorTextPrimary)
+            setHintTextColor(colorTextSecondary)
+            background = keyBackground(false, 8)
+        }
+        terminalInputSend?.apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(colorPrimary)
+            background = keyBackground(false, 8)
+        }
+        terminalInputHide?.apply {
+            setTextColor(colorTextSecondary)
+            background = keyBackground(false, 8)
+        }
+    }
+
+    private fun showTerminalInput() {
+        val row = terminalInputRow ?: return
+        val field = terminalInputField ?: return
+        if (row.visibility == View.VISIBLE) {
+            field.requestFocus()
+            return
+        }
+        row.animate().cancel()
+        row.visibility = View.VISIBLE
+        row.alpha = 0f
+        row.translationY = dp(8).toFloat()
+        row.animate().alpha(1f).translationY(0f).setDuration(160L).start()
+        field.requestFocus()
+        field.post {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun hideTerminalInput() {
+        val row = terminalInputRow ?: return
+        if (row.visibility != View.VISIBLE) return
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(terminalInputField?.windowToken, 0)
+        row.animate().cancel()
+        row.animate().alpha(0f).translationY(dp(8).toFloat()).setDuration(120L)
+            .withEndAction {
+                row.visibility = View.GONE
+                row.alpha = 1f
+                row.translationY = 0f
+                terminalInputField?.clearFocus()
+                terminalView?.requestFocus()
+            }
+            .start()
+    }
+
+    private fun sendTerminalInput() {
+        val session = currentSession ?: return
+        // 硬件回车与 IME 的发送动作可能同时回调，短暂去重避免发两遍。
+        val now = SystemClock.uptimeMillis()
+        if (now - lastInputSendAt < 120L) return
+        lastInputSendAt = now
+        val field = terminalInputField ?: return
+        val raw = field.text?.toString().orEmpty()
+        // 去掉结尾换行，避免「回车发送」时多送一条空命令；中间换行按多条命令发送。
+        val normalized = raw.replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .trimEnd('\n')
+        session.write(normalized.replace('\n', '\r') + "\r")
+        suppressInputWatcher = true
+        try {
+            field.setText("")
+        } finally {
+            suppressInputWatcher = false
+        }
+        field.requestFocus()
+    }
+
+    private fun clearTerminalInputDraft() {
+        suppressInputWatcher = true
+        try {
+            terminalInputField?.setText("")
+        } finally {
+            suppressInputWatcher = false
+        }
+    }
+
     private fun createKeyRow(keys: List<ExtraKeyDef>): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
@@ -623,6 +936,10 @@ class SimpleTerminalActivity : AppCompatActivity() {
     }
 
     private fun updateStatus() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread { updateStatus() }
+            return
+        }
         val name = currentSession?.mHandle?.let { sessionNames[it] }
             ?: getString(R.string.terminal_session_number, currentSessionIndex + 1)
         val s = currentSession
@@ -639,17 +956,17 @@ class SimpleTerminalActivity : AppCompatActivity() {
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(colorBackground.toArgb())
+            setBackgroundColor(colorBackground)
             setPadding(dp(24), dp(24), dp(24), dp(24))
             addView(TextView(this@SimpleTerminalActivity).apply {
                 text = message
-                setTextColor(colorTextPrimary.toArgb())
+                setTextColor(colorTextPrimary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 this@apply.gravity = Gravity.CENTER
             })
             addView(TextView(this@SimpleTerminalActivity).apply {
                 text = getString(R.string.terminal_close)
-                setTextColor(colorPrimary.toArgb())
+                setTextColor(colorPrimary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 this@apply.gravity = Gravity.CENTER
                 setPadding(0, dp(20), 0, 0)
@@ -660,6 +977,7 @@ class SimpleTerminalActivity : AppCompatActivity() {
 
     private fun styleToolbarButton(button: TextView, onClick: () -> Unit) {
         button.typeface = Typeface.DEFAULT_BOLD
+        button.setTextColor(colorPrimary)
         button.gravity = Gravity.CENTER
         button.background = keyBackground(false, 8)
         button.isClickable = true
@@ -669,7 +987,7 @@ class SimpleTerminalActivity : AppCompatActivity() {
 
     private fun keyButton(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
         this.text = text
-        setTextColor(colorTextPrimary.toArgb())
+        setTextColor(colorTextPrimary)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = Typeface.MONOSPACE
         gravity = Gravity.CENTER
@@ -683,8 +1001,9 @@ class SimpleTerminalActivity : AppCompatActivity() {
 
     private fun keyBackground(active: Boolean, radiusDp: Int): android.graphics.drawable.Drawable {
         val shape = GradientDrawable().apply {
-            setColor(if (active) colorActive.toArgb() else colorSurface.toArgb())
+            setColor(if (active) colorPrimary else colorSurfaceVariant)
             cornerRadius = dp(radiusDp).toFloat()
+            if (!active) setStroke(dp(1).coerceAtLeast(1), colorOutline)
         }
         val rippleColor = android.graphics.Color.argb(64, 0x8B, 0x94, 0x9E)
         return android.graphics.drawable.RippleDrawable(
@@ -695,8 +1014,14 @@ class SimpleTerminalActivity : AppCompatActivity() {
     }
 
     private fun updateModifierButtons() {
-        ctrlButton?.background = keyBackground(ctrlPressed, 4)
-        altButton?.background = keyBackground(altPressed, 4)
+        ctrlButton?.let {
+            it.background = keyBackground(ctrlPressed, 4)
+            it.setTextColor(if (ctrlPressed) colorOnPrimary else colorTextPrimary)
+        }
+        altButton?.let {
+            it.background = keyBackground(altPressed, 4)
+            it.setTextColor(if (altPressed) colorOnPrimary else colorTextPrimary)
+        }
     }
 
     private fun dp(value: Int): Int = TypedValue.applyDimension(
@@ -713,6 +1038,9 @@ class SimpleTerminalActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "SimpleTerminalActivity"
         private const val EXTRA_COMMAND = "command"
+
+        /** 进程内第一次加载时保存终端原始调色板，之后每次按主题重算。 */
+        private val defaultTerminalPalette = TerminalColors.COLOR_SCHEME.mDefaultColors.copyOf()
 
         fun start(context: Context, command: String? = null) {
             val intent = Intent(context, SimpleTerminalActivity::class.java)

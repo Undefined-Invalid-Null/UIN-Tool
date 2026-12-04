@@ -1063,7 +1063,8 @@ fun FileListPane(
             // 让出 6dp 给滚动条会把本就紧张的文件名挤得更窄。
             FastScrollBar(
                 state = listState,
-                modifier = Modifier.align(Alignment.CenterEnd)
+                modifier = Modifier.align(Alignment.CenterEnd),
+                minItems = SCROLLBAR_MIN_ITEMS
             )
             }   // ← 淡入 Box 收口（与上方 Box( 对齐）
         }
@@ -1072,6 +1073,14 @@ fun FileListPane(
 
 /** 滑块最小高度。再短就按不中了 —— 十万项的目录里按比例算出来只有几个像素。 */
 private val MIN_THUMB = 40.dp
+
+/**
+ * q.txt 第 2 条：文件列表的快速滚动条只在条目足够多时显示。
+ *
+ * 十几个文件时滑条几乎占满整条轨道，既挡右侧文件名又容易被误触；
+ * 50 条是用户给的阈值，少于这个数就只保留列表自身滚动。
+ */
+private const val SCROLLBAR_MIN_ITEMS = 50
 
 /**
  * 滑块（**视觉**）宽度。i.txt 第 11 条：6dp → 8dp —— 双栏每栏只有约 180dp，
@@ -1150,7 +1159,12 @@ fun FastScrollBar(
      * 搜索结果、文本对比这两处没有横滑手势，滑条却只是画上去的（h.txt 第 12、13 条
      * 「滑动条拉不动」），由这里补上。
      */
-    interactive: Boolean = false
+    interactive: Boolean = false,
+    /**
+     * 少于这个条目数就不画。0 表示只按「能否滚动」判断（搜索结果/对比页沿用原行为）。
+     * 文件列表传 [SCROLLBAR_MIN_ITEMS]。
+     */
+    minItems: Int = 0
 ) {
     val density = LocalDensity.current
     val minThumbPx = with(density) { MIN_THUMB.toPx() }
@@ -1158,12 +1172,14 @@ fun FastScrollBar(
     // i.txt 第 11 条：几何量收进 derivedStateOf —— 原先每次滚动都会让整根滚动条重组，
     // 大目录快速拖动时这一根条本身就成了负担。现在只有「跨行 / 视口变化」才触发重组，
     // 同一行内的像素级滚动不再重画它。
-    val geometry by remember(state) {
+    val geometry by remember(state, minItems) {
         derivedStateOf {
             val layout = state.layoutInfo
             val visibleItems = layout.visibleItemsInfo
             val total = layout.totalItemsCount
             val viewportPx = (layout.viewportEndOffset - layout.viewportStartOffset).toFloat()
+            // q.txt 第 2 条：条目不够多时连几何都不算，滑条不出现。
+            if (minItems > 0 && total < minItems) return@derivedStateOf null
             val firstIndex = visibleItems.firstOrNull()?.index ?: 0
             val lastIndex = visibleItems.lastOrNull()?.index ?: 0
             // LazyColumn 的可见下标是连续的，末减首加一就是可见项数

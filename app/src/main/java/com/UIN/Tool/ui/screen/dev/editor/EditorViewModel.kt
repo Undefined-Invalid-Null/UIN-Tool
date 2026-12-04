@@ -13,8 +13,10 @@ import com.UIN.Tool.ui.screen.files.ZipWrite
 import com.UIN.Tool.utils.AppLog
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.AxmlDecoder
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -64,6 +66,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
          * 预览只服务可见范围，滚动很久也不会把内存撑到几十万条。
          */
         private const val WHOLE_PREVIEW_CACHE_MAX = 4000
+
+        /**
+         * M-3：退出时的最终快照放到进程级 IO 作用域写完，不再在 onCleared()
+         * 里 runBlocking 等 1.5s。主线程不会被最后一次落盘卡住。
+         */
+        private val finalSaveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
     // ==================== 标签页 ====================
@@ -2965,26 +2973,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      */
     override fun onCleared() {
         super.onCleared()
-        runCatching {
+        // M-3：快照仍在主线程构造（要读编辑器状态），写盘交给 IO 作用域，
+        // 不在 onCleared() 里 runBlocking 等 1.5s。
+        val snap = runCatching {
             // 批次62 二改：开关关着 = 关闭期间的这份退出快照不许写。
             if (!sessionPersistAllowed()) return
             // refreshEditor=false：编辑器视图可能已随 Activity 拆除，跳过回灌（最后一拍
             // 输入由 1.2s 防抖快照覆盖，这里只兜已回灌过的内容）。
-            val snap = buildSessionSnapshot(refreshEditor = false) ?: return
-            runBlocking {
-                withTimeoutOrNull(1500) {
-                    withContext(Dispatchers.IO) {
-                        synchronized(sessionWriteLock) {
-                            if (!sessionPersistAllowed()) return@synchronized
-                            if (snap.seq > lastWrittenSeq) {
-                                lastWrittenSeq = snap.seq
-                                sessionStore.save(snap.entries, snap.drafts, snap.overlays)
-                            }
-                        }
+            buildSessionSnapshot(refreshEditor = false)
+        }.onFailure { AppLog.w(TAG, "session final snapshot failed: $it") }.getOrNull() ?: return
+        finalSaveScope.launch {
+            runCatching {
+                synchronized(sessionWriteLock) {
+                    if (!sessionPersistAllowed()) return@synchronized
+                    if (snap.seq > lastWrittenSeq) {
+                        lastWrittenSeq = snap.seq
+                        sessionStore.save(snap.entries, snap.drafts, snap.overlays)
                     }
                 }
-            }
-        }.onFailure { AppLog.w(TAG, "session final save failed: $it") }
+            }.onFailure { AppLog.w(TAG, "session final save failed: $it") }
+        }
     }
 
     /**

@@ -8,6 +8,7 @@
 
     <!-- 主终端区域 -->
     <LinearLayout
+        android:id="@+id/terminal_main"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
@@ -19,7 +20,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:background="@color/terminal_toolbar"
+            android:background="@android:color/transparent"
             android:paddingHorizontal="8dp"
             android:paddingVertical="4dp"
             android:gravity="center_vertical">
@@ -57,52 +58,78 @@
             android:focusable="true"
             android:focusableInTouchMode="true" />
 
-        <!-- 底部额外按键 -->
+        <!-- 命令输入框：在底部按键条上向左滑动展开，回车发送到当前会话 -->
         <LinearLayout
+            android:id="@+id/terminal_input_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:visibility="gone"
+            android:background="@android:color/transparent"
+            android:paddingHorizontal="6dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="4dp">
+
+            <EditText
+                android:id="@+id/terminal_input_field"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:minHeight="38dp"
+                android:maxLines="5"
+                android:minLines="1"
+                android:gravity="top|start"
+                android:scrollbars="vertical"
+                android:inputType="textMultiLine"
+                android:imeOptions="actionSend|flagNoExtractUi"
+                android:importantForAutofill="no"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="7dp"
+                android:textColor="@color/terminal_text_bright"
+                android:textColorHint="@color/terminal_text_muted"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/terminal_input_send"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:text="@string/terminal_input_send"
+                android:textColor="@color/terminal_text_bright"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:gravity="center"
+                android:layout_marginStart="6dp"
+                android:paddingHorizontal="10dp" />
+
+            <TextView
+                android:id="@+id/terminal_input_hide"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:text="&#215;"
+                android:textColor="@color/terminal_text_muted"
+                android:textSize="16sp"
+                android:gravity="center"
+                android:layout_marginStart="6dp"
+                android:contentDescription="@string/terminal_input_hide" />
+        </LinearLayout>
+
+        <!-- 底部额外按键；向左滑展开输入框，向右滑收起 -->
+        <com.UIN.Tool.terminal.SwipeRevealLayout
             android:id="@+id/extra_keys_container"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:background="@color/terminal_keys"
+            android:background="@android:color/transparent"
             android:paddingHorizontal="6dp"
             android:paddingVertical="4dp" />
     </LinearLayout>
 
-    <!-- 侧边栏：会话列表 -->
-    <LinearLayout
+    <!-- 侧边栏：会话列表（Compose 统一组件，见 SimpleTerminalActivity.TerminalSidebar） -->
+    <androidx.compose.ui.platform.ComposeView
         android:id="@+id/terminal_sidebar"
         android:layout_width="280dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:orientation="vertical"
-        android:background="@color/terminal_sidebar"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="16dp">
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/terminal_sessions"
-            android:textColor="@color/terminal_text_bright"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:paddingBottom="12dp" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/session_list"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1" />
-
-        <TextView
-            android:id="@+id/new_session_button"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:text="@string/terminal_new_session"
-            android:textColor="@color/terminal_accent"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:gravity="center"
-            android:layout_marginTop="8dp" />
-    </LinearLayout>
+        android:background="@android:color/transparent" />
 </androidx.drawerlayout.widget.DrawerLayout>

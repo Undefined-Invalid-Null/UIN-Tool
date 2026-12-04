@@ -27,17 +27,12 @@ object StyleManager {
     /**
      * 切换风格系统。
      *
-     * w.txt 第 5 条（用户）：两个风格系统的配置必须**在最底层**就分开 —— 以前
-     * 深浅色一换、风格一切，渐变就会从一套跑到另一套。根因有两处，这里一并修掉：
+     * 配色、形状、字体等按风格各自保存；**渐变是全局设置**，只跟浅色 / 深色模式
+     * 有关，切风格时由 [UIConfig.carryGlobalSections] 整体带过去，不会被新风格的
+     * 预设覆盖。这样从默认风格切到新拟态、再切深色，渐变的深色槽仍然是深色值。
      *
-     *  1. 切出时只靠 UIConfig 里那份全局 config 落盘，界面里还没点「保存」的编辑会丢；
-     *     这里先把 [currentConfig] 整份写回旧风格自己的槽位（含两个模式的渐变槽）。
-     *  2. 目标风格没有历史配置时，旧实现让 UIConfig 沿用「上一个风格」的整份配置，
-     *     等于把旧风格的渐变复制进新风格。现在改成用该风格自己的预设铺底
-     *     （[UIConfig.seedStyleConfig]，两个模式槽都写它自己的值）。
-     *
-     * 切入后一律从该风格自己的配置重新读状态，不再用内存缓存返回 —— 缓存里只有
-     * 一组渐变槽，深浅模式一变就不知道它属于哪个模式，正是「渐变串风格」的来源。
+     * 切出时先把 [currentConfig] 整份写回旧风格自己的槽位，避免界面里还没点
+     * 「保存」的编辑丢失；切入后从该风格自己的配置重新读状态，不用内存缓存返回。
      * 缓存仍保留（切出时写入），供 [hasCustomization] 之类的判断使用。
      */
     fun switchStyle(currentConfig: ConfigState, newStyleName: String): ConfigState {
@@ -73,8 +68,7 @@ object StyleManager {
                 buildUiConfigJson(
                     defaults,
                     JSONObject(),
-                    ui.shouldUseDarkTheme(),
-                    seedGradientBothModes = true
+                    ui.shouldUseDarkTheme()
                 )
             )
         }
@@ -96,10 +90,10 @@ object StyleManager {
     }
 
     /**
-     * 把某个风格重置为它**自己的**预设（全局的语言 / 深浅模式保持不变）。
+     * 把某个风格重置为它**自己的**预设（全局的语言 / 深浅模式 / 渐变保持不变）。
      *
-     * w.txt 第 5 条：重置必须按风格各自铺底 —— 以前重置后新拟态会拿到默认风格的
-     * 出厂配置（颜色与渐变全串味），因为 UIConfig 里那份全局 config 被整体覆盖了。
+     * 重置只铺该风格的配色与形状；渐变属于全局设置，由 [UIConfig.seedStyleConfig]
+     * 从当前配置原样带入，不会被预设里的单模式渐变覆盖。
      */
     fun resetStyle(styleName: String): ConfigState {
         styleCustomizations.remove(styleName)
@@ -114,8 +108,7 @@ object StyleManager {
             buildUiConfigJson(
                 defaults,
                 JSONObject(),
-                ui.shouldUseDarkTheme(),
-                seedGradientBothModes = true
+                ui.shouldUseDarkTheme()
             )
         )
         return loadConfigFromUIConfig().copy(

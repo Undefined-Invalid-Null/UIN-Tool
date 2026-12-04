@@ -54,6 +54,7 @@ import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.Str
 import java.io.File
+import java.security.SecureRandom
 
 /**
  * 远程管理页：FTP 与 HTTP 两个服务端的开关、地址、配置与连接日志。
@@ -109,8 +110,16 @@ fun RemoteManageScreen(onBack: () -> Unit) {
     // 局域网地址只在进页面时取一次 —— 它来自网卡枚举，跟着重组反复算纯属浪费
     val ip = remember { lanIpv4() }
 
-    /** 共享目录：留空就跟随文件页当前的根。 */
-    fun resolvedRoot(): File = File(root.trim().ifEmpty { FilePrefs.rootPath() })
+    /** 共享目录：留空使用收窄后的 `UIN_Tool/share`，避免默认把整个内部存储暴露到局域网。 */
+    fun resolvedRoot(): File {
+        // S-2：未设置时使用收窄后的 share/，并确保目录存在。
+        // canonical 化后再返回：`/storage/emulated/0/../../..` 这类路径只有
+        // 规范化后才能被下面的「拒绝根目录」检查识别出来。
+        val raw = File(root.trim().ifEmpty { FilePrefs.defaultRemoteRoot() })
+        val dir = runCatching { raw.canonicalFile }.getOrElse { raw.absoluteFile }
+        if (!dir.exists()) runCatching { dir.mkdirs() }
+        return dir
+    }
 
     fun copyAddress(addr: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -138,6 +147,28 @@ fun RemoteManageScreen(onBack: () -> Unit) {
         return if (port != null && port in 1..65535) port else null
     }
 
+    /**
+     * S-2：不允许弱口令把共享目录暴露给整个局域网。
+     *
+     * 只要账号或密码有一项为空就补齐：只填用户名、密码留空同样等于无口令登录。
+     * 密码为空时生成随机口令并 Toast 显示一次；补齐后写回界面与 prefs。
+     */
+    fun ensureCredentials() {
+        if (user.isNotBlank() && pass.isNotBlank()) return
+        if (user.isBlank()) user = "uin"
+        if (pass.isBlank()) {
+            val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+            val random = SecureRandom()
+            val generated = buildString {
+                repeat(12) { append(alphabet[random.nextInt(alphabet.length)]) }
+            }
+            pass = generated
+            AppToast.success(context, Str.get(R.string.remote_auto_password, generated))
+        }
+        FilePrefs.setRemoteUser(user)
+        FilePrefs.setRemotePass(pass)
+    }
+
     fun startFtp() {
         val port = validatedPort(ftpPort)
         if (port == null) {
@@ -148,7 +179,12 @@ fun RemoteManageScreen(onBack: () -> Unit) {
             AppToast.warning(context, Str.get(R.string.remote_root_missing))
             return
         }
+        if (resolvedRoot().path == "/") {
+            AppToast.warning(context, Str.get(R.string.remote_root_too_broad))
+            return
+        }
         FilePrefs.setRemoteFtpPort(port)
+        ensureCredentials()
         applyShared()
         ftp.start(port)
     }
@@ -163,7 +199,12 @@ fun RemoteManageScreen(onBack: () -> Unit) {
             AppToast.warning(context, Str.get(R.string.remote_root_missing))
             return
         }
+        if (resolvedRoot().path == "/") {
+            AppToast.warning(context, Str.get(R.string.remote_root_too_broad))
+            return
+        }
         FilePrefs.setRemoteHttpPort(port)
+        ensureCredentials()
         applyShared()
         http.start(port)
     }
@@ -197,7 +238,7 @@ fun RemoteManageScreen(onBack: () -> Unit) {
                     applyShared()
                 },
                 label = Str.get(R.string.remote_root),
-                placeholder = FilePrefs.rootPath(),
+                placeholder = FilePrefs.defaultRemoteRoot(),
                 modifier = Modifier.fillMaxWidth()
             )
             UnifiedCaptionText(
@@ -225,8 +266,15 @@ fun RemoteManageScreen(onBack: () -> Unit) {
                 showClearButton = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            if (user.isBlank() && pass.isBlank()) {
-                // 不设口令是允许的（家里局域网图个方便），但必须让用户知道代价
+            // M-8：HTTP Basic / FTP 都是明文协议，账号密码在局域网里可被嗅探。
+            // 不额外引入 TLS，但必须在界面上说清楚，避免用户在不可信网络里使用。
+            UnifiedCaptionText(
+                Str.get(R.string.remote_plaintext_warning),
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+            if (user.isBlank() || pass.isBlank()) {
+                // 不再允许「无认证启动」：这里提前说明启动时会自动生成随机密码。
                 UnifiedCaptionText(
                     Str.get(R.string.remote_no_auth_warning),
                     color = MaterialTheme.colorScheme.error,

@@ -128,10 +128,10 @@ fun ContainerManagementScreen() {
         prootReady = withContext(Dispatchers.IO) { ProotInstaller.isInstalled(context) }
     }
 
-    // F-01：口径统一 —— Debian 是**内置资源**（assets 43MB，安装不走网络），
+    // F-01：口径统一 —— Debian 是**内置资源**（assets 24MB，安装不走网络），
     // 其余发行版并未内置、离线安装必然失败，这里标注出来并禁用选择。
     val downloadableDistros = listOf(
-        DownloadableDistro("debian", "Debian (trixie)", "debian-rootfs.tar.xz", "distro_debian_desc", "43 MB", bundled = true),
+        DownloadableDistro("debian", "Debian (trixie)", "debian-rootfs.tar.xz", "distro_debian_desc", "24 MB", bundled = true),
         DownloadableDistro("alpine", "Alpine Linux", "alpine-minirootfs.tar.gz", "distro_alpine_desc", "~4 MB", bundled = false),
         DownloadableDistro("ubuntu", "Ubuntu (24.04 LTS)", "ubuntu-rootfs.tar.xz", "distro_ubuntu_desc", "~60 MB", bundled = false),
         DownloadableDistro("arch", "Arch Linux", "archlinux-rootfs.tar.xz", "distro_arch_desc", "~80 MB", bundled = false)
@@ -311,6 +311,20 @@ fun ContainerManagementScreen() {
                 UnifiedBodyText(
                     text = defaultContainer,
                     color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(AppDimens.spacingMedium))
+                UnifiedButton(
+                    text = Str.get(com.UIN.Tool.R.string.gui_desktop_title),
+                    iconRes = com.UIN.Tool.R.drawable.ic_gui_desktop,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    borderColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        com.UIN.Tool.ui.screen.gui.GuiActivity.start(
+                            context,
+                            com.UIN.Tool.gui.GuiBackendKind.BUILTIN
+                        )
+                    }
                 )
             }
         }

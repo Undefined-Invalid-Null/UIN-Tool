@@ -557,6 +557,9 @@ private fun KeystoreRoot(path: String, onExit: () -> Unit) {
     val file = remember(path) { File(path) }
     val scope = rememberCoroutineScope()
 
+    // L-2：口令在 Compose 里只能是 String（TextField 的输入模型就是 String）。
+    // 转成 CharArray 也无法保证及时清零（垃圾回收会复制字符串），
+    // 这里不做「看起来安全、实际无效」的转换，只保证不写日志、不落盘。
     var password by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

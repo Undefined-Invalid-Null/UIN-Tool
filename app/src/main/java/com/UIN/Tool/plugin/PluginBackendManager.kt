@@ -809,9 +809,15 @@ object PluginBackendManager {
                 env.remove("TMPDIR")
                 // 容器内 PATH 由 proot 的 -r rootfs 和 shell login 决定
                 env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-                // proot 临时目录（D-17：--link2symlink 已移除，不再需要 PROOT_L2S_DIR）
+                // proot 临时目录 + link2symlink 后备目录
+                // （Android 私有目录 link(2) 返回 EPERM，dpkg/安装脚本依赖 -l 仿真）
                 val prootTmpDir = java.io.File(context.cacheDir, "proot_tmp").apply { mkdirs() }
                 env["PROOT_TMP_DIR"] = prootTmpDir.absolutePath
+                val rootfs = com.UIN.Tool.proot.RootfsManager.rootfsDir(
+                    context,
+                    com.UIN.Tool.proot.RootfsManager.getDefaultContainer(context)
+                ).canonicalFile
+                env["PROOT_L2S_DIR"] = java.io.File(rootfs, ".l2s").apply { mkdirs() }.absolutePath
                 // proot 宿主侧需要的基本环境变量
                 env["HOME"] = "/root"
                 env["SHELL"] = "/bin/sh"

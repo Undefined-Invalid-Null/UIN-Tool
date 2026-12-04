@@ -389,11 +389,19 @@ object FilePrefs {
     fun setRemoteRoot(v: String) = p().edit().putString(KEY_REMOTE_ROOT, v.trim()).apply()
 
     /**
+     * S-2：远程服务的默认共享根。
+     * 不再默认把整个内部存储挂到局域网，而是收窄到工作目录下的 `share/`；
+     * 用户仍可在界面里改成任意子目录。
+     */
+    fun defaultRemoteRoot(): String = File(Constants.WORK_DIR, "share").absolutePath
+
+    /**
      * 远程账号 / 密码。
      *
      * **明文存在 SharedPreferences 里**，这是权衡后的取舍：它保护的是家里局域网里
      * 一个「顺手开一下」的共享，不是账号体系；引入加密就要多一套密钥管理，
-     * 而密钥本身同样得落在设备上，并不真的提高门槛。留空 = 不校验（UI 会明确提示）。
+     * 而密钥本身同样得落在设备上，并不真的提高门槛。两项都留空时，
+     * 启动远程服务前会自动生成随机密码，不再以无认证方式开放。
      */
     fun remoteUser(): String = p().getString(KEY_REMOTE_USER, "") ?: ""
 

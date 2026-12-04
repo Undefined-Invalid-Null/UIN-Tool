@@ -281,6 +281,13 @@ class UinApplication : Application() {
             initWorkDirectory()
             Logger.i(TAG, Str.get(R.string.work_directory_initialized))
         },
+        // q.txt 第 1 条：宿主不迁就旧插件；升级宿主后把已安装的旧示例升级到
+        // assets 里的当前版本（只动签名一致的内置示例，用户自己的插件不受影响）。
+        StartupTask("upgradeBundledSamples") {
+            kotlinx.coroutines.runBlocking {
+                PluginManager.getInstance(this@UinApplication).upgradeBundledSamplePlugins()
+            }
+        },
         StartupTask("diskCacheCleanup") {
             com.UIN.Tool.cache.DiskCache.cleanup("icons")
             Logger.i(TAG, "Disk cache cleanup completed")
@@ -352,6 +359,28 @@ class UinApplication : Application() {
     }
 
     /**
+     * H-6：60 秒内连续主线程崩溃超过 3 次就不再自动拉起。
+     * 否则更新后某个确定性启动崩溃会形成「启动→崩溃→自杀→系统再拉起」的死循环。
+     */
+    private fun crashLoopGuardAllowsRestart(): Boolean {
+        return try {
+            val prefs = getSharedPreferences("crash_guard", MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val start = prefs.getLong("window_start", 0L)
+            val freshWindow = now - start > 60_000L
+            val count = if (freshWindow) 1 else prefs.getInt("count", 0) + 1
+            // 计数必须同步落盘：紧接着就 killProcess，apply() 的异步写可能来不及。
+            prefs.edit()
+                .putLong("window_start", if (freshWindow) now else start)
+                .putInt("count", count)
+                .commit()
+            count <= 3
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /**
      * 全局未捕获异常处理：把任何线程（含原生插件后台线程）的崩溃写入日志目录，
      * 避免「闪退到桌面但日志里没有任何记录」。主线程崩溃记完**立刻自己拉回来**落到日志页
      * （用户反馈 d15-①），不再交回系统默认处理器 —— 那条路会直接终止进程并弹「应用持续停止」
@@ -367,6 +396,10 @@ class UinApplication : Application() {
                         // 用户反馈 d15-①：不要「直接闪退、下次手动打开才见日志」。
                         // 记完立刻自己拉回来 —— MainActivity 认得这个标记，起来后自动落进日志页。
                         CrashLogUtils.logExceptionAndNavigate(this, throwable, "Uncaught-${thread.name}")
+                        val allowRestart = crashLoopGuardAllowsRestart()
+                        if (!allowRestart) {
+                            CrashLogUtils.appendNote("crash loop detected (>3 in 60s); auto restart suppressed")
+                        }
                         // 先把启动请求交给 AMS 再杀进程：请求已被受理，系统会为这个 Activity
                         // 起一个新进程，旧进程此刻死掉不影响它。
                         // 静默吞错的代价我们刚吃过一次：主路径没起来却毫无痕迹，
@@ -379,7 +412,7 @@ class UinApplication : Application() {
                         //    「发生异常」，顶在最上面意味着进程死后系统恢复的也是它。
                         // 两次 startActivity 都在 killProcess **之前**发出，请求已交 AMS。
                         runCatching {
-                            startActivity(
+                            if (allowRestart) startActivity(
                                 Intent(this, com.UIN.Tool.MainActivity::class.java)
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
@@ -387,17 +420,19 @@ class UinApplication : Application() {
                             Logger.e(TAG, "auto restart (main) after crash failed", it)
                         }
                         runCatching {
-                            startActivity(
-                                Intent(this, com.UIN.Tool.ui.screen.log.LogViewerActivity::class.java)
-                                    .addFlags(
-                                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                                            Intent.FLAG_ACTIVITY_SINGLE_TOP
-                                    )
-                                    .putExtra("auto_open", true)
-                            )
-                            // Logger 的写线程来不及在 kill 前 flush，只有同步追加进崩溃报告
-                            // 才留得下来 —— 下次这份报告末尾有这行，就说明请求确实交出去了
-                            CrashLogUtils.appendNote("auto nav: log page requested (before kill)")
+                            if (allowRestart) {
+                                startActivity(
+                                    Intent(this, com.UIN.Tool.ui.screen.log.LogViewerActivity::class.java)
+                                        .addFlags(
+                                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                        )
+                                        .putExtra("auto_open", true)
+                                )
+                                // Logger 的写线程来不及在 kill 前 flush，只有同步追加进崩溃报告
+                                // 才留得下来 —— 下次这份报告末尾有这行，就说明请求确实交出去了
+                                CrashLogUtils.appendNote("auto nav: log page requested (before kill)")
+                            }
                         }.onFailure {
                             Logger.e(TAG, "auto restart (log page) after crash failed", it)
                             CrashLogUtils.appendNote(
@@ -407,7 +442,7 @@ class UinApplication : Application() {
                         // 进程随即便会被死，上面那次 startActivity 有可能被系统丢掉。
                         // AlarmManager 持有的 PendingIntent **不随本进程死** —— 交给它
                         // 到点复查标记再补拉一次（日志页若已开、标记已清，它就自动变哑）。
-                        runCatching { CrashLogUtils.scheduleLogPageFallback(this) }
+                        if (allowRestart) runCatching { CrashLogUtils.scheduleLogPageFallback(this) }
                         // 不再交回 previous：它会立刻终止进程并弹「应用持续停止」系统框 ——
                         // 那正是用户看到的闪退。这里自己收尾。
                         android.os.Process.killProcess(android.os.Process.myPid())

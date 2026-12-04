@@ -37,8 +37,16 @@ import android.webkit.JavascriptInterface
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.UIN.Tool.domain.model.PluginInfo
+import com.UIN.Tool.gui.GuiBackendKind
+import com.UIN.Tool.gui.GuiLaunchRequest
+import com.UIN.Tool.gui.GuiMode
+import com.UIN.Tool.gui.GuiScripts
+import com.UIN.Tool.gui.GuiSessionManager
+import com.UIN.Tool.gui.GuiSessionState
 import com.UIN.Tool.log.Logger
+import com.UIN.Tool.ui.screen.gui.GuiActivity
 import com.UIN.Tool.constants.AppConstants as Constants
+import kotlinx.coroutines.runBlocking
 import com.UIN.Tool.utils.PermissionUtils
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -226,6 +234,11 @@ class PluginJSInterface(
             "pickFiles" -> pickFiles(params)
             "pickDirectory" -> pickDirectory(params)
             "saveFile" -> saveFile(params)
+            // 8.0.0：图形会话（X11 + 内置 VNC 查看器）。
+            // data = JSON：{"action":"open|attach|stop|list|install","mode":"app|desktop",
+            //   "command":"gimp $1","file":"/storage/emulated/0/a.png","title":"GIMP",
+            //   "width":1920,"height":1080,"callbackId":"x11-1"}
+            "x11" -> x11(params)
             else -> Logger.w(TAG, Str.get(R.string.unknown_call_action, action))
         }
     }
@@ -343,6 +356,242 @@ class PluginJSInterface(
             host.saveFile(callbackId, name, mime)
         } catch (e: Exception) {
             Logger.e(TAG, "saveFile failed", e)
+        }
+    }
+
+    // ==================== 图形会话（x11） ====================
+
+    /**
+     * 插件侧的图形入口。命令与文件都由宿主拼好后交给 [GuiSessionManager]，
+     * 插件不需要知道 VNC 端口怎么用，也拿不到密码（当前是本机回环 + 无密码）。
+     */
+    private fun x11(params: String) {
+        val app = context.applicationContext
+        val o = try {
+            JSONObject(params)
+        } catch (e: Exception) {
+            Logger.w(TAG, "x11: invalid json: ${e.message}")
+            return
+        }
+        val action = o.optString("action", "open")
+        val callbackId = o.optString("callbackId", "")
+        fun reply(obj: JSONObject) {
+            if (callbackId.isNotEmpty()) sendCallback(callbackId, obj.toString())
+        }
+        fun fail(error: String) = reply(JSONObject().apply {
+            put("ok", false)
+            put("error", error)
+        })
+
+        when (action) {
+            "open" -> {
+                val mode = if (o.optString("mode", "app") == "desktop") GuiMode.DESKTOP else GuiMode.APP
+                val backend = parseGuiBackend(o.optString("backend", ""))
+                Logger.i(TAG, "x11 open: mode=$mode backend=${backend?.name ?: "settings"}")
+                val rawFile = o.optString("file", "")
+                val width = o.optInt("width", 0).takeIf { it > 0 } ?: 1920
+                val height = o.optInt("height", 0).takeIf { it > 0 } ?: 1080
+                Thread({
+                    try {
+                        val file = materializeX11File(app, rawFile)
+                        if (rawFile.startsWith("content://") && file.isEmpty()) {
+                            fail("file_unavailable")
+                            return@Thread
+                        }
+                        var command = o.optString("command", "")
+                        if (file.isNotEmpty()) {
+                            val quoted = GuiScripts.shQuote(file)
+                            command = when {
+                                command.contains("\$1") -> command.replace("\$1", quoted)
+                                command.isBlank() -> "xdg-open $quoted"
+                                else -> "$command $quoted"
+                            }
+                        }
+                        if (mode == GuiMode.APP && command.isBlank()) {
+                            fail("missing_command")
+                            return@Thread
+                        }
+                        val title = o.optString("title", "").ifBlank {
+                            if (mode == GuiMode.DESKTOP) {
+                                Str.get(R.string.gui_desktop_title)
+                            } else {
+                                file.substringAfterLast('/').ifBlank { Str.get(R.string.gui_apps_title) }
+                            }
+                        }
+                        val request = GuiLaunchRequest(
+                            mode = mode,
+                            title = title,
+                            command = command,
+                            width = width,
+                            height = height,
+                            backend = backend
+                        )
+                        val ok = runBlocking { GuiSessionManager.start(app, request) }
+                        val session = GuiSessionManager.currentSession()
+                        if (!ok || session == null) {
+                            val st = GuiSessionManager.state.value
+                            fail(
+                                when (st) {
+                                    is GuiSessionState.Failed -> st.message
+                                    is GuiSessionState.Exited -> "exit_${st.code}"
+                                    else -> "start_failed"
+                                }
+                            )
+                            return@Thread
+                        }
+                        reply(JSONObject().apply {
+                            put("ok", true)
+                            put("sessionId", session.id)
+                            put("port", session.port)
+                            put("display", session.display)
+                            put("mode", if (session.mode == GuiMode.DESKTOP) "desktop" else "app")
+                            put("backend", session.backend.name.lowercase(Locale.ROOT))
+                        })
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            GuiActivity.start(context)
+                        }
+                        // 会话结束/被替换时推一条事件，然后退出监听
+                        while (true) {
+                            Thread.sleep(800)
+                            val cur = GuiSessionManager.currentSession()
+                            if (cur?.id == session.id) continue
+                            when (val st = GuiSessionManager.state.value) {
+                                is GuiSessionState.Exited -> reply(JSONObject().apply {
+                                    put("event", "exited")
+                                    put("sessionId", session.id)
+                                    put("code", st.code)
+                                    st.logTail?.let { put("logTail", it) }
+                                })
+
+                                is GuiSessionState.Failed -> reply(JSONObject().apply {
+                                    put("event", "failed")
+                                    put("sessionId", session.id)
+                                    put("error", st.message)
+                                })
+
+                                else -> reply(JSONObject().apply {
+                                    put("event", "stopped")
+                                    put("sessionId", session.id)
+                                })
+                            }
+                            break
+                        }
+                    } catch (e: Exception) {
+                        Logger.e(TAG, "x11 open failed: ${e.message}", e)
+                        fail(e.message ?: "open_failed")
+                    }
+                }, "gui-x11-open").apply { isDaemon = true }.start()
+            }
+
+            "attach" -> {
+                val session = GuiSessionManager.currentSession()
+                if (session == null) {
+                    fail("no_session")
+                } else {
+                    reply(JSONObject().apply {
+                        put("ok", true)
+                        put("sessionId", session.id)
+                        put("port", session.port)
+                        put("display", session.display)
+                        put("mode", if (session.mode == GuiMode.DESKTOP) "desktop" else "app")
+                        put("backend", session.backend.name.lowercase(Locale.ROOT))
+                    })
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        GuiActivity.start(context)
+                    }
+                }
+            }
+
+            "stop" -> {
+                GuiSessionManager.stop()
+                reply(JSONObject().apply { put("ok", true) })
+            }
+
+            "list" -> Thread({
+                try {
+                    val apps = runBlocking {
+                        GuiSessionManager.listApps(app, parseGuiBackend(o.optString("backend", "")))
+                    }
+                    val arr = JSONArray()
+                    apps.forEach { a ->
+                        arr.put(JSONObject().apply {
+                            put("name", a.name)
+                            put("exec", a.exec)
+                            a.comment?.let { put("comment", it) }
+                        })
+                    }
+                    reply(JSONObject().apply {
+                        put("ok", true)
+                        put("apps", arr)
+                    })
+                } catch (e: Exception) {
+                    fail(e.message ?: "list_failed")
+                }
+            }, "gui-x11-list").apply { isDaemon = true }.start()
+
+            "install" -> Thread({
+                try {
+                    val desktop = o.optString("mode", "app") == "desktop" || o.optBoolean("desktop", false)
+                    val err = runBlocking {
+                        GuiSessionManager.preinstall(app, desktop, parseGuiBackend(o.optString("backend", "")))
+                    }
+                    if (err == null) {
+                        reply(JSONObject().apply { put("ok", true) })
+                    } else {
+                        fail(err)
+                    }
+                } catch (e: Exception) {
+                    fail(e.message ?: "install_failed")
+                }
+            }, "gui-x11-install").apply { isDaemon = true }.start()
+
+            else -> fail("unknown_action")
+        }
+    }
+
+    /**
+     * 插件可选的后端字段：builtin / termux / termux_proot（proot 亦可）。
+     * 空值或未知值返回 null，表示跟随全局后端设置。
+     */
+    private fun parseGuiBackend(raw: String): GuiBackendKind? = when (raw.trim().lowercase(Locale.ROOT)) {
+        "builtin" -> GuiBackendKind.BUILTIN
+        "termux" -> GuiBackendKind.TERMUX
+        "termux_proot", "termux-proot", "proot" -> GuiBackendKind.TERMUX_PROOT
+        else -> null
+    }
+
+    /**
+     * content:// 交给 GUI 程序之前必须落成真实文件（X11 程序读不到 content URI）。
+     * 普通路径原样返回；共享存储路径不用复制。
+     */
+    private fun materializeX11File(app: Context, raw: String): String {
+        if (raw.isBlank() || !raw.startsWith("content://")) return raw
+        return try {
+            val dir = File(Constants.PLUGIN_DIR, "gui-share").apply { mkdirs() }
+            val name = runCatching {
+                app.contentResolver.query(Uri.parse(raw), null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) c.getString(idx) else null
+                    } else {
+                        null
+                    }
+                }
+            }.getOrNull()
+            val safe = name
+                ?.substringAfterLast('/')
+                ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                ?.take(80)
+                ?.takeIf { it.isNotBlank() }
+                ?: "share.bin"
+            val dest = File(dir, "${System.currentTimeMillis()}-$safe")
+            app.contentResolver.openInputStream(Uri.parse(raw))?.use { input ->
+                FileOutputStream(dest).use { output -> input.copyTo(output) }
+            } ?: return ""
+            dest.absolutePath
+        } catch (e: Exception) {
+            Logger.w(TAG, "x11: failed to materialize $raw: ${e.message}")
+            ""
         }
     }
 
@@ -753,8 +1002,9 @@ class PluginJSInterface(
      * });
      * ```
      *
-     * 不调也没关系：退出时宿主照样刷新当前窗格。重复调用只生效第一次；
-     * 非法参数静默忽略（插件拿不到任何「路径存不存在」的反馈）。
+     * 只发回执、不关闭插件页；「完成并返回」还需要再调用
+     * `UINPlugin.callHost('finish', '')`。不调也没关系：退出时宿主照样刷新当前窗格。
+     * 重复调用只生效第一次；非法参数静默忽略（插件拿不到任何「路径存不存在」的反馈）。
      */
     @JavascriptInterface
     fun finish(json: String?) {
@@ -2038,20 +2288,32 @@ class PluginJSInterface(
                         return@Thread
                     }
                     safeFile.parentFile?.mkdirs()
-                    FileOutputStream(safeFile).use { fos ->
-                        body.byteStream().use { input ->
-                            val buf = ByteArray(8192)
-                            var total = 0L
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                total += n
-                                if (total > MAX_DOWNLOAD_BYTES) {
-                                    throw java.io.IOException("download exceeds $MAX_DOWNLOAD_BYTES bytes")
+                    // M-4：先写 .part，成功后再改名；失败/超限删除半成品，
+                    // 避免把原目标文件覆盖成截断内容。
+                    val tempFile = File(safeFile.parentFile, safeFile.name + ".part")
+                    try {
+                        FileOutputStream(tempFile).use { fos ->
+                            body.byteStream().use { input ->
+                                val buf = ByteArray(8192)
+                                var total = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    total += n
+                                    if (total > MAX_DOWNLOAD_BYTES) {
+                                        throw java.io.IOException("download exceeds $MAX_DOWNLOAD_BYTES bytes")
+                                    }
+                                    fos.write(buf, 0, n)
                                 }
-                                fos.write(buf, 0, n)
                             }
                         }
+                        if (!tempFile.renameTo(safeFile)) {
+                            tempFile.copyTo(safeFile, overwrite = true)
+                            tempFile.delete()
+                        }
+                    } catch (e: Exception) {
+                        runCatching { tempFile.delete() }
+                        throw e
                     }
                     sendCallback(callbackId, JSONObject().apply {
                         put("success", true)
@@ -2409,7 +2671,10 @@ class PluginJSInterface(
         try {
             val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             vibrator.cancel()
-        } catch (e: Exception) { }
+        } catch (e: Exception) {
+            // L-4：取消振动失败通常只是设备没有振动器，留一行便于排查。
+            Logger.w(TAG, "cancelVibration failed: ${e.message}")
+        }
     }
 
     // ==================== 24. 通知 ====================
@@ -2454,7 +2719,9 @@ class PluginJSInterface(
     fun cancelNotification(id: Int) {
         try {
             notificationManager?.cancel(id)
-        } catch (e: Exception) { }
+        } catch (e: Exception) {
+            Logger.w(TAG, "cancelNotification failed: ${e.message}")
+        }
     }
 
     // ==================== 25. 系统操作 ====================
@@ -2896,7 +3163,14 @@ class PluginJSInterface(
     }
 
     private fun closePlugin() {
-        if (context is Activity) context.finish()
+        val activity = context as? Activity ?: return
+        // WebView 的 @JavascriptInterface 回调不在主线程；finish 会走
+        // setResult / 回执总线 / 窗口生命周期，统一切回主线程再执行。
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            activity.finish()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { activity.finish() }
+        }
     }
 
     private fun showAlert(message: String) {

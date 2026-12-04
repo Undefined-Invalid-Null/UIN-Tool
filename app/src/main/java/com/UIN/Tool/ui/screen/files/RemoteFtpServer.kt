@@ -7,9 +7,11 @@ import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,7 +50,7 @@ class FtpServer : RemoteServer {
     @Volatile
     var root: File = FilePrefs.rootFile()
 
-    /** 账号密码。**两者都空 = 不校验**（家里局域图个方便），UI 上会明确提示这一点。 */
+    /** 账号密码。两者都空时服务端仍不校验，但管理页启动前会自动生成随机口令，不再默认开放。 */
     @Volatile
     var username: String = ""
 
@@ -60,6 +62,12 @@ class FtpServer : RemoteServer {
 
     @Volatile
     private var stopped = true
+
+    /** L-10：控制/数据连接与 PASV 监听端口，stop() 时一并关闭。 */
+    private val activeClients: MutableSet<Socket> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
+    private val passiveSockets: MutableSet<ServerSocket> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<ServerSocket, Boolean>())
 
     override fun appendLog(line: String) {
         // 只留最近若干行：长连接的 FTP 会话能刷出几千行，全存着纯耗内存
@@ -74,10 +82,12 @@ class FtpServer : RemoteServer {
             val ss = ServerSocket()
             // 端口被占时（上次没退干净）不直接失败，交给系统换一个
             ss.reuseAddress = true
-            ss.bind(InetSocketAddress(port))
+            // 只监听局域网地址；没有局域网地址时退回回环，避免暴露到公网。
+            val bindIp = lanIpv4() ?: "127.0.0.1"
+            ss.bind(InetSocketAddress(InetAddress.getByName(bindIp), port))
             listener = ss
             _state.value = RemoteState(running = true, port = ss.localPort)
-            appendLog("FTP 已启动 · 端口 ${ss.localPort}")
+            appendLog("FTP 已启动 · $bindIp:${ss.localPort}")
             Thread({ acceptLoop(ss) }, "ftp-accept").apply {
                 isDaemon = true
                 start()
@@ -96,6 +106,11 @@ class FtpServer : RemoteServer {
         } catch (_: Exception) {
         }
         listener = null
+        // L-10：先关 PASV 监听与数据/控制连接，避免 stop 后还有会话在传输。
+        passiveSockets.forEach { runCatching { it.close() } }
+        passiveSockets.clear()
+        activeClients.forEach { runCatching { it.close() } }
+        activeClients.clear()
         if (_state.value.running) appendLog("FTP 已停止")
         _state.value = RemoteState()
     }
@@ -105,6 +120,13 @@ class FtpServer : RemoteServer {
             val client = try {
                 ss.accept()
             } catch (_: Exception) {
+                break
+            }
+            activeClients.add(client)
+            // 同 HTTP：stop() 若刚好在 accept 之后清空集合，这里补关一次。
+            if (stopped) {
+                activeClients.remove(client)
+                runCatching { client.close() }
                 break
             }
             Thread({ serve(client) }, "ftp-client").apply {
@@ -167,7 +189,8 @@ class FtpServer : RemoteServer {
 
                         "PASS" -> {
                             val open = username.isEmpty() && password.isEmpty()
-                            if (open || (pendingUser == username && arg == password)) {
+                            if (open || (constantTimeEquals(pendingUser, username) &&
+                                    constantTimeEquals(arg, password))) {
                                 loggedIn = true
                                 reply(230, if (open) "Anonymous access granted" else "User logged in")
                             } else {
@@ -228,8 +251,10 @@ class FtpServer : RemoteServer {
                             closeQuietly(passiveSock)
                             val ss = ServerSocket()
                             ss.reuseAddress = true
-                            ss.bind(InetSocketAddress(0))
+                            // 数据端口也只绑控制连接所在的网卡，避免 PASV 端口对其它网络开放。
+                            ss.bind(InetSocketAddress(sock.localAddress, 0))
                             passiveSock = ss
+                            passiveSockets.add(ss)
                             activeTarget = null
                             // RFC 959 的 PASV 应答是**四个独立数字** `h1,h2,h3,h4,p1,p2`，
                             // 不是点分字符串 —— 拼成 `192.168.1.5,20,1` 客户端直接解析失败
@@ -299,6 +324,8 @@ class FtpServer : RemoteServer {
                                     } catch (e: Exception) {
                                         appendLog("[$peer] LIST 失败：${e.message}")
                                         reply(451, "Local error in processing")
+                                    } finally {
+                                        activeClients.remove(data)
                                     }
                                 }
                             }
@@ -324,6 +351,8 @@ class FtpServer : RemoteServer {
                                         } catch (e: Exception) {
                                             appendLog("[$peer] 下载失败 ${target.name}：${e.message}")
                                             reply(451, "Local error in processing")
+                                        } finally {
+                                            activeClients.remove(data)
                                         }
                                     }
                                 }
@@ -352,6 +381,8 @@ class FtpServer : RemoteServer {
                                     } catch (e: Exception) {
                                         appendLog("[$peer] 上传失败 ${target.name}：${e.message}")
                                         reply(451, "Local error in processing")
+                                    } finally {
+                                        activeClients.remove(data)
                                     }
                                 }
                             }
@@ -457,6 +488,8 @@ class FtpServer : RemoteServer {
             }
         } catch (e: Exception) {
             appendLog("[$peer] 连接异常：${e.message}")
+        } finally {
+            activeClients.remove(client)
         }
     }
 
@@ -474,15 +507,17 @@ class FtpServer : RemoteServer {
         when {
             passive != null -> {
                 passive.soTimeout = DATA_ACCEPT_TIMEOUT_MS
-                val s = passive.accept()
-                s.soTimeout = SOCKET_TIMEOUT_MS
-                s
+                passive.accept().also {
+                    it.soTimeout = SOCKET_TIMEOUT_MS
+                    activeClients.add(it)
+                }
             }
             active != null -> {
-                val s = Socket()
-                s.connect(active, CONNECT_TIMEOUT_MS)
-                s.soTimeout = SOCKET_TIMEOUT_MS
-                s
+                Socket().also {
+                    it.connect(active, CONNECT_TIMEOUT_MS)
+                    it.soTimeout = SOCKET_TIMEOUT_MS
+                    activeClients.add(it)
+                }
             }
             else -> null
         }
@@ -490,13 +525,22 @@ class FtpServer : RemoteServer {
         null
     }
 
+    /** 常量时间比较，避免按字符逐位比较泄露口令信息。 */
+    private fun constantTimeEquals(a: String, b: String): Boolean =
+        MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
+
     /** PASV 应答里报的地址：优先控制连接的本地地址（唯一不会猜错的来源）。 */
     private fun pasvIp(sock: Socket): String {
         val local = sock.localAddress
-        if (local is Inet4Address && !local.isLoopbackAddress && !local.isLinkLocalAddress) {
-            local.hostAddress?.let { return it }
+        if (local is Inet4Address) {
+            // 控制连接若绑在回环上（没有局域网地址时的兜底），PASV 也必须报回环，
+            // 否则报 0.0.0.0 会让本机客户端直接拒绝。
+            if (local.isLoopbackAddress) return "127.0.0.1"
+            if (!local.isLinkLocalAddress) {
+                local.hostAddress?.let { return it }
+            }
         }
-        return lanIpv4() ?: "0.0.0.0"
+        return lanIpv4() ?: "127.0.0.1"
     }
 
     /** `PWD` 用的路径：以客户端视角写，root 就是 `/`。 */
@@ -588,6 +632,7 @@ class FtpServer : RemoteServer {
             ss?.close()
         } catch (_: Exception) {
         }
+        if (ss != null) passiveSockets.remove(ss)
     }
 
     companion object {

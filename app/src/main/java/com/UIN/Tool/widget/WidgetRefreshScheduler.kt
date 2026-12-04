@@ -3,6 +3,8 @@ package com.UIN.Tool.widget
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -19,6 +21,7 @@ import java.util.concurrent.TimeUnit
 object WidgetRefreshScheduler {
     private const val TAG = "WidgetRefreshScheduler"
     private const val WORK_NAME = "uin.widget.autoRefresh"
+    private const val BOOT_WORK_NAME = "uin.widget.bootRefresh"
 
     /** WorkManager 周期任务的系统下限 */
     const val INTERVAL_MINUTES = 15L
@@ -40,6 +43,40 @@ object WidgetRefreshScheduler {
         } catch (e: Exception) {
             Logger.e(TAG, "apply failed: ${e.message}", e)
         }
+    }
+
+    /**
+     * L-7：开机 / 应用升级后的延迟刷新交给 WorkManager。
+     *
+     * 原来用 `Handler.postDelayed(5s)`，广播返回后进程随时可能被回收，
+     * 5 秒后那次刷新就丢了（也没有 WakeLock 保证设备不睡）。
+     * OneTimeWorkRequest 由 WorkManager 持有唤醒锁并负责重试，延迟也由系统调度。
+     */
+    fun enqueueBootRefresh(context: Context, delaySeconds: Long = 5L) {
+        try {
+            val request = OneTimeWorkRequestBuilder<WidgetBootRefreshWorker>()
+                .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                BOOT_WORK_NAME, ExistingWorkPolicy.REPLACE, request
+            )
+            Logger.d(TAG, "widget boot refresh enqueued (${delaySeconds}s)")
+        } catch (e: Exception) {
+            Logger.e(TAG, "enqueueBootRefresh failed: ${e.message}", e)
+        }
+    }
+}
+
+/** L-7：开机/升级后的刷新：主 Widget 与 1x1 一起刷，交给 WorkManager 保证执行。 */
+class WidgetBootRefreshWorker(context: Context, params: WorkerParameters) :
+    CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = try {
+        WidgetProvider.forceRefreshAllWidgets(applicationContext)
+        Widget1x1Provider.refresh1x1Widgets(applicationContext)
+        Result.success()
+    } catch (e: Exception) {
+        Logger.e("WidgetBootRefreshWorker", "boot widget refresh failed: ${e.message}", e)
+        Result.retry()
     }
 }
 

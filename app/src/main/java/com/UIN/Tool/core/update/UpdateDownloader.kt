@@ -121,7 +121,8 @@ class UpdateDownloader(
         if (expectedSha256.isNotEmpty()) {
             Logger.param(TAG, "expectedSha256", expectedSha256)
         } else {
-            Logger.w(TAG, "no SHA-256 published in release, integrity check skipped")
+            // M-1：没有发布哈希时不再直接放行，仍会用「与已安装应用签名一致」兜底校验。
+            Logger.w(TAG, "no SHA-256 published in release, will rely on APK signature check")
         }
 
         // 显示通知
@@ -188,6 +189,15 @@ class UpdateDownloader(
                     Logger.success(TAG, "SHA-256 verified: $actual")
                 }
 
+                // M-1：SHA-256 与 APK 来自同一发布源，被同时篡改时挡不住。
+                // 再校验新包签名必须与当前安装的 UIN Tool 一致 —— 换签名意味着
+                // 根本不是官方构建，直接拒绝。
+                if (!verifyApkSignature(file)) {
+                    file.delete()
+                    throw Exception(Str.get(R.string.apk_signature_mismatch))
+                }
+                Logger.success(TAG, "APK signature matches installed app")
+
                 Logger.success(TAG, Str.get(R.string.download_complete_file_absolutepath, file.absolutePath))
 
                 notificationManager.cancel(NOTIFICATION_ID)
@@ -235,6 +245,47 @@ class UpdateDownloader(
         }
     }
 
+    /**
+     * M-1：新下载的 APK 必须与当前安装的 UIN Tool 使用同一签名证书。
+     * 这样即使发布页的 SHA-256 缺失或被一并篡改，也装不进一个「官方包名 + 陌生签名」的包。
+     */
+    private fun verifyApkSignature(file: File): Boolean {
+        return try {
+            val pm = context.packageManager
+            val archive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageArchiveInfo(file.absolutePath, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(file.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
+            } ?: return false
+            if (archive.packageName != context.packageName) return false
+            val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+            }
+            val archiveSigner = signerSha256(archive) ?: return false
+            val installedSigner = signerSha256(installed) ?: return false
+            archiveSigner == installedSigner
+        } catch (e: Exception) {
+            Logger.e(TAG, "verifyApkSignature failed: ${e.message}", e)
+            false
+        }
+    }
+
+    private fun signerSha256(info: android.content.pm.PackageInfo): String? {
+        val signature = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners?.firstOrNull()
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()
+        } ?: return null
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(signature.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+
     fun cancelDownload() {
         isDownloading = false
         downloadThread?.interrupt()
@@ -247,6 +298,13 @@ class UpdateDownloader(
     fun installApk(file: File) {
         if (!file.exists()) {
             Logger.e(TAG, Str.get(R.string.apk_file_not_found_file_absolutepath, file.absolutePath))
+            return
+        }
+        // M-1：安装前再校验一次签名，旧下载目录里的包也不能绕过。
+        if (!verifyApkSignature(file)) {
+            Logger.e(TAG, Str.get(R.string.apk_signature_mismatch))
+            file.delete()
+            notifyFailed(Str.get(R.string.apk_signature_mismatch))
             return
         }
 

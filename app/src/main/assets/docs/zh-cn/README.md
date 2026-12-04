@@ -4,9 +4,9 @@
 
 | 项目 | 信息 |
 |------|------|
-| 文档版本 | 7.1.0 |
-| 对应应用版本 | v7.1.0 (Build 28) |
-| 最后更新 | 2026年11月27日 |
+| 文档版本 | 8.0.0 |
+| 对应应用版本 | v8.0.0 (Build 29) |
+| 最后更新 | 2026年12月4日 |
 
 > **签名变更（7.0.0 起）**：本版改用新的签名密钥。从旧版覆盖安装会被系统拒绝（提示「应用未安装」或签名不一致），请先卸载旧版再安装；卸载会清除应用数据，请提前备份。
 
@@ -98,11 +98,14 @@
 - [11.10 数据统计 API](#1110-数据统计-api)
 - [11.11 位置与事件 API](#1111-位置与事件-api)
 
+- [11.12 图形会话 API（x11）](#1112-图形会话-apix11)
+
 ### 十二、打包与导入
 - [12.1 打包方式](#121-打包方式)
 - [12.2 文件结构](#122-文件结构)
 - [12.3 plugin.json 完整字段](#123-pluginjson-完整字段)
   - [12.3.4 外部内容接收（openWith）](#1234-外部内容接收openwithv540-新增)
+- [12.4 导出内置模板](#124-导出内置模板v450)
 
 ### 十三、发布到插件仓库
 - [13.1 仓库要求](#131-仓库要求)
@@ -147,8 +150,16 @@
 - [19.9 内置查看器与打开方式](#199-内置查看器与打开方式)
 - [19.10 设置项](#1910-设置项)
 
-### 二十、技术支持
-- [20.1 联系方式](#201-联系方式)
+### 二十、图形插件开发（Xvfb + VNC）
+- [20.1 分层结构](#201-分层结构)
+- [20.2 会话状态机](#202-会话状态机)
+- [20.3 脚本与安装约定](#203-脚本与安装约定)
+- [20.4 插件调用](#204-插件调用)
+- [20.5 扩展桌面环境](#205-扩展桌面环境)
+- [20.6 调试与排查](#206-调试与排查)
+
+### 二十一、技术支持
+- [21.1 联系方式](#211-联系方式)
 
 ---
 
@@ -428,7 +439,7 @@ PluginEditorApi.openProject(context, "/sdcard/myproject")
 ```
 
 返回 `Boolean`（false = 参数为空或启动失败）。Web 插件走同一能力：`UINPlugin.callHost('openEditor', JSON.stringify({path: "…", project_dir: "…"}))`（`path` 指向目录时为浏览模式，`project_dir` 可选、给文件时挂项目树）。
-> ⚠️ `writeFile`/`readFile` 的沙箱根是插件**数据目录**（插件目录下 `data/`），不是 `getPluginDir()` 顶层 —— 打开「自己写过的文件」请用 `UINPlugin.getPluginDataDir()`（Web）或 `pctx.getPluginDataDir()`（原生）拼出真实落盘路径，否则宿主按顶层路径找不到文件（编辑器显示「未打开文件」空态）。
+> ⚠️ `writeFile`/`readFile` 的**相对路径**根是插件**数据目录**（插件目录下 `data/`），不是 `getPluginDir()` 顶层 —— 打开「自己写过的文件」请用 `UINPlugin.getPluginDataDir()`（Web）或 `pctx.getPluginDataDir()`（原生）拼出真实落盘路径，否则宿主按顶层路径找不到文件（编辑器显示「未打开文件」空态）。绝对路径可以指向共享存储根目录内的文件；单次 `readFile`/`readFileBytes` 最多读 20 MB。
 
 ### 3.5 插件数据存储 API
 
@@ -467,7 +478,7 @@ val keys = pctx.getAllKeys()                  // 全部键
 val entries = pctx.getAllEntries()            // 全部键值
 pctx.clearAll()                               // 清空全部 KV
 
-// ============ 文件存储（沙箱根目录 = 插件 data/）============
+// ============ 文件存储（相对路径根目录 = 插件 data/）============
 pctx.writeFile("notes.txt", "Hello World")    // 写文本（自动检查磁盘空间）
 val content = pctx.readFile("notes.txt")      // 读文本，不存在返回 null
 pctx.writeFileBytes("bin.dat", byteArrayOf(1, 2, 3))  // 写字节
@@ -729,7 +740,7 @@ proot-distro install <容器名>
 实体 Termux（proot 或本机模式）改用**单个常驻共享 supervisor**：容器/会话只初始化一次，所有插件后端作为 supervisor 的子进程运行，后续插件启动省掉 proot 初始化开销（冷启动约 5s）。内置 Debian 容器（debian，约 2s）保持不变（每插件独立 proot）。
 
 - 通信协议（控制目录 `<plugins根>/.uin/`）：`cmd/<key>.cmd`（启动命令）、`pid/<key>`（后端 PID）、`stop/<key>`（停止请求）、`rc/<key>.rc`（退出码/停止原因）、`done/`（已处理命令归档）、`idle/<key>`（空闲分钟数）、`idle/<key>.start`（启动时间戳）、`alive`（supervisor 存活标记）、`host_alive`（宿主心跳，每 30s touch，超时 300s supervisor 自退）、`shutdown`（退出标记）、`keep_alive`（后台保活标记）
-- proot 启动：`proot-distro login <container> --bind '<plugins根>:/plugins' -- sh -lc 'sh /plugins/.uin/supervisor.sh /plugins'`
+- proot 启动：`proot-distro login <container> --bind '<plugins根>:/plugins' --bind '/storage/emulated/0:/storage/emulated/0' -- sh -lc 'sh /plugins/.uin/supervisor.sh /plugins'`
 - 本机启动：`sh '<plugins根>/.uin/supervisor.sh' '<plugins根>'`
 - 空闲回收：supervisor 按各插件 `idle/<key>.start` 启动时间戳独立超时递归杀进程树；`kill -0 $pid` 检测进程存活
 - 宿主存活期间 supervisor 常驻；宿主退出时写 `shutdown` 标记，supervisor 自退
@@ -743,7 +754,7 @@ proot-distro install <容器名>
 
 - **内置 Debian 容器**：`proot -L --kill-on-exit --sysvipc --change-id=0:0 -r <debian_rootfs> -b /dev -b /proc -b /sys -b <pluginDir>:/plugins/<id> -- sh -lc "<启动命令>"`，插件目录以**可写**绑定挂载进容器
 - **实体 Termux + Termux 本机**：`/bin/bash -lc "<启动命令>"`（工作目录 = 插件目录）
-- **实体 Termux + Proot 容器**：由共享 supervisor 在容器内执行；容器以 `proot-distro login <容器名> --bind <plugins根>:/plugins -- sh -lc "sh /plugins/.uin/supervisor.sh /plugins"` 启动，单个后端的命令在 `/plugins/<id>` 工作目录中执行
+- **实体 Termux + Proot 容器**：由共享 supervisor 在容器内执行；容器以 `proot-distro login <容器名> --bind <plugins根>:/plugins --bind /storage/emulated/0:/storage/emulated/0 -- sh -lc "sh /plugins/.uin/supervisor.sh /plugins"` 启动，单个后端的命令在 `/plugins/<id>` 工作目录中执行
 
 三种路径都会通过 `sh -lc` 注入 `$PORT`、`$PLUGIN_ID`、`$PLUGIN_DIR`、`$WORK_DIR` 环境变量，插件无需感知运行环境。
 
@@ -1118,7 +1129,7 @@ v4.4.0 新增完整的插件数据持久化存储系统，每个插件拥有独�
     │   ├── index.html
     │   ├── style.css
     │   └── script.js
-    ├── data/                # ✅ 插件文件数据目录（沙箱根，自动创建）
+    ├── data/                # ✅ 插件文件数据目录（相对路径根，自动创建）
     │   ├── config.json
     │   ├── settings.txt
     │   └── images/
@@ -1252,7 +1263,7 @@ val keys = pctx.getAllKeys()
 val entries = pctx.getAllEntries()
 val hasKey = pctx.contains("key")
 
-// ============ 文件存储（沙箱根 = 插件 data/）============
+// ============ 文件存储（相对路径根 = 插件 data/）============
 pctx.writeFile("data.txt", "content")
 val content = pctx.readFile("data.txt")
 pctx.deletePluginFile("data.txt")
@@ -1519,6 +1530,7 @@ UINPlugin.callHost('setKeepScreenOn', 'true');   // 屏幕常亮（字符串 tru
 UINPlugin.callHost('sendNotification', '标题,消息'); // 发送通知
 UINPlugin.callHost('takeScreenshot', '');        // 截图（需存储权限，存到下载目录 screenshots/）
 UINPlugin.callHost('openEditor', JSON.stringify({path: '/sdcard/a.txt'})); // 打开代码编辑器（v6.2.0：文件直接打开、目录为浏览模式；未知后缀按 txt 打开；可带 project_dir 挂项目树）
+UINPlugin.callHost('x11', JSON.stringify({action: 'open', mode: 'app', command: 'gimp $1', file: '/sdcard/a.png', callbackId: 'x11-1'})); // v8.0.0：在容器里跑 GUI 程序并用内置查看器显示；动作：open/attach/stop/list/install
 
 **回执 API `UINPlugin.finish(json)`**
 
@@ -1531,6 +1543,8 @@ UINPlugin.finish(JSON.stringify({
 ```
 
 > 只生效一次；`focus` 必须是共享存储内真实可读文件，否则静默丢弃；`message` 限 200 字；不调用也会在退出时自动刷新 (`refresh=true` 默认)。
+>
+> 「完成并返回」需要两步：先 `UINPlugin.finish(json)` 交回执，再 `UINPlugin.callHost('finish', '')` 关闭插件页。只调用前者只会刷新/提示，不会退出插件。
 ```
 
 **对话框 / 加载（v4.4.4 起弹窗统一走宿主 Compose 队列）**
@@ -1568,7 +1582,6 @@ UINPlugin.httpGet('https://example.com', callbackId);
 |------|----------|------|
 | `window._onUINPluginReady()` | 页面加载完成、接口注入后 | 可安全调用 `UINPlugin.*` |
 | `window._onBackendReady(port)` | 后端就绪 | 参数为实际监听端口 |
-| `window._onBackendProgress(progress, message)` | 后端启动过程中 | 进度与提示信息 |
 
 **外部内容接收（openWith，v5.4.0 新增）**
 
@@ -1633,7 +1646,7 @@ UINPlugin.share('分享内容');                          // 同上
 
 ### 11.3 文件系统 API
 
-文件沙箱根目录为插件 `data/`。安全：宿主拒绝 `..`、`/../`、以 `/` 开头的路径，并校验 canonicalPath 前缀防止目录穿越。
+文件沙箱：**相对路径**的根目录为插件 `data/`；绝对路径可指向共享存储根目录内的文件。安全：宿主拒绝 `..`、`/../` 与逃出共享存储根目录的绝对路径，并校验 canonicalPath 前缀防止目录穿越；单次 `readFile`/`readFileBytes` 最多读 20 MB。
 
 | API | 说明 | 返回值 |
 |-----|------|--------|
@@ -1831,7 +1844,7 @@ UINPlugin.setFullscreen(true);
 UINPlugin.setKeepScreenOn(true);
 UINPlugin.takeScreenshot();         // 需存储权限，保存到下载目录 screenshots/
 UINPlugin.getPluginDir();           // 插件根目录绝对路径
-UINPlugin.getPluginDataDir();       // 插件数据目录绝对路径（writeFile/readFile 沙箱根 = 插件目录下 data/；把写过的文件交给宿主时用它拼真实落盘路径）
+UINPlugin.getPluginDataDir();       // 插件数据目录绝对路径（相对路径的 writeFile/readFile 根 = 插件目录下 data/；把写过的文件交给宿主时用它拼真实落盘路径；绝对路径可指向共享存储）
 UINPlugin.getBackendStatus();       // "running:{port}" / "starting" / "unknown"
 ```
 
@@ -1929,6 +1942,41 @@ const instanceId = UINPlugin.getInstanceId();  // 当前多开实例 ID（多实
 UINPlugin.cancelVibration();                    // 停止进行中的振动（配合 callHost('vibrate')）
 UINPlugin.callPlugin('some_method', '{}');      // 预留：跨插件调用，当前宿主仅记日志、无实际分发
 ```
+
+---
+
+### 11.12 图形会话 API（x11）
+
+8.0.0 新增。`callHost('x11', ...)` 在选定的容器里起一个 X 会话，用内置查看器显示。Xvfb、x11vnc 和查看器都由宿主负责，插件不需要自己起 X，也不需要 `DISPLAY`。
+
+```javascript
+UINPlugin.callHost('x11', JSON.stringify({
+    action: 'open',                 // open | attach | stop | list | install
+    mode: 'app',                    // app | desktop
+    command: 'gimp $1',             // $1 会替换成加好引号的文件路径
+    file: '/storage/emulated/0/a.png',
+    title: 'GIMP',
+    width: 1280, height: 800,
+    callbackId: 'x11-1'
+}));
+
+window.UINPluginCallbacks = window.UINPluginCallbacks || {};
+window.UINPluginCallbacks['x11-1'] = function (json) {
+    const r = JSON.parse(json);
+    // 第一次：{ ok, sessionId, port, display, mode, backend }
+    // 之后：{ event: 'exited' | 'failed' | 'stopped', sessionId, ... }
+};
+```
+
+- `open` 启动会话并打开查看器，首次回调 `{ ok, sessionId, port, display, mode, backend }`；`attach` 显示当前会话；`stop` 结束会话；`list` 返回 `{ ok, apps: [{ name, exec, comment }] }`；`install` 只安装图形组件。
+- 首次启动会装 Xvfb、x11vnc、xdotool、xterm、openbox 和字体，需要联网。
+- 插件可以自带程序或 deb 包，在**自己的启动脚本**里装，不要指望宿主代装：`apt-get install -y /storage/emulated/0/UIN_Tool/plugins/<id>/pkg/app.deb`；proot-distro 容器里的插件目录挂载在 `/plugins/<id>/...`，共享存储也会一起绑定。
+- 共享存储是 noexec：ELF 要先 `cp` 进容器再 `chmod +x`；shell 脚本可以直接 `sh <路径>` 运行。
+- 宿主不校验插件自带包的架构、签名和许可证；请用 arm64 包，分发风险由插件作者承担。
+- 没有单独的图形插件类型：X11 是宿主能力，任何 Web 插件或后端插件都能调用；原生插件没有 `callHost`，需要图形界面请改用 Web 插件壳。
+- 可选 `backend`：`builtin`、`termux` 或 `termux_proot`；不填则跟随全局后端设置。`list` 与 `install` 同样接受该字段。
+- 两个 Termux 后端需要先安装 Termux 并授予 `com.termux.permission.RUN_COMMAND` 权限，`termux_proot` 还需要用 `proot-distro` 创建容器。
+- 会话输出会写进应用日志，可在日志页查看；Termux 后端还会写 `/storage/emulated/0/UIN_Tool/.uin/logs/backend_<key>.log`。
 
 ---
 
@@ -2128,7 +2176,7 @@ plugin.tpk
 **文件落地**：能直通就直通。用户点选插件后，宿主先解析分享内容对应的真实文件；只要该文件在当前后端可见（内置 proot 默认按原路径挂载共享存储，实体 Termux 本机共享文件系统），就在 openData JSON 中写入原路径：`filePath` 与 `containerPath` 都是该绝对路径，`incomingName` 是原文件名，**不复制、不限大小**，插件改的就是原文件。
 - **复制兜底**：只有拿不到真实路径的 `content://`、文件位于其他应用私有目录，或后端看不到该路径（实体 Termux + proot、关闭了内置 proot 的共享存储 bind）时，才复制进插件目录的 `.incoming/`。此时 `filePath` 指向副本，`containerPath` 为 `/plugins/<id>/.incoming/<文件名>`。
 - **命名规则**：`<时间戳>_<消毒后原文件名>`；非法字符 `\ / : * ? " < > |` 及空白统一替换为 `_`，最长保留 120 字符，避免同名/含路径字符的文件互相覆盖。
-- 兜底复制最多处理 50 个文件；复制失败（URI 过期 / 无读取权限）时对应文件仍保留原始 `uri`，但无 `filePath` / `containerPath`。`.incoming/` **不会自动清理**：Web 插件的 JS `fs` API 被沙箱限制在插件 `data/` 目录，无法直接删除 `.incoming/` 内的文件，需由**后端进程**清理（proot 内容器内执行 `rm -f /plugins/<id>/.incoming/*`）；原生插件可用 `getPluginDir()` 访问并自行清理。
+- 兜底复制最多处理 50 个文件；复制失败（URI 过期 / 无读取权限）时对应文件仍保留原始 `uri`，但无 `filePath` / `containerPath`。`.incoming/` **不会自动清理**：Web 插件可用共享存储内的绝对路径调用 `deleteFile` 清理，或由**后端进程**清理（proot 内容器内执行 `rm -f /plugins/<id>/.incoming/*`）；原生插件可用 `getPluginDir()` 访问并自行清理。
 
 **openData JSON 结构**（宿主注入，插件只读）：
 
@@ -2289,7 +2337,7 @@ plugin.tpk
 
 ### 14.1 概述
 
-UIN Tool 内置完整的终端环境，核心引擎基于 Termux 改编。
+UIN Tool 内置完整的终端环境，核心引擎基于内置的 Debian 容器（proot）。
 
 ### 14.2 终端特性
 
@@ -2573,8 +2621,8 @@ Q15: 导出模板一直显示「导出中...」？
 
 ### 19.6 远程管理
 
-- 提供 FTP 与 HTTP 两个独立服务，各自启停，可设置端口、共享目录、账号与密码；共享目录留空时跟随文件页根目录。
-- 未设置账号时，同一网络内任何人都能访问共享目录，界面会明确警告。
+- 提供 FTP 与 HTTP 两个独立服务，各自启停，可设置端口、共享目录、账号与密码；共享目录留空时默认只共享 `UIN_Tool/share`，不再暴露整个内部存储。
+- 没填账号或密码时，启动前会自动生成随机密码并提示一次；界面同时提示 FTP/HTTP 明文传输凭据的风险。
 - **HTTP**：浏览器可浏览目录、下载文件（支持 `Range`，视频可拖动进度）、勾选后打包为 zip 下载、新建文件夹、通过网页表单上传。
 - **FTP**：可用电脑上的 FTP 客户端连接。
 - 服务运行时会显示常驻通知；连接日志可随时查看。
@@ -2614,9 +2662,119 @@ Q15: 导出模板一直显示「导出中...」？
 
 ---
 
-## 二十、技术支持
+## 二十、图形插件开发（Xvfb + VNC）
 
-### 20.1 联系方式
+v8.0.0 起，宿主内置图形会话能力：容器里的 Xvfb 提供虚拟显示，x11vnc 把它转成 VNC，内置查看器直接显示。插件不需要自己起 X，也不需要安装 VNC 客户端。
+
+### 20.1 分层结构
+
+| 层 | 位置 | 职责 |
+|----|------|------|
+| 会话引擎 | `gui/GuiSessionManager.kt` | 选后端、装组件、分配 display/端口、起进程、维护状态与进度 |
+| 脚本生成 | `gui/GuiScripts.kt` + `assets/gui/*.sh` | 拼装安装 / 会话 / 程序列表脚本，填充占位符 |
+| RFB 客户端 | `gui/vnc/RfbClient.kt`、`VncConnection.kt` | 握手、帧解码、输入发送、断线重连 |
+| 查看器 | `ui/screen/gui/` | Compose 页面、手势、工具栏、触摸板、剪贴板 |
+| 插件桥 | `plugin/PluginJSInterface.kt` 的 `x11()` | 把 `callHost('x11', ...)` 转成 `GuiSessionManager` 调用 |
+
+关键约束：
+
+- 同一时间只有一个活动会话；启动新会话会替换旧会话。
+- 退出查看器不结束会话，由 `GuiSessionService` 前台服务保活。
+- VNC 只监听本机回环，无密码；插件拿不到也不需要密码。
+- 输入消息走 `rfb-writer-<port>` 单线程，不能直接在 Compose 主线程写 socket。
+
+### 20.2 会话状态机
+
+`GuiSessionState` 的流转：
+
+```
+Idle → Preparing → Ready → Exited
+                 ↘ Failed
+```
+
+- `Preparing` 期间 `GuiSessionManager.progress` 持续输出安装/启动日志，启动器逐行显示。
+- `Ready` 携带 `GuiSession`（id、display、port、backend、mode、尺寸、命令）。
+- `Exited` / `Failed` 带退出码或错误与日志尾；查看器会就地显示，不会直接跳回启动器。
+- `GuiSessionManager.restart(context)` 复用最近一次请求重启；插件侧用 `attach` 接回当前会话。
+
+### 20.3 脚本与安装约定
+
+脚本全部放在 `app/src/main/assets/gui/`，用 POSIX `sh` 编写，不能依赖 bash：
+
+| 文件 | 作用 |
+|------|------|
+| `provision_builtin.sh` | Debian / proot-distro：换源、`apt-get update`、dpkg 预修复、安装图形包 |
+| `provision_termux.sh` | Termux 本机：`pkg install x11-repo`、Xvfb、x11vnc、openbox、xterm |
+| `session.sh` | 启动 Xvfb、x11vnc，等待端口，执行 `__MAIN_COMMAND_BLOCK__`，退出时清理 |
+| `list_apps.sh` | 读取 `.desktop`，用 `@@FILE` 分隔输出 |
+| `install_desktop.sh` | 安装完整桌面（XFCE / LXDE） |
+
+`GuiScripts.session()` 负责替换 `__PROVISION_SCRIPT__`、`__DISPLAY__`、`__PORT__`、`__WIDTH__`、`__HEIGHT__`、`__MAIN_COMMAND_BLOCK__`。桌面模式的主命令块会优先启动用户安装的 XFCE / LXDE，找不到时退回 openbox；没有窗口管理器时退化为「等 X 结束」。
+
+`session.sh` 会把 `DISPLAY`、`XDG_RUNTIME_DIR` 写成 `${TMPDIR:-/tmp}/.uin-session-env-<display>`，桌面模式再追加 `DBUS_SESSION_BUS_ADDRESS`、`XDG_CURRENT_DESKTOP` 等；`GuiScripts.appInSession()` 启动前先 source 这个快照，所以从程序面板再开的程序与桌面共用同一个显示和会话总线，不会因为找不到 dbus 而秒退。
+
+内置容器通过 `ProotRuntime` 启动，必须启用 link2symlink（`-l` + `PROOT_L2S_DIR=<rootfs>/.l2s`），否则 dpkg 在 Android 私有目录会因 `link(2)` 被拒而失败。Termux 后端通过 `SharedSupervisor` 派发脚本；`termux_proot` 的容器由 proot-distro 管理。
+
+完整桌面（XFCE / LXDE）在 provision 阶段还会幂等补齐 `adwaita-icon-theme`、`hicolor-icon-theme`、`librsvg2-common`、`shared-mime-info`、`dbus-x11`，并重建 gdk-pixbuf loaders / mime 缓存（`gdk-pixbuf-query-loaders` 缺失时补 `libgdk-pixbuf2.0-bin`）。缺这些包时 `xfce4-panel` 会报 `Could not load a pixbuf from icon theme`，随后 libwnck 断言失败、进程 abort，用户看到的就是「进桌面黑屏」。桌面启动前还会导出 `XDG_CURRENT_DESKTOP` / `XDG_SESSION_TYPE=x11` / `DESKTOP_SESSION`，用 `dbus-launch` 建立会话总线（缺总线时 xfce4-session 会报 `org.a11y.Bus` / ConsoleKit 告警），并通过 `xfconf-query` 关闭 Xvfb 下不可用的 xfwm4 合成器。桌面进程的标准输出与错误写入 `$logdir/uin-desktop.log`；如果在 15 秒内退出或返回非 0，会话会打印该日志尾部并自动回退 Openbox。
+
+### 20.4 插件调用
+
+完整的字段与回执说明见 [11.12 图形会话 API（x11）](#1112-图形会话-apix11)；这里只给最小示例：
+
+```javascript
+UINPlugin.callHost('x11', JSON.stringify({
+    action: 'open',
+    mode: 'app',                 // app | desktop
+    command: 'gimp $1',          // $1 替换为加引号的文件路径
+    file: '/storage/emulated/0/a.png',
+    width: 1280, height: 800,
+    backend: 'builtin',          // 可省略，跟随全局设置
+    callbackId: 'x11-1'
+}));
+
+window.UINPluginCallbacks = window.UINPluginCallbacks || {};
+window.UINPluginCallbacks['x11-1'] = function (json) {
+    const r = JSON.parse(json);
+    // 首次：{ ok, sessionId, port, display, mode, backend }
+    // 之后：{ event: 'exited' | 'failed' | 'stopped', ... }
+};
+```
+
+- `open` / `attach` / `stop` / `list` / `install` 五个动作。
+- `open` 成功后宿主会自动打开查看器；插件不需要自己导航。
+- `install` 只装组件，不起会话，适合在插件首次运行时预热。
+- 原生插件没有 `callHost`；需要图形界面时用 Web 插件壳，或在原生插件里直接调用 `GuiSessionManager`（不推荐，跨进程/生命周期要自己处理）。
+
+### 20.5 扩展桌面环境
+
+新增一套桌面环境只需要三步：
+
+1. 在 `GuiDesktopProfile` 里加枚举值，并给出 `id`。
+2. 在 `GuiScripts.installDesktop()` 里补 Debian 与 Termux 的包名。
+3. 在 `GuiScripts.session()` 的 `startCommand` 里补启动命令。
+
+注意：
+
+- 启动命令必须能在前台等待（`startxfce4`、`startlxde` 都会阻塞到桌面退出）；不要 `&` 后立刻返回，否则脚本会马上清理 X。
+- 桌面环境启动后会写 `${TMPDIR:-/tmp}/.uin-de-<display>` 标记；`appInSession` 看到这个标记就不会再补 openbox，避免和桌面自带的窗口管理器抢边框。
+- 标记与 `.uin-wm-<display>` 都放在 `TMPDIR`，容器重启后自然失效。
+- 所有后端都支持完整桌面：Termux 本机走 `pkg`，内置容器与 `termux_proot` 走容器内的 `apt`（因此 proot 需要 Debian / Ubuntu 系 rootfs）。新增桌面环境时，确认对应后端有可用的启动命令（`startxfce4` / `startlxde`），会话脚本会自动检测并在缺失时回退 Openbox。
+
+### 20.6 调试与排查
+
+- 日志 tag：`GuiSessionManager`（会话生命周期）、`GuiExec`（脚本输出）。
+- 内置后端的完整脚本日志在 `cacheDir/gui/*.log`；Termux 后端在 `/storage/emulated/0/UIN_Tool/.uin/logs/backend_<key>.log`。
+- 端口由宿主分配，插件只用回执里的 `port`；不要硬编码 5900。
+- 断线由 `VncConnection` 自动重连（最多 12 次，退避 400/800/1500/3000ms），也可调用 `retryNow()`。
+- 常见失败：容器未初始化（`container_not_ready`）、Termux 未授权（`supervisor_not_ready`）、dpkg 中断（日志含 `dpkg was interrupted`，查看器/启动器会给出修复入口）。
+- 程序面板里程序起不来：查看器会在 1.5 秒内检查进程是否立刻以非 0 退出，并把输出的前几行显示在底部提示；完整日志 tag 为 `GuiExec`，前缀 `[app:<名称>]`。
+- 程序列表与已装桌面按后端缓存在内存里；切换 Termux 后端时先显示缓存，只有缓存为空或点「刷新」才重新读，冷启动通常只需一次。
+
+---
+
+## 二十一、技术支持
+
+### 21.1 联系方式
 
 | 渠道 | 联系方式 |
 |------|----------|
@@ -2631,9 +2789,9 @@ Q15: 导出模板一直显示「导出中...」？
 
 | 项目 | 信息 |
 |------|------|
-| 文档版本 | 7.1.0 |
-| 对应应用版本 | v7.1.0 (Build 28) |
-| 最后更新 | 2026年11月27日 |
+| 文档版本 | 8.0.0 |
+| 对应应用版本 | v8.0.0 (Build 29) |
+| 最后更新 | 2026年12月4日 |
 
 ---
 

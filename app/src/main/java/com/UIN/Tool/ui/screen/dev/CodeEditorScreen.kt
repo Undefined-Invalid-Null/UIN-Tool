@@ -5566,12 +5566,15 @@ private fun EditorCanvas(
                 controller.attachedForcePlain = forcePlain
                 setEditorLanguage(editor, tab.name, tab.languageScope, forcePlain)
                 if (tab.content.length > FileAccess.LARGE_FILE_OPTIMIZE_CHARS) {
-                    // 6.2.0 批次41：切回大文档前显式等一次回收 —— 栈里可能还躺着上一份
-                    // 换下未久的大文档（200MB+ 的行结构），不等它回收就重建会双份驻留，
-                    // 直接把堆顶穿（2026-10-17 21:59:52 实测：小/大标签来回切换后
-                    // OutOfMemoryError 崩溃）。只在切到超 200 万字符的大文档时付这 ~60ms。
-                    System.gc()
-                    Thread.sleep(60)
+                    // 6.2.0 批次41：切回大文档前尽量回收上一份大文档的行结构。
+                    // M-2：原实现 System.gc() + Thread.sleep(60) 在主线程硬等，
+                    // 低端机上会直接卡顿甚至 ANR；改为只在堆压力确实偏高时触发一次
+                    // GC，不再 sleep —— GC 是尽力而为，页面本身仍能继续渲染。
+                    val runtime = Runtime.getRuntime()
+                    val used = runtime.totalMemory() - runtime.freeMemory()
+                    if (used > runtime.maxMemory() * 7 / 10) {
+                        System.gc()
+                    }
                 }
                 editor.setText(tab.content)
                 editor.post { editor.rerunAnalysis(); editor.invalidate() }

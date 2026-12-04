@@ -256,14 +256,14 @@ fun saveConfigToUIConfig(config: ConfigState) {
  * @param existingTop 当前那份配置，只用来保留本函数不编辑的顶级区块（nav/widget…）
  *   以及**另一模式**的渐变槽位；调用方必须传「这个风格自己的」配置。
  * @param saveWasDark 保存瞬间的深浅模式，决定渐变写进浅槽还是深槽。
- * @param seedGradientBothModes w.txt 第 5 条：首次进入某风格时两个模式槽都写
- *   该风格自己的预设渐变 —— 不继承另一个风格的槽值，两个风格系统互不干扰。
+ *
+ * 渐变属于全局设置，只跟浅色 / 深色模式有关；[existingTop] 里另一个模式的槽位
+ * 必须原样保留，切风格由 [com.UIN.Tool.utils.UIConfig.carryGlobalSections] 整体搬运。
  */
 fun buildUiConfigJson(
     config: ConfigState,
     existingTop: JSONObject,
-    saveWasDark: Boolean,
-    seedGradientBothModes: Boolean = false
+    saveWasDark: Boolean
 ): JSONObject {
     val full = JSONObject()
 
@@ -395,21 +395,6 @@ fun buildUiConfigJson(
         gradient.put("from_dark", existingGradient?.optString("from_dark", UIConfig.GRADIENT_DIR_BOTTOM_RIGHT) ?: UIConfig.GRADIENT_DIR_BOTTOM_RIGHT)
         gradient.put("to", config.gradientTo)
         gradient.put("to_dark", existingGradient?.optString("to_dark", UIConfig.GRADIENT_DIR_TOP_LEFT) ?: UIConfig.GRADIENT_DIR_TOP_LEFT)
-    }
-    // w.txt 第 5 条：首次进入某风格 —— 预设只有一组渐变，两个模式槽都写它。
-    if (seedGradientBothModes) {
-        val both = org.json.JSONArray()
-        config.gradientColors.forEach { both.put(it) }
-        gradient.put("color", config.gradientColor)
-        gradient.put("color_dark", config.gradientColor)
-        gradient.put("mode", config.gradientMode)
-        gradient.put("mode_dark", config.gradientMode)
-        gradient.put("colors", both)
-        gradient.put("colors_dark", org.json.JSONArray(both.toString()))
-        gradient.put("from", config.gradientFrom)
-        gradient.put("from_dark", config.gradientFrom)
-        gradient.put("to", config.gradientTo)
-        gradient.put("to_dark", config.gradientTo)
     }
     full.put("gradient", gradient)
 

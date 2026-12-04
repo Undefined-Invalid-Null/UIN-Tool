@@ -83,7 +83,10 @@ object RootfsManager {
             try {
                 val canonical = f.canonicalFile
                 if (canonical.exists() && canonical.isFile) return path
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                // L-4：符号链接损坏/无权限时继续走后面的 bin/ 扫描。
+                Logger.d(TAG, "canonical check failed for $path: ${e.message}")
+            }
         }
         // fallback: scan bin/ for any shell, prefer bash
         val binDir = File(rootfs, "bin")
@@ -232,13 +235,14 @@ object RootfsManager {
                     stagingDir.deleteRecursively()
                 }
 
-                // D-04：解压前预检可用空间，避免解到一半 ENOSPC 留下残缺 rootfs
+                // D-04：解压前预检可用空间，避免解到一半 ENOSPC 留下残缺 rootfs。
+                // 8.0.0 的 merged-usr rootfs 解压后约 190 MB，压缩包 24 MB，按 8 倍预留。
                 val assetSize = try {
                     context.assets.open(assetName).use { it.available().toLong() }
                 } catch (e: Exception) { 0L }
-                if (assetSize > 0 && !hasEnoughSpace(destDir.parentFile ?: destDir, assetSize * 4)) {
+                if (assetSize > 0 && !hasEnoughSpace(destDir.parentFile ?: destDir, assetSize * 8)) {
                     return@withContext Result.failure(
-                        java.io.IOException("insufficient storage: about ${assetSize * 4 / (1024 * 1024)} MB free space required")
+                        java.io.IOException("insufficient storage: about ${assetSize * 8 / (1024 * 1024)} MB free space required")
                     )
                 }
 
@@ -330,11 +334,11 @@ object RootfsManager {
             try {
                 if (stagingDir.exists()) stagingDir.deleteRecursively()
 
-                // D-04：解压前预检可用空间（解压物约为压缩包 4 倍）
+                // D-04：解压前预检可用空间（merged-usr rootfs 解压物约为压缩包 8 倍）
                 val compressedBytes = tarFile.length()
-                if (compressedBytes > 0 && !hasEnoughSpace(destDir.parentFile ?: destDir, compressedBytes * 4)) {
+                if (compressedBytes > 0 && !hasEnoughSpace(destDir.parentFile ?: destDir, compressedBytes * 8)) {
                     return@withContext Result.failure(
-                        java.io.IOException("insufficient storage: about ${compressedBytes * 4 / (1024 * 1024)} MB free space required")
+                        java.io.IOException("insufficient storage: about ${compressedBytes * 8 / (1024 * 1024)} MB free space required")
                     )
                 }
 
@@ -534,7 +538,9 @@ object RootfsManager {
                                         android.system.Os.stat(item.file.absolutePath)
                                     }
                                     entry.mode = st.st_mode
-                                } catch (_: Exception) {}
+                                } catch (e: Exception) {
+                                    Logger.d(TAG, "stat mode failed for ${item.file}: ${e.message}")
+                                }
 
                                 when (item.flag) {
                                     TarArchiveEntry.LF_DIR,
@@ -575,8 +581,9 @@ object RootfsManager {
         // D-05：tar 中硬链接的目标常出现在链接条目**之后**，原先目标不存在就只打 warning 丢弃
         // → 导入的 rootfs 缺文件。先记账，遍历结束后统一补齐。
         val pendingLinks = mutableListOf<Triple<String, String, Int>>() // (entry 路径, 目标路径, mode)
+        // H-5：延迟补链接的循环在 use{} 之外，canonical 根必须提到外层。
+        val rootCanonical = destDir.canonicalFile
         TarArchiveInputStream(inputStream).use { tar ->
-            val rootCanonical = destDir.canonicalFile
             var entry: TarArchiveEntry?
             while (tar.nextTarEntry.also { entry = it } != null) {
                 val e = entry ?: continue
@@ -604,9 +611,25 @@ object RootfsManager {
                         deleteIfExists(outFile)
                         try {
                             val linkName = e.linkName.orEmpty()
-                            if (linkName.isNotEmpty()) {
+                            // H-5：绝对目标是容器内路径（proot 会翻译），原样创建；
+                            // 但无论绝对还是相对，canonical 后逃出 rootfs 的都拒绝。
+                            // 绝对目标按归档根解析（/a/b → destDir/a/b），这样 `/../x`
+                            // 这类带 .. 的绝对目标也能被识别为越界。
+                            val escapes = linkName.isNotEmpty() && run {
+                                val resolved = if (linkName.startsWith("/")) {
+                                    File(destDir, linkName.removePrefix("/")).canonicalFile
+                                } else {
+                                    File(outFile.parentFile ?: rootCanonical, linkName).canonicalFile
+                                }
+                                val rootPath = rootCanonical.path
+                                !(resolved.path == rootPath ||
+                                    resolved.path.startsWith(rootPath + File.separator))
+                            }
+                            if (linkName.isNotEmpty() && !escapes) {
                                 Os.symlink(linkName, outFile.absolutePath)
                                 Logger.d(TAG, "RootfsManager: symlink: $normalized -> $linkName")
+                            } else if (escapes) {
+                                Logger.w(TAG, "RootfsManager: rejected escaping symlink: $normalized -> $linkName")
                             }
                         } catch (ex: Exception) {
                             Logger.w(TAG, "RootfsManager: cannot create symlink $normalized: ${ex.message}")
@@ -621,8 +644,11 @@ object RootfsManager {
                             val linkName = e.linkName.orEmpty()
                             if (linkName.isNotEmpty()) {
                                 val normalizedTarget = linkName.removePrefix("/")
-                                val targetFile = File(destDir, normalizedTarget)
-                                if (targetFile.exists() && targetFile.isFile) {
+                                // H-5：目标必须 canonical 后仍在 rootfs 内，否则可能把宿主文件复制进容器。
+                                val targetFile = resolveLinkTarget(destDir, rootCanonical, normalizedTarget)
+                                if (targetFile == null) {
+                                    Logger.w(TAG, "RootfsManager: rejected escaping hardlink: $normalized -> $linkName")
+                                } else if (targetFile.exists() && targetFile.isFile) {
                                     targetFile.copyTo(outFile, overwrite = true)
                                     // Use target file's permissions if link entry mode is 0
                                     val mode = if (e.mode != 0) e.mode else {
@@ -664,7 +690,11 @@ object RootfsManager {
         while (pending.isNotEmpty() && guard-- > 0) {
             val unresolved = mutableListOf<Triple<String, String, Int>>()
             for ((entryPath, targetPath, mode) in pending) {
-                val targetFile = File(destDir, targetPath.removePrefix("/"))
+                val targetFile = resolveLinkTarget(destDir, rootCanonical, targetPath)
+                if (targetFile == null) {
+                    Logger.w(TAG, "RootfsManager: rejected escaping deferred hardlink: $entryPath -> $targetPath")
+                    continue
+                }
                 if (!targetFile.exists() || !targetFile.isFile) {
                     unresolved.add(Triple(entryPath, targetPath, mode))
                     continue
@@ -693,6 +723,22 @@ object RootfsManager {
         }
     }
 
+    /**
+     * H-5：把 tar 链接目标解析成 rootfs 内的文件。
+     * 绝对路径按归档根处理（`/a/b` → `destDir/a/b`），canonical 后仍在 rootfs 外则返回 null。
+     */
+    private fun resolveLinkTarget(destDir: File, rootCanonical: File, linkName: String): File? {
+        val raw = linkName.replace('\\', '/').removePrefix("/")
+        if (raw.isBlank() || raw.indexOf('\u0000') >= 0) return null
+        val target = try {
+            File(destDir, raw).canonicalFile
+        } catch (_: Exception) {
+            return null
+        }
+        val rootPath = rootCanonical.path
+        return if (target.path == rootPath || target.path.startsWith(rootPath + File.separator)) target else null
+    }
+
     private fun normalizeEntryName(rawName: String): String? {
         val trimmed = rawName.trim().replace('\\', '/')
         if (trimmed.isBlank() || trimmed.indexOf('\u0000') >= 0) return null
@@ -719,7 +765,11 @@ object RootfsManager {
         var permissions = mode and 0b1111_1111_1111 // 0o7777
         if (permissions == 0) return
         permissions = if (file.isDirectory) permissions or 448 else permissions or 384
-        try { Os.chmod(file.absolutePath, permissions) } catch (_: Exception) {}
+        try {
+            Os.chmod(file.absolutePath, permissions)
+        } catch (e: Exception) {
+            Logger.d(TAG, "chmod failed for ${file.absolutePath}: ${e.message}")
+        }
     }
 
     /**

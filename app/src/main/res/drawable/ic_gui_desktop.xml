@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    「图形桌面」入口图标：单色显示器，交给调用方按主题色着色。
+
+    外框、支架、底座是一整块实心形状，屏幕区域用 evenOdd 挖空 ——
+    着色后看到的是「主题色的显示器轮廓」，中间的屏幕透出按钮底色，
+    深浅主题下都不会出现一块突兀的白方块。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 显示器外框 + 挖空的屏幕 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M4,3 h16 a2,2 0 0 1 2,2 v10 a2,2 0 0 1 -2,2 h-16 a2,2 0 0 1 -2,-2 v-10 a2,2 0 0 1 2,-2 z M4.8,4.6 h14.4 a1.2,1.2 0 0 1 1.2,1.2 v8.4 a1.2,1.2 0 0 1 -1.2,1.2 h-14.4 a1.2,1.2 0 0 1 -1.2,-1.2 v-8.4 a1.2,1.2 0 0 1 1.2,-1.2 z" />
+
+    <!-- 支架 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.6,17 h2.8 v2.3 h-2.8 z" />
+
+    <!-- 底座 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7.9,19.3 h8.2 a1,1 0 0 1 1,1 v0.5 a1,1 0 0 1 -1,1 h-8.2 a1,1 0 0 1 -1,-1 v-0.5 a1,1 0 0 1 1,-1 z" />
+
+</vector>

@@ -83,7 +83,7 @@ fun DevScreen() {
         UnifiedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
-            UnifiedSectionTitle(Str.get(R.string.terminal))
+            UnifiedSectionTitle(Str.get(R.string.debian_terminal))
             Text(
                 text = Str.get(R.string.a_full_linux_terminal_environment_nb),
                 style = MaterialTheme.typography.bodyMedium,
@@ -110,16 +110,17 @@ fun DevScreen() {
                 )
                 UnifiedButton(
                     variant = ButtonVariant.Outlined,
-                    text = Str.get(R.string.terminal_settings),
-                    icon = Icons.Default.Settings,
+                    text = Str.get(R.string.gui_desktop_title),
+                    iconRes = R.drawable.ic_gui_desktop,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    borderColor = MaterialTheme.colorScheme.primary,
                     onClick = {
                         try {
-                            val intent = Intent(context, com.UIN.Tool.ui.screen.manage.BackendSettingsActivity::class.java)
-                            context.startActivity(intent)
-                            AppLog.i(TAG, Str.get(R.string.open_terminal_settings))
+                            com.UIN.Tool.ui.screen.gui.GuiActivity.start(context)
+                            AppLog.i(TAG, Str.get(R.string.gui_desktop_title))
                         } catch (e: Exception) {
-                            AppLog.e(TAG, Str.get(R.string.failed_to_open_terminal_settings), e)
-                            AppToast.error(context, Str.get(R.string.failed_to_open_settings_e_message, e.message))
+                            AppLog.e(TAG, Str.get(R.string.gui_start_failed), e)
+                            AppToast.error(context, e.message ?: Str.get(R.string.gui_start_failed))
                         }
                     },
                     modifier = Modifier.weight(1f)

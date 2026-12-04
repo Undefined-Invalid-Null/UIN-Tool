@@ -5,11 +5,14 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.UIN.Tool.R
+import com.UIN.Tool.UinApplication
 import com.UIN.Tool.constants.AppConstants
 import com.UIN.Tool.log.Logger
 import com.UIN.Tool.utils.Str
 import java.io.File
 import java.io.FileWriter
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,9 +37,12 @@ import java.util.concurrent.TimeUnit
  * - shutdown       宿主退出时写入；supervisor 拾取后自行退出（容器随之退出）
  *
  * proot 模式启动命令：
- *   proot-distro login <container> --bind '<plugins根>:/plugins' -- sh -c 'sh /plugins/.uin/supervisor.sh /plugins'
+ *   proot-distro login <container> --bind '<plugins根>:/plugins' --bind '/storage/emulated/0:/storage/emulated/0' -- sh -lc '<校验并启动 supervisor.sh>'
  * 本机模式启动命令：
- *   sh '<plugins根>/.uin/supervisor.sh' '<plugins根>'
+ *   bash -lc '<校验并启动 supervisor.sh>'
+ *
+ * 两边的「校验并启动」都会把 supervisor.sh 复制到 Termux 私有 tmp，
+ * 对副本做 SHA-256 比对后再执行，防止共享目录里的脚本被替换。
  *
  * 生命周期：宿主存活期间 supervisor 常驻（即使所有后端回收完）；宿主退出时写
  * shutdown + 停止写 host_alive，supervisor 在下一轮检测到后退出，容器随之关闭。
@@ -51,6 +57,25 @@ object SharedSupervisor {
     private const val HOST_ALIVE_FILE = "host_alive"
     private const val SHUTDOWN_FILE = "shutdown"
     private const val KEEP_ALIVE_FILE = "keep_alive"
+    /** supervisor 当前运行模式：proot（Termux 的 proot-distro 容器）或 termux（Termux 本机） */
+    private const val MODE_FILE = "mode"
+
+    /**
+     * S-1：命令签名密钥。
+     *
+     * 控制目录在共享存储上，任何有存储权限的应用都能往里写 `cmd/` 下的命令文件。只靠目录权限
+     * 挡不住（FUSE 上 chmod 也未必生效），所以在应用私有目录保存一个随机密钥，拉起
+     * supervisor 时通过命令行传进去；每条启动/停止命令附带 SHA-256(secret + 内容)，
+     * supervisor 验签通过才执行。第三方能写文件，但拿不到密钥就伪造不了签名。
+     */
+    private const val SECRET_FILE = "supervisor_secret"
+
+    /** 协议版本：旧 supervisor 不验签，升级后必须重启一次让新脚本生效。 */
+    private const val PROTO_FILE = "proto"
+    private const val PROTO_VERSION = "2"
+
+    @Volatile
+    private var cachedSecret: String? = null
 
     /** 宿主写 host_alive 的周期（毫秒），与插件管理器清理任务同节奏 */
     private const val HOST_ALIVE_INTERVAL_MS = 30_000L
@@ -109,6 +134,66 @@ object SharedSupervisor {
     private fun shutdownFile(): File = File(ctrlDir(), SHUTDOWN_FILE)
 
     private fun keepAliveFile(): File = File(ctrlDir(), KEEP_ALIVE_FILE)
+
+    private fun modeFile(): File = File(ctrlDir(), MODE_FILE)
+
+    private fun protoFile(): File = File(ctrlDir(), PROTO_FILE)
+
+    // ==================== 命令签名（S-1） ====================
+
+    /** 读取或生成应用私有的命令签名密钥；重启宿主后仍沿用同一把。 */
+    private fun loadOrCreateSecret(context: Context): String {
+        cachedSecret?.let { return it }
+        synchronized(this) {
+            cachedSecret?.let { return it }
+            val file = File(context.filesDir, SECRET_FILE)
+            val existing = try {
+                if (file.isFile) file.readText().trim().takeIf { it.length >= 32 } else null
+            } catch (_: Exception) {
+                null
+            }
+            val secret = existing ?: generateSecret()
+            try {
+                if (existing == null) file.writeText(secret)
+            } catch (e: Exception) {
+                Logger.w(TAG, "failed to persist supervisor secret: ${e.message}")
+            }
+            cachedSecret = secret
+            return secret
+        }
+    }
+
+    private fun generateSecret(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    /** 与 supervisor.sh 的 `printf '%s' "$SECRET"; cat "$file" | sha256sum` 保持一致。 */
+    private fun sign(content: String, secret: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(secret.toByteArray(Charsets.UTF_8))
+        digest.update(content.toByteArray(Charsets.UTF_8))
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** 当前进程可用的密钥；没有 context 时退回应用上下文。 */
+    /** 先写同目录临时文件再 rename，避免 supervisor 读到只写了一半的命令。 */
+    private fun writeAtomic(file: File, content: String) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(file)) {
+            tmp.copyTo(file, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    private fun commandSecret(context: Context? = null): String {
+        cachedSecret?.let { return it }
+        val ctx = context ?: runCatching { UinApplication.getAppContext() }.getOrNull()
+        return if (ctx != null) loadOrCreateSecret(ctx) else ""
+    }
 
     /**
      * 后端键 → 通信文件名。
@@ -169,13 +254,12 @@ object SharedSupervisor {
     }
 
     /** 把 supervisor.sh 写入控制目录（幂等：内容一致则不重写）。 */
-    private fun ensureScriptWritten(context: Context, root: String) {
+    private fun ensureScriptWritten(root: String, content: String) {
+        if (content.isEmpty()) return
         try {
             val dir = ctrlDir()
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, SUPERVISOR_SCRIPT)
-            val content = buildSupervisorScript(context, root)
-            if (content.isEmpty()) return
             if (file.exists() && file.readText() == content) return
             file.writeText(content)
             Logger.d(TAG, "supervisor.sh written (root=$root)")
@@ -184,18 +268,59 @@ object SharedSupervisor {
         }
     }
 
+    private fun sha256Hex(content: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(content.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    /**
+     * S-1 收尾：共享目录里的 `supervisor.sh` 可能被第三方替换。
+     *
+     * 启动时不再直接 `sh supervisor.sh`，而是：
+     * 1. 把它复制到 Termux 私有 tmp（其它应用写不到）；
+     * 2. 对**副本**算 SHA-256，与 assets 中的内容比对；
+     * 3. 校验通过后 `exec` 这份副本。
+     *
+     * 校验与执行的是同一个文件，避免「验完再被换」的 TOCTOU 窗口；
+     * 共享目录里的原件被改只会让校验失败、启动被拒，不会执行篡改后的脚本。
+     */
+    private fun buildVerifiedLaunch(
+        scriptPath: String,
+        content: String,
+        root: String,
+        secret: String
+    ): String {
+        val expected = sha256Hex(content)
+        return "S=" + shQ(scriptPath) + "; " +
+            "T=\"\${TMPDIR:-/tmp}/supervisor.sh.\$\$\"; " +
+            "rm -f \"\${TMPDIR:-/tmp}\"/supervisor.sh.* 2>/dev/null; " +
+            "cp \"\$S\" \"\$T\" 2>/dev/null || { echo 'UIN supervisor: cannot stage script' >&2; exit 90; }; " +
+            "H=\$(sha256sum \"\$T\" 2>/dev/null | awk '{print \$1}'); " +
+            "if [ \"\$H\" != " + shQ(expected) + " ]; then rm -f \"\$T\"; " +
+            "echo 'UIN supervisor: script integrity check failed' >&2; exit 91; fi; " +
+            "exec sh \"\$T\" " + shQ(root) + " " + shQ(secret)
+    }
+
     // ==================== 存活检测 ====================
 
     /** 杀掉残留的旧 supervisor 及其所有子进程（App 启动时调用）。 */
     @JvmStatic
     fun killStaleProcesses() {
+        // C-22：keep_alive 开启时 supervisor/后端是「有意常驻」，不是残留进程；
+        // 原先无条件 kill 等于一重启宿主就掐掉用户刚开着的常驻服务。
+        if (keepAliveFile().exists() && isSupervisorAlive()) {
+            Logger.i(TAG, "keep_alive active, skip killing supervisor processes")
+            return
+        }
+        killSupervisorProcesses()
+    }
+
+    /**
+     * 无条件杀掉 supervisor 进程树。
+     * 模式切换（本机 ↔ proot）必须用这条：keep_alive 开着时也要能换环境。
+     */
+    private fun killSupervisorProcesses() {
         try {
-            // C-22：keep_alive 开启时 supervisor/后端是「有意常驻」，不是残留进程；
-            // 原先无条件 kill 等于一重启宿主就掐掉用户刚开着的常驻服务。
-            if (keepAliveFile().exists() && isSupervisorAlive()) {
-                Logger.i(TAG, "keep_alive active, skip killing supervisor processes")
-                return
-            }
             // B-01：原先无条件 `waitFor() + Thread.sleep(300)`，在主线程冷启动时固定卡 ≥300ms。
             // 改为：脚本回显真正命中的 PID —— 没有残留进程时零等待；
             // 命中时用轮询（kill -0，最多 6×50ms，通常首次即返回）替代固定 sleep。
@@ -220,7 +345,47 @@ object SharedSupervisor {
                     attempts++
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Logger.w(TAG, "killStaleProcesses failed: ${e.message}")
+        }
+    }
+
+    // ==================== 运行模式（本机 / proot） ====================
+
+    /** 当前 supervisor 模式；null 表示老版本留下的 supervisor，没有 mode 文件。 */
+    private fun readSupervisorMode(): Boolean? = try {
+        val f = modeFile()
+        if (!f.exists()) null else f.readText().trim() == "proot"
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun writeSupervisorMode(prootMode: Boolean) {
+        try {
+            val dir = ctrlDir()
+            if (!dir.exists()) dir.mkdirs()
+            modeFile().writeText(if (prootMode) "proot" else "termux")
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * 切换 supervisor 运行模式：写 shutdown 让它自己退出，再强杀残留。
+     * 单例 supervisor 同一时刻只能跑在一种环境里，GUI 里选「实体 Termux」和
+     * 「Termux proot」会互相触发切换。
+     */
+    private fun stopSupervisorForModeSwitch() {
+        try {
+            shutdownFile().writeText("mode-switch")
+            val deadline = System.currentTimeMillis() + 8_000
+            while (System.currentTimeMillis() < deadline && isSupervisorAlive()) {
+                Thread.sleep(200)
+            }
+            aliveFile().delete()
+            killSupervisorProcesses()
+            Logger.i(TAG, "supervisor stopped for mode switch")
+        } catch (_: Exception) {
+        }
     }
 
     private fun anyPidsAlive(pids: String): Boolean {
@@ -248,7 +413,9 @@ object SharedSupervisor {
             val alive = aliveFile()
             if (alive.exists()) alive.delete()
             killStaleProcesses()
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Logger.w(TAG, "killStaleSupervisor failed: ${e.message}")
+        }
     }
 
     fun isSupervisorAlive(): Boolean {
@@ -346,17 +513,45 @@ object SharedSupervisor {
 
     /**
      * 确保共享 supervisor 已运行。
-     * - 若已存活（alive 新鲜）直接返回 true；
-     * - 否则根据后端环境（proot / 本机）通过 RUN_COMMAND 拉起，并等待就绪。
+     * - 若已存活（alive 新鲜）且模式一致直接返回 true；
+     * - 模式不一致时先停掉旧 supervisor 再按新模式拉起；
+     * - 否则通过 RUN_COMMAND 拉起，并等待就绪。
+     *
+     * @param prootMode true = 在 Termux 的 proot-distro 容器里，false = Termux 本机。
+     *                  默认跟随全局后端配置，GUI 选后端时会显式传值。
      * 拉不起来（权限/安装问题）返回 false。
+     *
+     * 加锁：GUI 启动器会并行读取程序列表与探测桌面，两个线程同时进来会各自
+     * 判定「supervisor 未运行」并重复拉起；串行化后第二个调用只会读到已就绪。
      */
-    fun ensureSupervisor(context: Context): Boolean {
+    @Synchronized
+    fun ensureSupervisor(
+        context: Context,
+        prootMode: Boolean = BackendConfig.isProotEnv(context)
+    ): Boolean {
         val t0 = System.currentTimeMillis()
         lastError = null
         if (isSupervisorAlive()) {
-            startHostAliveTicker()
-            perfLog("ensureSupervisor: already alive, ${System.currentTimeMillis() - t0}ms")
-            return true
+            val running = readSupervisorMode()
+            val protoOk = try {
+                protoFile().readText().trim() == PROTO_VERSION
+            } catch (_: Exception) {
+                false
+            }
+            if ((running == null || running == prootMode) && protoOk) {
+                // 老版本没有 mode 文件：按这次请求补齐，避免下一次误判成「模式不一致」
+                if (running == null) writeSupervisorMode(prootMode)
+                startHostAliveTicker()
+                perfLog("ensureSupervisor: already alive, ${System.currentTimeMillis() - t0}ms")
+                return true
+            }
+            if (!protoOk) {
+                // 旧 supervisor 不验签，必须重启一次才会加载带签名的命令协议。
+                Logger.i(TAG, "supervisor protocol mismatch, restarting to enable command signing")
+            } else {
+                Logger.i(TAG, "supervisor mode mismatch (running=$running want=$prootMode), restarting")
+            }
+            stopSupervisorForModeSwitch()
         }
         // 杀掉残留的旧 supervisor 进程（alive 文件过期但进程还在）
         killStaleSupervisor()
@@ -374,24 +569,37 @@ object SharedSupervisor {
             return false
         }
 
-        val root = if (BackendConfig.isProotEnv(context)) "/plugins" else AppConstants.PLUGIN_DIR
-        ensureScriptWritten(context, root)
+        val root = if (prootMode) "/plugins" else AppConstants.PLUGIN_DIR
+        val scriptContent = buildSupervisorScript(context, root)
+        if (scriptContent.isEmpty()) {
+            lastError = Str.get(R.string.backend_cmd_dispatch_failed, "supervisor.sh unavailable")
+            return false
+        }
+        ensureScriptWritten(root, scriptContent)
+        // S-1：命令签名密钥只通过启动命令行传给 supervisor，不落到共享存储。
+        val secret = loadOrCreateSecret(context)
+        val scriptPath = if (prootMode) "/plugins/.uin/$SUPERVISOR_SCRIPT"
+            else "${AppConstants.PLUGIN_DIR}/.uin/$SUPERVISOR_SCRIPT"
         // 必须在 RUN_COMMAND **之前**：目录先归宿主、且放开读写，
         // supervisor 的 `mkdir -p` 才不会再以 Termux 的 umask(0700) 建一遍。
         ensureCtrlDirs()
         val t2 = System.currentTimeMillis()
         perfLog("ensureSupervisor: not alive, writing script took ${t2 - t1}ms")
 
-        val intent = if (BackendConfig.isProotEnv(context)) {
+        val intent = if (prootMode) {
             val container = BackendConfig.getContainer(context)
             val bind = "${AppConstants.PLUGIN_DIR}:/plugins"
-            val inner = "sh /plugins/.uin/$SUPERVISOR_SCRIPT /plugins"
-            Logger.i(TAG, "proot mode: container=$container, bind=$bind")
+            // GUI 程序要能直接打开手机上的文件；proot-distro 是否默认挂共享存储
+            // 因版本而异，这里显式绑定，和内置容器的默认 bind 保持一致。
+            val sharedBind = "/storage/emulated/0:/storage/emulated/0"
+            val inner = buildVerifiedLaunch(scriptPath, scriptContent, root, secret)
+            Logger.i(TAG, "proot mode: container=$container, binds=$bind,$sharedBind")
             RealTermuxRuntime.buildRunCommandIntent(
                 commandPath = RealTermuxRuntime.PROOT_DISTRO_PATH,
                 arguments = arrayOf(
                     "login", container,
                     "--bind", bind,
+                    "--bind", sharedBind,
                     "--", "sh", "-lc", inner
                 ),
                 workDir = AppConstants.PLUGIN_DIR,
@@ -400,10 +608,9 @@ object SharedSupervisor {
                 background = true
             )
         } else {
-            val script = "${AppConstants.PLUGIN_DIR}/.uin/$SUPERVISOR_SCRIPT"
             RealTermuxRuntime.buildRunCommandIntent(
                 commandPath = RealTermuxRuntime.BASH_PATH,
-                arguments = arrayOf("-lc", "sh ${shQ(script)} ${shQ(AppConstants.PLUGIN_DIR)}"),
+                arguments = arrayOf("-lc", buildVerifiedLaunch(scriptPath, scriptContent, root, secret)),
                 workDir = AppConstants.PLUGIN_DIR,
                 shellName = "uin-supervisor",
                 commandLabel = Str.get(R.string.start_backend_supervisor),
@@ -416,9 +623,15 @@ object SharedSupervisor {
             Logger.e(TAG, Str.get(R.string.real_termux_run_command_permission_denied))
             return false
         }
+        writeSupervisorMode(prootMode)
+        try {
+            protoFile().writeText(PROTO_VERSION)
+        } catch (e: Exception) {
+            Logger.w(TAG, "failed to write supervisor protocol version: ${e.message}")
+        }
         val t4 = System.currentTimeMillis()
         perfLog("startRunCommand: ${t4 - t3}ms")
-        Logger.i(TAG, "startRunCommand sent, isProot=${BackendConfig.isProotEnv(context)}, script=${AppConstants.PLUGIN_DIR}/.uin/$SUPERVISOR_SCRIPT")
+        Logger.i(TAG, "startRunCommand sent, prootMode=$prootMode, script=${AppConstants.PLUGIN_DIR}/.uin/$SUPERVISOR_SCRIPT")
 
         // 等待 supervisor 就绪（alive 出现）
         val deadline = System.currentTimeMillis() + SUPERVISOR_READY_TIMEOUT_MS
@@ -461,7 +674,16 @@ object SharedSupervisor {
         return try {
             ensureCtrlDirs()
             val fk = fileKey(key)
-            File(cmdDir(), "$fk.cmd").writeText(script)
+            val secret = commandSecret()
+            if (secret.isEmpty()) {
+                Logger.e(TAG, "command secret unavailable, refuse to dispatch start for $key")
+                lastError = Str.get(R.string.backend_cmd_dispatch_failed, "secret unavailable")
+                return false
+            }
+            // S-1：先写签名、再写命令文件，且命令用临时文件原子替换。
+            // 反过来的话 supervisor 可能先看到 .cmd 而 .sig 还没落盘，把合法命令删掉。
+            File(cmdDir(), "$fk.sig").writeText(sign(script, secret))
+            writeAtomic(File(cmdDir(), "$fk.cmd"), script)
             File(idleDir(), fk).writeText(idleMin.toString())
             Logger.d(TAG, "start requested for $key (file=$fk.cmd, idle=$idleMin)")
             true
@@ -476,7 +698,15 @@ object SharedSupervisor {
     fun requestStop(key: String) {
         try {
             ensureCtrlDirs()
-            File(stopDir(), fileKey(key)).writeText("1")
+            val fk = fileKey(key)
+            val secret = commandSecret()
+            if (secret.isEmpty()) {
+                Logger.e(TAG, "command secret unavailable, refuse to dispatch stop for $key")
+                return
+            }
+            // 同样先写签名，避免 supervisor 把还没有签名的 stop 当成伪造请求删掉。
+            File(stopDir(), "$fk.sig").writeText(sign("1", secret))
+            File(stopDir(), fk).writeText("1")
             Logger.d(TAG, "stop requested for $key")
         } catch (e: Exception) {
             Logger.e(TAG, "failed to request stop for $key: ${e.message}", e)
@@ -494,6 +724,9 @@ object SharedSupervisor {
         null
     }
 
+    /** supervisor 为某个后端保存的日志文件（logs/backend_<key>.log）。 */
+    fun backendLogFile(key: String): File = File(logsDir(), "backend_${fileKey(key)}.log")
+
     /**
      * 读取 supervisor 为某个后端保存的日志尾部（logs/backend_<key>.log）。
      *
@@ -502,7 +735,7 @@ object SharedSupervisor {
      * 日志里。启动超时与引导弹窗都读它，避免用户面对一句无信息量的超时提示。
      */
     fun readBackendLogTail(key: String, maxChars: Int = 1600): String? = try {
-        val f = File(logsDir(), "backend_${fileKey(key)}.log")
+        val f = backendLogFile(key)
         if (!f.isFile || f.length() == 0L) {
             null
         } else {
@@ -532,6 +765,8 @@ object SharedSupervisor {
             idleDir().listFiles()?.forEach { it.delete() }
             stopDir().listFiles()?.forEach { it.delete() }
             rcDir().listFiles()?.forEach { it.delete() }
+            cmdDir().listFiles()?.forEach { it.delete() }
+            File(ctrlDir(), "done").listFiles()?.forEach { it.delete() }
         } catch (_: Exception) {
         }
     }

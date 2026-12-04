@@ -1,7 +1,7 @@
 # UIN Tool
 
-![Version](https://img.shields.io/badge/version-7.1.0-blue)
-![Build](https://img.shields.io/badge/build-28-green)
+![Version](https://img.shields.io/badge/version-8.0.0-blue)
+![Build](https://img.shields.io/badge/build-29-green)
 ![Android](https://img.shields.io/badge/Android-6.0%2B-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-orange)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-purple)
@@ -20,6 +20,7 @@ UIN Tool 是一个基于 Kotlin + Jetpack Compose 重构的 Android 插件化框
 - **灵活**：支持网格/列表视图切换，支持分类管理
 - **现代化**：基于 Jetpack Compose 构建，Material 3 设计语言
 - **强大**：内置 PRoot Linux 环境，支持 Python/Node.js/PHP 后端
+- **图形化**：内置 X11 桌面与单程序会话，由应用内 RFB 查看器渲染
 - **持久化**：插件数据独立存储，更新时自动保留用户数据
 - **全能文件管理**：双窗格浏览、归档就地解压与打包、图片查看器、APK 信息页、书签与历史、递归搜索、深链定位、并排对比、按类型着色的文件图标
 - **统一打开方式**：每个后缀可设默认打开器；内置 / 插件 / 系统建议 / 全部四档候选，插件档直接用顶栏搜索
@@ -62,6 +63,27 @@ UIN Tool 支持两种后端模式：
 
 ---
 
+## 图形桌面（8.0.0）
+
+容器里可以跑真正的 X11 桌面，由应用内的 RFB 查看器显示。
+
+| 项目 | 说明 |
+|------|------|
+| **服务端** | Xvfb + x11vnc，按需从容器包管理器安装（Debian 用 apt，Termux 用 pkg），不随 APK 打包 |
+| **客户端** | 纯 Kotlin RFB 客户端（raw + copyrect），手势与输入法用 Compose 实现，查看器在应用内运行 |
+| **两个入口** | 桌面会话（openbox 窗口管理器 + 一个终端）或单程序；共用同一套会话引擎 |
+| **完整桌面** | 默认只带 openbox；可在图形桌面页安装 XFCE / LXDE，获得面板、文件管理器、桌面图标与开始菜单 |
+| **三条后端** | 内置 PRoot 容器、实体 Termux、Termux 里的 proot-distro 容器 |
+| **输入** | 触屏 / 触摸板两种模式：单指移动与滚动、双指滚动、捏合缩放、长按右键、指针加速；底部按键条含 Esc/Tab/Ctrl/Alt/Shift/Super/方向键/F1–F12，支持长按锁定 |
+| **中文输入** | 非 ASCII 文本用 `xdotool` 注入，Xvfb 下也能打中文 |
+| **生命周期** | 同一时刻一个会话；退出页面后会话在后台继续（有通知），结束要显式点停止 |
+| **插件 API** | `callHost('x11', ...)`，动作 `open` / `attach` / `stop` / `list` / `install`，事件 `exited` / `failed` / `stopped` |
+| **rootfs** | merged-usr 布局，仍是 xz 压缩（24.1 MiB），首次使用解压 |
+
+图形组件在首次启动会话时下载，两种模式安装的组件相同（含 openbox 与 xterm），约 87 MiB。
+
+---
+
 ## 文件管理（双窗格）
 
 底栏「文件」是内置文件管理器：左右两个窗格各自独立浏览，复制与移动在两窗之间流转。
@@ -83,13 +105,13 @@ UIN Tool 支持两种后端模式：
 
 ## 版本信息
 
-### 当前版本：v7.1.0 (Build 28)
+### 当前版本：v8.0.0 (Build 29)
 
 | 项目 | 信息 |
 |------|------|
-| 版本号 | 7.1.0 |
-| 版本代码 | 28 |
-| 更新日期 | 2026年11月27日 |
+| 版本号 | 8.0.0 |
+| 版本代码 | 29 |
+| 更新日期 | 2026年12月4日 |
 | 最低 Android 版本 | 6.0 (API 23) |
 | 目标 Android 版本 | 9 (API 28) |
 | 编译 SDK 版本 | 37 |
@@ -99,6 +121,7 @@ UIN Tool 支持两种后端模式：
 
 | 版本 | 构建号 | 日期 | 亮点 |
 |------|--------|------|------|
+| v8.0.0 | 29 | 2026-12-04 | 内置图形桌面（Xvfb + x11vnc，应用内 Kotlin RFB 查看器），桌面/单程序两种入口、三条后端，新增插件 x11 桥；rootfs 换成 merged-usr（24.1 MiB，原 42.1 MiB）并缩减 APK |
 | v7.1.0 | 28 | 2026-11-27 | 插件安全专项（TPK JAR v1 签名 + 信任表 + 完整性校验 + 私有镜像，移除声明式权限），原生插件统一到宿主 UinViews 控件；文件选择器重写为单窗格，横滑多选与文件管理器一致；文件页支持应用图标角标与 `data/app` 随机目录；插件下载支持暂停 / 续传，引导页与弹窗交互统一 |
 | v7.0.0 | 27 | 2026-11-19 | 双窗格文件管理器（归档就地浏览与写入、图片查看器、APK 信息页、压缩解压、书签历史搜索、深链定位、并排对比），打开方式合并为单一入口；代码编辑器全文搜索重做并新增 9 种语法；插件权限管理改为两级页面；风格系统按风格隔离配置；构建链升至 AGP 9.1.1 / Kotlin 2.4.21 / Gradle 9.3.1 / compileSdk 37 / Compose BOM 2026.09.00 / Coil 3.6.3 |
 | v6.2.0 | 26 | 2026-10-31 | 代码编辑器专项（文件树/多标签/直接磁盘读写/ACTION_VIEW 对外入口、Unified 界面统一、四轮语法高亮根因修复、sora 0.24.6 + Kotlin 2.3.10） |
@@ -145,12 +168,12 @@ UIN Tool 支持两种后端模式：
 | 终端 | 终端模拟器 | 已实现 | 基于 PRoot |
 | 终端 | Linux 环境 | 已实现 | APT / pacman / apk 包管理 |
 | 终端 | 多会话支持 | 已实现 | 多个会话同时运行 |
-| 后端集成 | Python 后端 | 已实现 | 自动启动 Python |
-| 后端集成 | Node.js 后端 | 已实现 | 自动启动 Node.js |
-| 后端集成 | PHP 后端 | 已实现 | 自动启动 PHP |
-| 后端集成 | 二进制后端 | 已实现 | 选择可执行文件 |
-| 后端集成 | 健康检查 | 已实现 | /health 端点 |
-| 后端集成 | 进程管理 | 已实现 | 自动启动/停止 |
+| 终端 | 图形桌面 | 已实现 | Xvfb + x11vnc + 应用内 RFB 查看器，桌面或单程序 |
+| 终端 | 插件 x11 桥 | 已实现 | `callHost('x11', ...)`：open / attach / stop / list / install |
+| 后端集成 | 统一启动命令 | 已实现 | 任意语言（Python / Node.js / PHP / 可执行文件），由启动命令决定 |
+| 后端集成 | 三种运行环境 | 已实现 | 内置 PRoot 容器 / 实体 Termux 本机 / Termux proot 容器 |
+| 后端集成 | 健康检查 | 已实现 | 可配置健康检查路径（默认 /health） |
+| 后端集成 | 进程管理 | 已实现 | 自动启动 / 停止、空闲回收、Termux 共享 supervisor |
 | 插件引擎 | 动态 DEX 加载 | 已实现 | DexClassLoader |
 | 插件引擎 | 资源隔离 | 已实现 | 独立 Context |
 | 插件引擎 | 生命周期管理 | 已实现 | 完整生命周期 |

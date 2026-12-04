@@ -198,20 +198,45 @@ object Logger {
         }
     }
 
+    // M-5：日志目录在共享存储（用户要求的 /sdcard/UIN_Tool/logs），
+    // 无法靠目录权限保护，至少把常见凭据形态在落盘前打码。
+    // Authorization 头的值可能带 "Bearer xxx" 或 "Basic base64"，冒号后整段都算敏感。
+    private val authPattern = Regex("(?i)(authorization\\s*[=:]\\s*)[^\\r\\n]+")
+    private val secretPattern = Regex(
+        "(?i)(password|passwd|pwd|token|secret|api[_-]?key)\\s*[=:]\\s*([^\\s,;&\"']+)"
+    )
+    private val bearerPattern = Regex("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]+")
+
+    /**
+     * M-5：把常见凭据形态打码。
+     *
+     * 超长消息也要处理 —— 原先「>4096 直接原样返回」等于让最长的日志成为
+     * 唯一不脱敏的那批；这里只把上限抬到 256 KB 防止正则跑在异常巨大的串上。
+     */
+    fun redactSensitive(message: String): String {
+        val text = if (message.length > 262_144) message.substring(0, 262_144) else message
+        return text
+            .replace(bearerPattern) { m -> m.groupValues[1] + "***" }
+            .replace(authPattern) { m -> m.groupValues[1] + "***" }
+            .replace(secretPattern) { m -> m.groupValues[1] + "=***" }
+    }
+
     private fun formatMessage(level: Level, tag: String, message: String): String {
-        return "${dateFormat.get().format(Date())} [${level.tag}] [$tag] $message"
+        return "${dateFormat.get().format(Date())} [${level.tag}] [$tag] ${redactSensitive(message)}"
     }
 
     private fun write(level: Level, tag: String, message: String) {
         if (!shouldLog(level)) return
 
+        val safe = redactSensitive(message)
         val formatted = formatMessage(level, tag, message)
 
+        // logcat 同样可能被别处读取，不能只给落盘那份打码。
         when (level) {
-            Level.DEBUG -> Log.d(tag, message)
-            Level.INFO, Level.SUCCESS, Level.ACTION, Level.PARAM, Level.ENTER, Level.EXIT -> Log.i(tag, message)
-            Level.WARN -> Log.w(tag, message)
-            Level.ERROR -> Log.e(tag, message)
+            Level.DEBUG -> Log.d(tag, safe)
+            Level.INFO, Level.SUCCESS, Level.ACTION, Level.PARAM, Level.ENTER, Level.EXIT -> Log.i(tag, safe)
+            Level.WARN -> Log.w(tag, safe)
+            Level.ERROR -> Log.e(tag, safe)
         }
 
         if (isInitialized) {

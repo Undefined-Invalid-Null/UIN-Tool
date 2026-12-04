@@ -279,18 +279,19 @@ object SecurityUtils {
         return try {
             val stored = org.json.JSONObject(storedRaw)
             val storedWorkspaceHash = stored.optString("sf")
-            val workspace = if (storedWorkspaceHash.isNotEmpty()) {
-                calculateWorkspaceFingerprint(sharedDir)
-            } else {
-                null
-            }
+            // H-4：老记录没有后端脚本基线（sf 为空）时不能当作「已验证」，
+            // 否则 scripts/、backend/ 被改也不会被发现。这里按 UNKNOWN 处理，
+            // 让用户确认一次后写入新基线。
+            val workspace = if (storedWorkspaceHash.isEmpty()) null
+                else calculateWorkspaceFingerprint(sharedDir)
             when {
                 stored.optString("m") != current.manifestHash -> IntegrityState.MANIFEST_CHANGED
                 stored.optString("f") != current.filesHash ||
                     stored.optInt("n", -1) != current.fileCount -> IntegrityState.MODIFIED
-                workspace != null &&
-                    (storedWorkspaceHash != workspace.filesHash ||
-                        stored.optInt("sn", -1) != workspace.fileCount) -> IntegrityState.MODIFIED
+                storedWorkspaceHash.isEmpty() -> IntegrityState.UNKNOWN
+                workspace == null -> IntegrityState.UNKNOWN
+                storedWorkspaceHash != workspace.filesHash ||
+                    stored.optInt("sn", -1) != workspace.fileCount -> IntegrityState.MODIFIED
                 else -> IntegrityState.OK
             }
         } catch (e: Exception) {

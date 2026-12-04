@@ -33,15 +33,23 @@ object ProotRuntime {
         "/proc/self/fd/1:/dev/stdout",
         "/proc/self/fd/2:/dev/stderr"
     )
-    // D-17：去掉 --link2symlink。原先「每次命令都删掉 .l2s + 全盘 find 清理指向它的符号链接」
-    // 与「继续传 --link2symlink」两套逻辑打架（等价于关掉该特性还白付 IO）。
-    // rootfs 位于应用私有 ext4/f2fs，link() 硬链接原生可用，不需要 proot 的仿真。
+    // D-17 修正：Android 的应用私有目录对 link(2) 返回 EPERM（SELinux），
+    // 即使 rootfs 在 ext4/f2fs 上也建不了硬链接。dpkg 用硬链接生成
+    // /var/lib/dpkg/status-old，于是稳定报 "error creating new backup file: Permission denied"。
+    // 必须启用 proot 的 link2symlink（短选项是 -l，不是 -L！-L 是「修正 lstat 符号链接大小」）。
     private val PROOT_FLAGS = listOf(
-        "-L",
+        "-l",
         "--kill-on-exit",
         "--sysvipc",
         "--change-id=0:0"
     )
+
+    /** link2symlink 的宿主侧后备文件目录：<rootfs>/.l2s（proot 对该路径走原始宿主 syscall）。 */
+    private fun ensureL2sDir(rootfs: java.io.File): String {
+        val dir = java.io.File(rootfs, ".l2s")
+        if (!dir.exists()) dir.mkdirs()
+        return dir.absolutePath
+    }
     private val DEFAULT_KERNEL_RELEASE = "\\Linux\\uin-tool\\6.17.0-UIN-Tool\\#1 SMP PREEMPT_DYNAMIC\\aarch64\\localdomain\\-1\\"
     private val DEFAULT_ENV = mapOf(
         "HOME" to "/root",
@@ -78,13 +86,10 @@ object ProotRuntime {
         command: String
     ): List<String> {
         val prootBin = ProotInstaller.prootBinaryPath(context)
-        // PROOT_TMP_DIR must point to a host directory that exists for proot startup
-        val hostTmpDir = File(context.cacheDir, "proot_tmp").apply { mkdirs() }
 
         // Ensure critical rootfs directories exist
         ensureRootfsDirs(context, config)
 
-        // D-17：不再创建 .l2s（--link2symlink 已移除）
         // Use canonicalPath to resolve symlinks for consistent path matching
         val canonicalRootfs = config.rootfsPath.canonicalFile
 
@@ -102,10 +107,7 @@ object ProotRuntime {
             "${shmDir.absolutePath}:/dev/shm" +
             config.extraBindMounts.map { "${it.first}:${it.second}" }
 
-        // D-17：PROOT_L2S_DIR 随 --link2symlink 一并移除，只保留 PROOT_TMP_DIR
-        val envWithL2s = DEFAULT_ENV.toMutableMap()
-        envWithL2s["PROOT_TMP_DIR"] = hostTmpDir.absolutePath
-
+        // PROOT_TMP_DIR / PROOT_L2S_DIR 由 newProcessBuilder / executeCommand 注入
         return buildBaseArgs(prootBin, canonicalRootfs, bindMounts, config.workingDir) + listOf(shellPath, "-lc", command)
     }
 
@@ -139,11 +141,32 @@ object ProotRuntime {
     fun getDefaultEnv(): Map<String, String> = DEFAULT_ENV
 
     /**
+     * 构造配好环境的 ProcessBuilder。
+     *
+     * 直接 `ProcessBuilder(buildCommand(...))` 会漏掉 PROOT_TMP_DIR：Android 宿主上
+     * 没有 /tmp，proot 起不来时会一路刷 `can't create temporary directory` /
+     * `can't create glue rootfs`。GUI 会话、预装、xdotool 注入都走这里。
+     */
+    fun newProcessBuilder(
+        context: Context,
+        config: ContainerConfig,
+        command: String
+    ): ProcessBuilder {
+        val pb = ProcessBuilder(buildCommand(context, config, command))
+        val env = pb.environment()
+        env.putAll(DEFAULT_ENV)
+        config.environmentVars.forEach { (k, v) -> env[k] = v }
+        env["PROOT_TMP_DIR"] = File(context.cacheDir, "proot_tmp").apply { mkdirs() }.absolutePath
+        // link2symlink 的后备文件目录（必须存在，否则 proot 退回硬链接并失败）
+        env["PROOT_L2S_DIR"] = ensureL2sDir(config.rootfsPath.canonicalFile)
+        return pb
+    }
+
+    /**
      * Get default environment with PROOT_L2S_DIR set for the given rootfs.
      */
     fun getDefaultEnvWithL2s(rootfsPath: File): Map<String, String> {
-        // D-17：--link2symlink 已移除，这里保留 API 兼容调用方，只返回默认 env
-        return DEFAULT_ENV
+        return DEFAULT_ENV + ("PROOT_L2S_DIR" to ensureL2sDir(rootfsPath.canonicalFile))
     }
 
     /**
@@ -160,42 +183,30 @@ object ProotRuntime {
             "var/lib/dpkg",
             "var/cache/apt",
             "var/lib/apt",
-            "root"
+            "root",
+            ".l2s"
         )
         for (dir in dirs) {
             val d = File(rootfs, dir)
             if (!d.exists()) d.mkdirs()
         }
-        // Clean up broken link2symlink artifacts (leftover .l2s symlinks)
-        cleanupBrokenL2sSymlinks(rootfs)
-        // Set /tmp permissions
-        Runtime.getRuntime().exec(arrayOf("chmod", "1777", File(rootfs, "tmp").absolutePath)).waitFor()
-    }
-
-    /**
-     * Clean up broken link2symlink artifacts.
-     * When rootfs is moved or app data path changes, l2s symlinks become stale.
-     * Since rootfs is on internal storage (ext4/f2fs), we don't need --link2symlink,
-     * so clean up all leftover .l2s symlinks to prevent dpkg stat failures.
-     */
-    private fun cleanupBrokenL2sSymlinks(rootfs: File) {
+        // 注意：不能删除 rootfs/.l2s —— 启用 -l 后那里存放着伪造硬链接的实际内容，
+        // 删掉会让 dpkg 数据库里的文件全部变成悬空符号链接。
+        // Set /tmp permissions。
+        // M-13：原先 Runtime.exec(...).waitFor() 没有超时，chmod 卡住会一直阻塞调用线程。
+        // Os.chmod 是直接系统调用，不经过子进程，也不存在等待问题。
         try {
-            val l2sDir = File(rootfs, ".l2s")
-            // D-17：没有 .l2s（新容器/已清理过）就直接返回 ——
-            // 原先无条件对整个 rootfs 跑一次 `find ... -delete`，每条 proot 命令都要全盘遍历。
-            if (!l2sDir.exists()) return
-            l2sDir.deleteRecursively()
-            Logger.d(TAG, "Cleaned up .l2s directory")
-            // Remove any stale symlinks pointing to .l2s (from previous --link2symlink usage)
-            val process = Runtime.getRuntime().exec(
-                arrayOf("find", rootfs.absolutePath, "-type", "l", "-lname", "*.l2s*", "-delete")
-            )
-            process.waitFor()
+            android.system.Os.chmod(File(rootfs, "tmp").absolutePath, 0x3FF) // 01777
         } catch (e: Exception) {
-            Logger.w(TAG, "Failed to cleanup l2s symlinks: ${e.message}")
+            Logger.w(TAG, "chmod 1777 on rootfs tmp failed: ${e.message}")
         }
     }
 
+    /**
+     * 说明：启用 link2symlink 后 `.l2s/` 是活数据，绝不能再清理。
+     * 旧容器若残留「指向已删除 .l2s 的悬空符号链接」，proot 会在访问时
+     * 按 ENOENT 处理，dpkg 重装对应包即可恢复，不需要全盘 find。
+     */
     fun executeCommand(
         context: Context,
         config: ContainerConfig,
@@ -212,7 +223,7 @@ object ProotRuntime {
             val hostWorkDir = workDir?.let { File(canonicalRootfs, it.removePrefix("/")) }
                 ?.takeIf { it.isDirectory }
 
-            // D-17：不再创建 .l2s（--link2symlink 已移除）
+            // D-17 修正：link2symlink 需要 .l2s 目录，由 ensureRootfsDirs/buildCommand 保证存在
             val pb = ProcessBuilder(args)
             hostWorkDir?.let { pb.directory(it) }
             pb.redirectErrorStream(mergeErrorStream)
@@ -222,8 +233,9 @@ object ProotRuntime {
             env.putAll(DEFAULT_ENV)
             // D-18：config.environmentVars 原先被完全忽略（execCommand 的 extraEnv 静默失效）
             config.environmentVars.forEach { (k, v) -> env[k] = v }
-            // buildCommand 里算好的 envWithL2s 从未被使用 → 补上 PROOT_TMP_DIR
+            // PROOT_TMP_DIR / PROOT_L2S_DIR：Android 宿主没有 /tmp，且私有目录 link() 被 SELinux 拒绝
             env["PROOT_TMP_DIR"] = File(context.cacheDir, "proot_tmp").apply { mkdirs() }.absolutePath
+            env["PROOT_L2S_DIR"] = ensureL2sDir(canonicalRootfs)
 
             pb.start()
         } catch (e: Exception) {

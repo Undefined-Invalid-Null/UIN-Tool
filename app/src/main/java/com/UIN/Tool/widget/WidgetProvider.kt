@@ -143,8 +143,19 @@ class WidgetProvider : AppWidgetProvider() {
         private const val ICON_SIZE = 64
 
         // ✅ Widget 更新涉及磁盘 I/O（refreshPlugins、图标解码），
-        //    AppWidget 回调运行在主线程 → 移到后台单线程执行器，避免 ANR
-        private val widgetExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        //    AppWidget 回调运行在主线程 → 移到后台单线程执行器，避免 ANR。
+        //    M-12：静态执行器原本永不回收线程；改为守护线程 + 空闲 60s 退出，
+        //    既不会拖住进程退出，也不会在小部件长期不刷新时白占一个线程。
+        private val widgetExecutor = java.util.concurrent.ThreadPoolExecutor(
+            0, 1, 60L, java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue(),
+            java.util.concurrent.ThreadFactory { r ->
+                Thread(r, "uin-widget").apply {
+                    isDaemon = true
+                    priority = Thread.NORM_PRIORITY - 1
+                }
+            }
+        ).apply { allowCoreThreadTimeOut(true) }
 
         @JvmStatic
         fun getPendingIntentFlags(): Int {
@@ -633,8 +644,18 @@ class Widget1x1Provider : AppWidgetProvider() {
         // 1x1 小部件图标目标尺寸
         private const val ICON_SIZE_1X1 = 48
 
-        // ✅ 同主 Widget：磁盘 I/O 移到后台线程，避免主线程 ANR
-        private val widgetExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        // ✅ 同主 Widget：磁盘 I/O 移到后台线程，避免主线程 ANR。
+        //    M-12：守护线程 + 空闲 60s 退出，见主 Widget 的说明。
+        private val widgetExecutor = java.util.concurrent.ThreadPoolExecutor(
+            0, 1, 60L, java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue(),
+            java.util.concurrent.ThreadFactory { r ->
+                Thread(r, "uin-widget-1x1").apply {
+                    isDaemon = true
+                    priority = Thread.NORM_PRIORITY - 1
+                }
+            }
+        ).apply { allowCoreThreadTimeOut(true) }
 
         @JvmStatic
         fun refresh1x1Widgets(context: Context) {
@@ -823,11 +844,9 @@ class SystemEventReceiver : android.content.BroadcastReceiver() {
         
         if (intent?.action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
             Logger.d(TAG, Str.get(R.string.time_system_boot_or_app_update_refre, time))
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                Logger.d(TAG, Str.get(R.string.time_delayed_refresh_executed, time))
-                WidgetProvider.forceRefreshAllWidgets(context)
-                Widget1x1Provider.refresh1x1Widgets(context)
-            }, 5000)
+            // L-7：广播返回后进程可能被回收，不能再用 Handler 等 5 秒。
+            // 交给 WorkManager（持唤醒锁、可重试），延迟结束后再刷新。
+            WidgetRefreshScheduler.enqueueBootRefresh(context, 5L)
         }
     }
 }

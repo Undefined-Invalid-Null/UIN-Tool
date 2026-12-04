@@ -75,6 +75,7 @@ pluginContext.finish(result);
 - `focus`：只滚动/高亮，不打开。不存在、不可读、不在共享存储内都会被静默忽略。
 - `message`：显示一条提示。超长、含控制字符会被截断或过滤。
 - 不调用 `finish()` 也没关系，宿主退出插件时会自动刷新。
+- 「完成并返回」要两步：先 `UINPlugin.finish(json)` 交回执，再 `UINPlugin.callHost('finish', '')` 关闭插件页；只调用前者不会退出插件。模板里的 `finishAndClose()` 已经封装好。
 
 ---
 
@@ -85,6 +86,42 @@ pluginContext.finish(result);
 - 权限探测 / 请求：`UINPlugin.checkPermission('android.permission.CAMERA')`、`requestPermission(...)`、`requestPermissions(...)`。
 - 旧的 `checkCapability` / `hasPermission` 已从桥中移除；继续调用会在插件里抛出 JavaScript 错误。
 - 其他桥方法以当前 `UINPlugin` 对象和「开发」页的桥 API 文档为准，不要照搬旧示例。
+
+---
+
+## 图形界面程序（8.0.0，Web / 后端插件）
+
+要把容器里的 GUI 程序（GIMP、Evince 等）显示给用户，用 `x11` 新桥，不要自己起 X、也不要传 `DISPLAY`：
+
+```javascript
+UINPlugin.callHost('x11', JSON.stringify({
+    action: 'open',                 // open | attach | stop | list | install
+    mode: 'app',                    // app | desktop
+    command: 'gimp $1',             // $1 会替换成加好引号的文件路径
+    file: '/storage/emulated/0/a.png',
+    title: 'GIMP',
+    callbackId: 'x11-1'
+}));
+
+window.UINPluginCallbacks = window.UINPluginCallbacks || {};
+window.UINPluginCallbacks['x11-1'] = function (json) {
+    const r = JSON.parse(json);
+    // 第一次：{ ok, sessionId, port, display, mode, backend }
+    // 之后：{ event: 'exited' | 'failed' | 'stopped', sessionId, ... }
+};
+```
+
+- `attach` 显示当前会话，`stop` 结束会话，`list` 返回 `{ ok, apps: [...] }`，`install` 只安装图形组件。
+- 首次启动会装 Xvfb、x11vnc、xdotool 和字体（桌面模式另加 openbox），需要联网，耗时会比较长。
+- 插件自带程序或 deb：放进插件目录，在**你自己的启动脚本**里装
+  （`apt-get install -y /storage/emulated/0/UIN_Tool/plugins/<id>/pkg/app.deb`；proot-distro 容器里插件目录是 `/plugins/<id>/...`，共享存储同样可见）。
+- 共享存储是 noexec：ELF 要先 `cp` 进容器再 `chmod +x`；shell 脚本可以直接 `sh` 运行。
+- 架构必须是 arm64；宿主不校验插件自带包的签名和许可证，分发风险由插件作者承担。
+- 没有单独的「图形插件类型」：X11 是宿主能力，`uiType` 保持不变。
+- 可选 `backend`：`builtin`、`termux`、`termux_proot`；不填跟随全局后端设置，`list` / `install` 也接受该字段。
+- 两个 Termux 后端需要先安装 Termux 并授予 `com.termux.permission.RUN_COMMAND`，`termux_proot` 还需要 `proot-distro` 容器。
+- 会话输出写进应用日志（日志页可查）；Termux 后端另有 `/storage/emulated/0/UIN_Tool/.uin/logs/backend_<key>.log`。
+- 原生插件没有 `callHost`，需要图形界面请改用 Web 插件壳或后端插件。
 
 ---
 

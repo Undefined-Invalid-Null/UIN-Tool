@@ -674,6 +674,13 @@ object FileAccess {
         if (bytes <= 0) return true
         val need = needBeforeRead(bytes)
         if (need <= availableHeap()) return true
+        // L-9：GC 和等待都只在后台线程做。主线程上 System.gc() 本身就可能卡顿，
+        // 此时宁可判为「装不下」走分页窗口模式，也不阻塞界面。
+        val onMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        if (onMainThread) {
+            AppLog.w(TAG, "$where pre-guard(main thread): bytes=$bytes need=$need available=${availableHeap()}")
+            return false
+        }
         System.gc()
         var after = availableHeap()
         var waited = 0

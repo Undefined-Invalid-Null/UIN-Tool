@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 7.1.0 |
-| Corresponding App Version | v7.1.0 (Build 28) |
-| Last Updated | November 27, 2026 |
+| Document Version | 8.0.0 |
+| Corresponding App Version | v8.0.0 (Build 29) |
+| Last Updated | December 4, 2026 |
 
 > **Signing key change (from 7.0.0)**: this release uses a new signing key. Installing over an older build will be rejected ("App not installed" or a signature mismatch); uninstall the old version first. Uninstalling clears app data, so back it up beforehand.
 
@@ -98,11 +98,14 @@
 - [11.10 Data Statistics API](#1110-data-statistics-api)
 - [11.11 Location & Event API](#1111-location--event-api)
 
+- [11.12 Graphical Session API (x11)](#1112-graphical-session-api-x11)
+
 ### XII. Packaging and Importing
 - [12.1 Packaging Methods](#121-packaging-methods)
 - [12.2 File Structure](#122-file-structure)
 - [12.3 plugin.json Complete Fields](#123-pluginjson-complete-fields)
   - [12.3.4 External Content Reception (openWith, New in v5.4.0)](#1234-external-content-reception-openwith-new-in-v540)
+- [12.4 Export Built-in Templates](#124-export-built-in-templates-v450)
 
 ### XIII. Publishing to Plugin Repository
 - [13.1 Repository Requirements](#131-repository-requirements)
@@ -147,8 +150,16 @@
 - [19.9 Built-in Viewers and Open With](#199-built-in-viewers-and-open-with)
 - [19.10 Settings](#1910-settings)
 
-### XX. Technical Support
-- [20.1 Contact Information](#201-contact-information)
+### XX. Graphical Plugin Development (Xvfb + VNC)
+- [20.1 Layers](#201-layers)
+- [20.2 Session State Machine](#202-session-state-machine)
+- [20.3 Scripts and Installation Rules](#203-scripts-and-installation-rules)
+- [20.4 Calling from a Plugin](#204-calling-from-a-plugin)
+- [20.5 Adding a Desktop Environment](#205-adding-a-desktop-environment)
+- [20.6 Debugging](#206-debugging)
+
+### XXI. Technical Support
+- [21.1 Contact Information](#211-contact-information)
 
 ---
 
@@ -428,7 +439,7 @@ PluginEditorApi.openProject(context, "/sdcard/myproject")
 ```
 
 Returns `Boolean` (false = empty argument or launch failure). Web plugins use the same capability: `UINPlugin.callHost('openEditor', JSON.stringify({path: "…", project_dir: "…"}))` (`path` pointing to a directory opens browse mode; `project_dir` is optional and attaches a project tree when `path` is a file).
-> ⚠️ The sandbox root of `writeFile`/`readFile` is the plugin **data directory** (`data/` under the plugin dir), NOT the top of `getPluginDir()` — to open a file you wrote yourself, build the real on-disk path with `UINPlugin.getPluginDataDir()` (Web) or `pctx.getPluginDataDir()` (native); otherwise the host looks at the plugin root and cannot find the file (editor shows the "no file open" empty state).
+> ⚠️ The **relative-path** root of `writeFile`/`readFile` is the plugin **data directory** (`data/` under the plugin dir), NOT the top of `getPluginDir()` — to open a file you wrote yourself, build the real on-disk path with `UINPlugin.getPluginDataDir()` (Web) or `pctx.getPluginDataDir()` (native); otherwise the host looks at the plugin root and cannot find the file (editor shows the "no file open" empty state). Absolute paths may point to files under shared storage; a single `readFile`/`readFileBytes` call reads at most 20 MB.
 
 ### 3.5 Plugin Data Storage API
 
@@ -467,7 +478,7 @@ val keys = pctx.getAllKeys()                  // All keys
 val entries = pctx.getAllEntries()            // All key-value pairs
 pctx.clearAll()                               // Clear all KV
 
-// ============ File Storage (sandbox root = plugin data/) ============
+// ============ File Storage (relative-path root = plugin data/) ============
 pctx.writeFile("notes.txt", "Hello World")    // Write text (auto-checks disk space)
 val content = pctx.readFile("notes.txt")      // Read text, returns null if not exists
 pctx.writeFileBytes("bin.dat", byteArrayOf(1, 2, 3))  // Write bytes
@@ -731,7 +742,7 @@ This command completes the following in order:
 Real Termux (proot or native mode) uses a **single resident shared supervisor**: the container/session is only initialized once, and all plugin backends run as supervisor child processes. Subsequent plugin startup saves proot initialization overhead (cold startup about 5s). Built-in Debian container (about 2s) remains unchanged (each plugin has its own proot).
 
 - Communication protocol (control directory `<plugins_root>/.uin/`): `cmd/<key>.cmd` (startup command), `pid/<key>` (backend PID), `stop/<key>` (stop request), `rc/<key>.rc` (exit code / stop reason), `done/` (archive of handled commands), `idle/<key>` (idle minutes), `idle/<key>.start` (startup timestamp), `alive` (supervisor alive marker), `host_alive` (host heartbeat, touch every 30s, supervisor auto-exits on 300s timeout), `shutdown` (exit marker), `keep_alive` (background keep-alive marker)
-- proot startup: `proot-distro login <container> --bind '<plugins_root>:/plugins' -- sh -lc 'sh /plugins/.uin/supervisor.sh /plugins'`
+- proot startup: `proot-distro login <container> --bind '<plugins_root>:/plugins' --bind '/storage/emulated/0:/storage/emulated/0' -- sh -lc 'sh /plugins/.uin/supervisor.sh /plugins'`
 - Native startup: `sh '<plugins_root>/.uin/supervisor.sh' '<plugins_root>'`
 - Idle reclamation: supervisor independently times out and recursively kills process trees per plugin based on `idle/<key>.start` startup timestamps; `kill -0 $pid` detects process liveness
 - Supervisor stays resident during host lifetime; host writes `shutdown` marker on exit, supervisor auto-exits
@@ -745,7 +756,7 @@ After a plugin is opened, the host selects the execution path based on global se
 
 - **Built-in Debian container**: `proot -L --kill-on-exit --sysvipc --change-id=0:0 -r <rootfs> -b /dev -b /proc -b /sys -b <pluginDir>:/plugins/<id> -- sh -lc "<startup command>"`, plugin directory is bind-mounted **read-write** into the container
 - **Real Termux + Termux Native**: `/bin/bash -lc "<startup command>"` (working directory = plugin directory)
-- **Real Termux + Proot Container**: executed by the shared supervisor inside the container; the container starts with `proot-distro login <containerName> --bind <pluginsRoot>:/plugins -- sh -lc "sh /plugins/.uin/supervisor.sh /plugins"`, and each backend command runs with `/plugins/<id>` as its working directory
+- **Real Termux + Proot Container**: executed by the shared supervisor inside the container; the container starts with `proot-distro login <containerName> --bind <pluginsRoot>:/plugins --bind /storage/emulated/0:/storage/emulated/0 -- sh -lc "sh /plugins/.uin/supervisor.sh /plugins"`, and each backend command runs with `/plugins/<id>` as its working directory
 
 All three paths inject `$PORT`, `$PLUGIN_ID`, `$PLUGIN_DIR`, `$WORK_DIR` environment variables via `sh -lc`, plugins do not need to be aware of the runtime environment.
 
@@ -1120,7 +1131,7 @@ Plugin installation directory is at `/storage/emulated/0/UIN_Tool/plugins/{plugi
     │   ├── index.html
     │   ├── style.css
     │   └── script.js
-    ├── data/                # Plugin file data directory (sandbox root, auto-created)
+    ├── data/                # Plugin file data directory (relative-path root, auto-created)
     │   ├── config.json
     │   ├── settings.txt
     │   └── images/
@@ -1254,7 +1265,7 @@ val keys = pctx.getAllKeys()
 val entries = pctx.getAllEntries()
 val hasKey = pctx.contains("key")
 
-// ============ File Storage (sandbox root = plugin data/) ============
+// ============ File Storage (relative-path root = plugin data/) ============
 pctx.writeFile("data.txt", "content")
 val content = pctx.readFile("data.txt")
 pctx.deletePluginFile("data.txt")
@@ -1520,6 +1531,7 @@ UINPlugin.callHost('setKeepScreenOn', 'true');          // Keep screen on (strin
 UINPlugin.callHost('sendNotification', 'Title,Message'); // Send notification
 UINPlugin.callHost('takeScreenshot', '');               // Screenshot (requires storage permission, saves to downloads/screenshots/)
 UINPlugin.callHost('openEditor', JSON.stringify({path: '/sdcard/a.txt'})); // Open the code editor (v6.2.0: file opens directly, directory opens browse mode; unknown extensions open as txt; optional project_dir attaches a project tree)
+UINPlugin.callHost('x11', JSON.stringify({action: 'open', mode: 'app', command: 'gimp $1', file: '/sdcard/a.png', callbackId: 'x11-1'})); // v8.0.0: run a GUI program in the container and show it in the built-in viewer; actions: open/attach/stop/list/install
 
 **Receipt API `UINPlugin.finish(json)`**
 
@@ -1532,6 +1544,8 @@ UINPlugin.finish(JSON.stringify({
 ```
 
 > Takes effect only once; `focus` must be a real readable file under shared storage or it is silently dropped; `message` limited to 200 chars; skipping it still triggers a default refresh on exit (`refresh=true` by default).
+>
+> "Finish and return" takes two calls: send the receipt with `UINPlugin.finish(json)`, then close the plugin page with `UINPlugin.callHost('finish', '')`. Calling only the former refreshes/notifies but does not exit the plugin.
 ```
 
 **Dialogs / Loading (Since v4.4.4, popups unified through host Compose queue)**
@@ -1569,7 +1583,6 @@ UINPlugin.httpGet('https://example.com', callbackId);
 |------|---------------|-------------|
 | `window._onUINPluginReady()` | After page load complete, interface injected | Can safely call `UINPlugin.*` |
 | `window._onBackendReady(port)` | Backend ready | Parameter is the actual listening port |
-| `window._onBackendProgress(progress, message)` | During backend startup | Progress and prompt information |
 
 **External Content Reception (openWith, New in v5.4.0)**
 
@@ -1634,7 +1647,7 @@ Storage is plugin-private KV (SharedPreferences `plugin_data_{pluginId}`):
 
 ### 11.3 File System API
 
-File sandbox root directory is plugin `data/`. Security: host rejects `..`, `/../`, paths starting with `/`, and validates canonicalPath prefix to prevent directory traversal.
+File sandbox: the root for **relative paths** is the plugin `data/` directory; absolute paths may point to files under shared storage. Security: the host rejects `..`, `/../`, absolute paths that escape the shared-storage root, and validates canonicalPath prefixes to prevent directory traversal; a single `readFile`/`readFileBytes` call reads at most 20 MB.
 
 | API | Description | Return Value |
 |-----|-------------|--------------|
@@ -1832,7 +1845,7 @@ UINPlugin.setFullscreen(true);
 UINPlugin.setKeepScreenOn(true);
 UINPlugin.takeScreenshot();         // Requires storage permission, saves to downloads/screenshots/
 UINPlugin.getPluginDir();           // Plugin root directory absolute path
-UINPlugin.getPluginDataDir();       // Plugin data directory absolute path (sandbox root of writeFile/readFile = data/ under the plugin dir; use it to build the real on-disk path when handing a written file to the host, e.g. openEditor)
+UINPlugin.getPluginDataDir();       // Plugin data directory absolute path (relative-path root of writeFile/readFile = data/ under the plugin dir; use it to build the real on-disk path when handing a written file to the host, e.g. openEditor; absolute paths may point to shared storage)
 UINPlugin.getBackendStatus();       // "running:{port}" / "starting" / "unknown"
 ```
 
@@ -1930,6 +1943,41 @@ const instanceId = UINPlugin.getInstanceId();  // current multi-instance ID (for
 UINPlugin.cancelVibration();                    // stop an ongoing vibration (pairs with callHost('vibrate'))
 UINPlugin.callPlugin('some_method', '{}');      // reserved: cross-plugin call; the host currently only logs it, no actual dispatch
 ```
+
+---
+
+### 11.12 Graphical Session API (x11)
+
+New in 8.0.0. `callHost('x11', ...)` starts an X session inside the selected container and shows it in the built-in viewer. The host owns Xvfb, x11vnc and the viewer; the plugin never starts X and never needs `DISPLAY`.
+
+```javascript
+UINPlugin.callHost('x11', JSON.stringify({
+    action: 'open',                 // open | attach | stop | list | install
+    mode: 'app',                    // app | desktop
+    command: 'gimp $1',             // $1 is replaced with the quoted file path
+    file: '/storage/emulated/0/a.png',
+    title: 'GIMP',
+    width: 1280, height: 800,
+    callbackId: 'x11-1'
+}));
+
+window.UINPluginCallbacks = window.UINPluginCallbacks || {};
+window.UINPluginCallbacks['x11-1'] = function (json) {
+    const r = JSON.parse(json);
+    // first: { ok, sessionId, port, display, mode, backend }
+    // later: { event: 'exited' | 'failed' | 'stopped', sessionId, ... }
+};
+```
+
+- `open` starts a session and opens the viewer; the first callback is `{ ok, sessionId, port, display, mode, backend }`. `attach` shows the current session, `stop` ends it, `list` returns `{ ok, apps: [{ name, exec, comment }] }`, and `install` only installs the graphical packages.
+- The first launch installs Xvfb, x11vnc, xdotool, xterm, openbox and fonts, so it needs network access.
+- A plugin may ship its own programs or deb packages. Install them in the plugin start script, not through the host: `apt-get install -y /storage/emulated/0/UIN_Tool/plugins/<id>/pkg/app.deb`. Inside a proot-distro container the plugin folder is mounted at `/plugins/<id>/...`; shared storage is bound as well.
+- Shared storage is noexec: copy ELF binaries into the container and run `chmod +x` there. Shell scripts can run in place with `sh <path>`.
+- The host does not verify the architecture, signature or license of packages that a plugin brings. Use arm64 packages and keep the distribution risk on the plugin side.
+- There is no separate graphical plugin type. X11 is a host capability, so any web plugin or backend plugin can call it; native plugins have no `callHost` and should use a web shell instead.
+- Optional `backend`: `builtin`, `termux` or `termux_proot`; when omitted the global backend setting is used. `list` and `install` accept it too.
+- The Termux backends require Termux plus the `com.termux.permission.RUN_COMMAND` permission, and `termux_proot` needs a container created with `proot-distro`.
+- Session output goes to the app log, which is visible on the log page. Termux backends also write `/storage/emulated/0/UIN_Tool/.uin/logs/backend_<key>.log`.
 
 ---
 
@@ -2129,7 +2177,7 @@ A complete example of a Web plugin with Python backend + Proot container:
 **File landing**: Direct paths are preferred. After the user selects a plugin, the host resolves the real file behind the shared content first. When the current backend can see that file (the built-in proot mounts shared storage at the original path by default, and real Termux shares the host file system), the openData JSON receives the original path: `filePath` and `containerPath` are both that absolute path and `incomingName` is the original filename. Nothing is copied and no size limit applies, so the plugin edits the original file.
 - **Copy fallback**: The host copies into the plugin directory's `.incoming/` only when it cannot resolve a real path for a `content://` item, the file sits in another app private directory, or the backend cannot see the path (real Termux with proot, or built-in proot with the shared-storage bind disabled). In that case `filePath` points to the copy and `containerPath` is `/plugins/<id>/.incoming/<filename>`.
 - **Naming rule**: `<timestamp>_<sanitized original filename>`; illegal characters `\ / : * ? " < > |` and whitespace are uniformly replaced with `_`, max 120 characters retained, preventing same-name/path-character files from overwriting each other.
-- The copy fallback handles at most 50 files. When copy fails (URI expired / no read permission), the corresponding file retains the original `uri` but has no `filePath` / `containerPath`. `.incoming/` **does not auto-clean**: Web plugin's JS `fs` API is sandboxed to the plugin `data/` directory, cannot directly delete files in `.incoming/`, needs cleanup by the **backend process** (inside proot container: `rm -f /plugins/<id>/.incoming/*`); native plugins can use `getPluginDir()` to access and clean up themselves.
+- The copy fallback handles at most 50 files. When copy fails (URI expired / no read permission), the corresponding file retains the original `uri` but has no `filePath` / `containerPath`. `.incoming/` **does not auto-clean**: Web plugins can call `deleteFile` with an absolute path under shared storage, or leave cleanup to the **backend process** (inside proot container: `rm -f /plugins/<id>/.incoming/*`); native plugins can use `getPluginDir()` to access and clean up themselves.
 
 **openData JSON structure** (host injected, read-only by plugin):
 
@@ -2574,8 +2622,8 @@ The file manager is a built-in file page opened from the File entry in the sideb
 
 ### 19.6 Remote Management
 
-- Two independent services, FTP and HTTP. Each can be started and stopped, with its own port, shared directory, account, and password. An empty shared directory follows the file manager root.
-- Without an account, anyone on the same network can access the shared directory; the UI shows a clear warning.
+- Two independent services, FTP and HTTP. Each can be started and stopped, with its own port, shared directory, account, and password. An empty shared directory defaults to `UIN_Tool/share`, not the whole internal storage.
+- If no account or password is set, the app generates a random password before starting and shows it once; the UI also warns that FTP/HTTP transmit credentials in plaintext.
 - **HTTP**: browse folders, download files (with `Range` support, so video seeking works), select items and download them as a zip, create folders, and upload through a web form.
 - **FTP**: connect with an FTP client on a computer.
 - A persistent notification appears while a service runs, and the connection log is always available.
@@ -2615,9 +2663,119 @@ The file manager is a built-in file page opened from the File entry in the sideb
 
 ---
 
-## XX. Technical Support
+## XX. Graphical Plugin Development (Xvfb + VNC)
 
-### 20.1 Contact Information
+Since v8.0.0 the host ships a graphical session capability: Xvfb inside the container provides a virtual display, x11vnc turns it into VNC, and the built-in viewer shows it. Plugins never start X and never need a VNC client.
+
+### 20.1 Layers
+
+| Layer | Location | Responsibility |
+|-------|----------|----------------|
+| Session engine | `gui/GuiSessionManager.kt` | Backend selection, package install, display/port allocation, process launch, state and progress |
+| Script generation | `gui/GuiScripts.kt` + `assets/gui/*.sh` | Builds install / session / app-list scripts and fills placeholders |
+| RFB client | `gui/vnc/RfbClient.kt`, `VncConnection.kt` | Handshake, frame decoding, input sending, reconnect |
+| Viewer | `ui/screen/gui/` | Compose page, gestures, toolbar, trackpad, clipboard |
+| Plugin bridge | `x11()` in `plugin/PluginJSInterface.kt` | Turns `callHost('x11', ...)` into `GuiSessionManager` calls |
+
+Key constraints:
+
+- Only one active session at a time; starting a new one replaces the old one.
+- Leaving the viewer does not end the session; `GuiSessionService` keeps it alive as a foreground service.
+- VNC listens on loopback only and has no password; plugins neither receive nor need one.
+- Input messages go through the single `rfb-writer-<port>` thread; never write to the socket from Compose's main thread.
+
+### 20.2 Session State Machine
+
+`GuiSessionState` flows as:
+
+```
+Idle → Preparing → Ready → Exited
+                 ↘ Failed
+```
+
+- During `Preparing`, `GuiSessionManager.progress` streams install/startup output and the launcher shows it line by line.
+- `Ready` carries a `GuiSession` (id, display, port, backend, mode, size, command).
+- `Exited` / `Failed` carry an exit code or error plus the log tail; the viewer shows them in place instead of jumping back.
+- `GuiSessionManager.restart(context)` reuses the last request; plugins use `attach` to return to the current session.
+
+### 20.3 Scripts and Installation Rules
+
+All scripts live in `app/src/main/assets/gui/` and must be POSIX `sh`, not bash:
+
+| File | Purpose |
+|------|---------|
+| `provision_builtin.sh` | Debian / proot-distro: rewrite sources, `apt-get update`, pre-fix dpkg, install graphical packages |
+| `provision_termux.sh` | Termux local: `pkg install x11-repo`, Xvfb, x11vnc, openbox, xterm |
+| `session.sh` | Start Xvfb and x11vnc, wait for the port, run `__MAIN_COMMAND_BLOCK__`, clean up on exit |
+| `list_apps.sh` | Read `.desktop` files and print them separated by `@@FILE` |
+| `install_desktop.sh` | Install a full desktop (XFCE / LXDE) |
+
+`GuiScripts.session()` replaces `__PROVISION_SCRIPT__`, `__DISPLAY__`, `__PORT__`, `__WIDTH__`, `__HEIGHT__` and `__MAIN_COMMAND_BLOCK__`. In desktop mode the main block prefers an installed XFCE / LXDE, falls back to openbox, and degrades to "wait for X" when no window manager exists.
+
+`session.sh` writes `DISPLAY` and `XDG_RUNTIME_DIR` to `${TMPDIR:-/tmp}/.uin-session-env-<display>`, and desktop mode also appends `DBUS_SESSION_BUS_ADDRESS`, `XDG_CURRENT_DESKTOP` and friends. `GuiScripts.appInSession()` sources that snapshot before starting a program, so programs opened from the program panel share the same display and session bus instead of exiting immediately when no bus is found.
+
+The built-in container launches through `ProotRuntime` and must enable link2symlink (`-l` + `PROOT_L2S_DIR=<rootfs>/.l2s`); otherwise dpkg fails in app-private storage because `link(2)` is denied. Termux backends dispatch scripts through `SharedSupervisor`; `termux_proot` containers are managed by proot-distro.
+
+Full desktops (XFCE / LXDE) also idempotently add `adwaita-icon-theme`, `hicolor-icon-theme`, `librsvg2-common`, `shared-mime-info` and `dbus-x11` during provisioning, then rebuild the gdk-pixbuf loader and mime caches (installing `libgdk-pixbuf2.0-bin` when `gdk-pixbuf-query-loaders` is missing). Without them `xfce4-panel` logs `Could not load a pixbuf from icon theme`, libwnck hits an assertion and the process aborts, which users see as a black desktop. Before launching, the session exports `XDG_CURRENT_DESKTOP` / `XDG_SESSION_TYPE=x11` / `DESKTOP_SESSION` and starts a session bus through `dbus-launch` (without it xfce4-session logs `org.a11y.Bus` / ConsoleKit warnings), and disables the xfwm4 compositor via `xfconf-query` because it is unusable under Xvfb. Desktop stdout and stderr go to `$logdir/uin-desktop.log`; if the process exits within 15 seconds or returns non-zero, the session prints the tail of that log and falls back to Openbox.
+
+### 20.4 Calling from a Plugin
+
+See [11.12 Graphical Session API (x11)](#1112-graphical-session-api-x11) for the full field and callback reference. Minimal example:
+
+```javascript
+UINPlugin.callHost('x11', JSON.stringify({
+    action: 'open',
+    mode: 'app',                 // app | desktop
+    command: 'gimp $1',          // $1 is replaced with the quoted file path
+    file: '/storage/emulated/0/a.png',
+    width: 1280, height: 800,
+    backend: 'builtin',          // optional; follows the global setting
+    callbackId: 'x11-1'
+}));
+
+window.UINPluginCallbacks = window.UINPluginCallbacks || {};
+window.UINPluginCallbacks['x11-1'] = function (json) {
+    const r = JSON.parse(json);
+    // First: { ok, sessionId, port, display, mode, backend }
+    // Later: { event: 'exited' | 'failed' | 'stopped', ... }
+};
+```
+
+- Five actions: `open` / `attach` / `stop` / `list` / `install`.
+- After a successful `open` the host opens the viewer itself; the plugin does not navigate.
+- `install` only installs packages and does not start a session, which is useful for warming up on first run.
+- Native plugins have no `callHost`; use a Web plugin shell, or call `GuiSessionManager` directly (not recommended, since lifecycle handling is on you).
+
+### 20.5 Adding a Desktop Environment
+
+Adding a desktop environment takes three steps:
+
+1. Add an enum value with an `id` to `GuiDesktopProfile`.
+2. Add the Debian and Termux package names in `GuiScripts.installDesktop()`.
+3. Add the start command to `startCommand` in `GuiScripts.session()`.
+
+Notes:
+
+- The start command must block until the desktop exits (`startxfce4` and `startlxde` do); do not background it and return, or the script will tear down X immediately.
+- A running desktop writes `${TMPDIR:-/tmp}/.uin-de-<display>`; `appInSession` sees that marker and does not add openbox, avoiding a fight over window borders.
+- Both markers and `.uin-wm-<display>` live in `TMPDIR`, so they expire naturally when the container restarts.
+- Every backend supports full desktops: Termux local uses `pkg`, while the built-in container and `termux_proot` use `apt` inside the container (so proot needs a Debian / Ubuntu based rootfs). When adding a desktop environment, make sure the backend provides its start command (`startxfce4` / `startlxde`); the session script detects it and falls back to Openbox when missing.
+
+### 20.6 Debugging
+
+- Log tags: `GuiSessionManager` (lifecycle) and `GuiExec` (script output).
+- Full script logs for the built-in backend are in `cacheDir/gui/*.log`; Termux backends write `/storage/emulated/0/UIN_Tool/.uin/logs/backend_<key>.log`.
+- The host allocates the port; use the `port` from the callback and never hard-code 5900.
+- `VncConnection` reconnects automatically (up to 12 times, backing off 400/800/1500/3000 ms); `retryNow()` forces an immediate retry.
+- Common failures: container not initialised (`container_not_ready`), Termux permission missing (`supervisor_not_ready`), interrupted dpkg (the log contains `dpkg was interrupted`, and the launcher/viewer offers a fix entry).
+- A program from the program panel that fails to start: the viewer checks whether it exits non-zero within 1.5 s and shows the first lines of the output in a hint at the bottom; the full log tag is `GuiExec` with an `[app:<name>]` prefix.
+- App lists and installed desktops are cached in memory per backend; switching Termux backends renders the cache first and only re-reads when it is empty or you tap Refresh.
+
+---
+
+## XXI. Technical Support
+
+### 21.1 Contact Information
 
 | Channel | Contact Info |
 |---------|-------------|
@@ -2632,9 +2790,9 @@ Document Information
 
 | Item | Info |
 |------|------|
-| Document Version | 7.1.0 |
-| Corresponding App Version | v7.1.0 (Build 28) |
-| Last Updated | November 27, 2026 |
+| Document Version | 8.0.0 |
+| Corresponding App Version | v8.0.0 (Build 29) |
+| Last Updated | December 4, 2026 |
 
 ---
 

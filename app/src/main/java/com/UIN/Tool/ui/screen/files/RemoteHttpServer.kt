@@ -5,9 +5,11 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,7 +48,9 @@ import kotlinx.coroutines.flow.asStateFlow
  *    `GET /../../data/data/...` 与 `%2e%2e` 都过不去。
  * 2. **文件名一律 HTML 转义**：目录列表是服务端拼出来的，文件名里带 `<script>`
  *    就是同源 XSS —— 而这个页面的同源权限里有**整个共享存储**。
- * 3. **Basic 认证**：设了账号密码就强制校验；没设则完全开放（UI 会明说）。
+ * 3. **Basic 认证**：设了账号密码就强制校验；启动入口在两者都空时会先生成随机口令。
+ *
+ * 另外只绑定局域网地址（拿不到局域网地址时退回归环），不会监听通配地址。
  */
 class HttpServer : RemoteServer {
 
@@ -59,7 +63,7 @@ class HttpServer : RemoteServer {
     @Volatile
     var root: File = FilePrefs.rootFile()
 
-    /** 与 FTP 同一套语义：都空 = 不校验。 */
+    /** 与 FTP 同一套语义：都空时服务端不校验，但管理页启动前会自动生成随机口令。 */
     @Volatile
     var username: String = ""
 
@@ -72,6 +76,10 @@ class HttpServer : RemoteServer {
     @Volatile
     private var stopped = true
 
+    /** L-10：已建立的客户端连接；stop() 时一并关闭，而不是只关监听端口等超时。 */
+    private val activeClients: MutableSet<Socket> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
+
     override fun appendLog(line: String) {
         _log.value = (_log.value + line).takeLast(LOG_LIMIT)
     }
@@ -82,10 +90,13 @@ class HttpServer : RemoteServer {
         try {
             val ss = ServerSocket()
             ss.reuseAddress = true
-            ss.bind(InetSocketAddress(port))
+            // 只监听局域网地址，避免同一设备上的其他应用或外网直接连到通配地址；
+            // 没有局域网地址时退回回环，至少不会意外暴露到公网。
+            val bindIp = lanIpv4() ?: "127.0.0.1"
+            ss.bind(InetSocketAddress(InetAddress.getByName(bindIp), port))
             listener = ss
             _state.value = RemoteState(running = true, port = ss.localPort)
-            appendLog("HTTP 已启动 · 端口 ${ss.localPort}")
+            appendLog("HTTP 已启动 · $bindIp:${ss.localPort}")
             Thread({ acceptLoop(ss) }, "http-accept").apply {
                 isDaemon = true
                 start()
@@ -104,6 +115,9 @@ class HttpServer : RemoteServer {
         } catch (_: Exception) {
         }
         listener = null
+        // L-10：同时关闭已建立的长连接/下载连接，避免 stop 后页面还挂着。
+        activeClients.forEach { runCatching { it.close() } }
+        activeClients.clear()
         if (_state.value.running) appendLog("HTTP 已停止")
         _state.value = RemoteState()
     }
@@ -113,6 +127,14 @@ class HttpServer : RemoteServer {
             val client = try {
                 ss.accept()
             } catch (_: Exception) {
+                break
+            }
+            activeClients.add(client)
+            // stop() 可能刚好在 accept 之后清空了集合；这里补一次检查，
+            // 避免停止后还留下一个已建立的连接。
+            if (stopped) {
+                activeClients.remove(client)
+                runCatching { client.close() }
                 break
             }
             Thread({ serve(client) }, "http-client").apply {
@@ -336,6 +358,8 @@ class HttpServer : RemoteServer {
                     // `Permission denied` 和 `Read timed out` 长得一模一样，查不出差别
                     appendLog("[$peer] 异常 ${e.javaClass.simpleName}: ${e.message}")
             }
+        } finally {
+            activeClients.remove(client)
         }
     }
 
@@ -352,11 +376,16 @@ class HttpServer : RemoteServer {
             )
             val cut = decoded.indexOf(':')
             if (cut < 0) false
-            else decoded.substring(0, cut) == username && decoded.substring(cut + 1) == password
+            else constantTimeEquals(decoded.substring(0, cut), username) &&
+                constantTimeEquals(decoded.substring(cut + 1), password)
         } catch (_: Exception) {
             false
         }
     }
+
+    /** 常量时间比较，避免按字符逐位比较时通过响应耗时推断口令。 */
+    private fun constantTimeEquals(a: String, b: String): Boolean =
+        MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
 
     // ==================== 文件下发 ====================
 

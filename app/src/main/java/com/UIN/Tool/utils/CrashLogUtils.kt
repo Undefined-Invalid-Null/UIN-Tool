@@ -46,8 +46,9 @@ object CrashLogUtils {
             sb.append(throwable.stackTraceToString())
             sb.append(Str.get(R.string.end_of_crash_report_n))
 
+            // M-5：崩溃报告同样落在共享存储，写盘前统一把凭据形态打码。
             FileWriter(logFile, true).use { writer ->
-                writer.write(sb.toString())
+                writer.write(Logger.redactSensitive(sb.toString()))
             }
 
             // 同时记录到 Logcat

@@ -20,6 +20,7 @@ import com.UIN.Tool.constants.AppConstants as Constants
 import com.UIN.Tool.plugin.signature.PluginSignatureResult
 import com.UIN.Tool.plugin.signature.PluginSignatureStatus
 import com.UIN.Tool.plugin.signature.PluginSignatureVerifier
+import com.UIN.Tool.plugin.signature.PluginSignerCertificate
 import com.UIN.Tool.plugin.signature.PluginTrustStore
 import com.UIN.Tool.plugin.signature.certificateCommonName
 import com.UIN.Tool.utils.SecurityUtils
@@ -41,17 +42,34 @@ class PluginManager private constructor(
 
     companion object {
         private const val TAG = "PluginManager"
+        @Volatile
         private var instance: PluginManager? = null
+
+        /**
+         * q.txt 第 1 条：内置示例的「完成并返回」修复只改 assets 不会覆盖已安装版本。
+         * 升级宿主后，把这些「已安装且仍较旧、签名一致」的示例从 assets 自动升级；
+         * 宿主 `finish` 语义保持不变（只发回执，关闭仍需 callHost('finish')）。
+         */
+        private const val BUNDLED_SAMPLE_ASSET_DIR = "test_plugins"
+        private val BUNDLED_SAMPLE_PLUGIN_IDS = setOf(
+            "com.example.termuxtest",
+            "com.example.othertest",
+            "com.uin.compression",
+            "com.example.myplugin"
+        )
 
         /**
          * WebView 缓存，键为「插件实例键」（pluginId[:instanceId]），
          * 一个插件可在后台同时存活多个实例（多开）。
+         *
+         * M-11：安装、刷新、主线程和后端线程都可能访问，改用并发 Map。
          */
-        private val webViewCache = mutableMapOf<String, WebView?>()
-        private val classLoaders = mutableMapOf<String, DexClassLoader>()
-        private val pluginInstances = mutableMapOf<String, WeakReference<PluginInterface>>()
+        private val webViewCache = ConcurrentHashMap<String, WebView?>()
+        private val classLoaders = ConcurrentHashMap<String, DexClassLoader>()
+        private val pluginInstances = ConcurrentHashMap<String, WeakReference<PluginInterface>>()
 
         @JvmStatic
+        @Synchronized
         fun getInstance(context: Context): PluginManager {
             if (instance == null) {
                 instance = PluginManager(
@@ -91,43 +109,68 @@ class PluginManager private constructor(
         private const val MAX_RETAINED_WEB_VIEWS = 4
         private val retainedWebViews = LinkedHashMap<String, WebView?>()
 
+        /**
+         * 保留 WebView 时页面持有的「外部打开数据」，与 [retainedWebViews] 同生命周期。
+         *
+         * 页面只在 DOMContentLoaded 里读一次 getOpenData()；重开保留会话时如果本次
+         * 启动没有携带新数据，桥接对象换成新 Activity 后会返回 "{}"，与页面上仍显示
+         * 的旧文件不一致。把上次数据一起保留下来，重开时可以直接沿用。
+         */
+        private val retainedOpenData = HashMap<String, String>()
+
         @JvmStatic
-        fun retainSharedWebView(pluginId: String, webView: WebView?) {
+        @Synchronized
+        fun retainSharedWebView(pluginId: String, webView: WebView?, openDataJson: String? = null) {
             retainedWebViews.remove(pluginId)
+            retainedOpenData.remove(pluginId)
             if (webView == null) return
             retainedWebViews[pluginId] = webView
+            retainedOpenData[pluginId] = openDataJson.orEmpty()
             while (retainedWebViews.size > MAX_RETAINED_WEB_VIEWS) {
                 val iterator = retainedWebViews.entries.iterator()
                 if (!iterator.hasNext()) break
                 val eldest = iterator.next()
                 iterator.remove()
+                retainedOpenData.remove(eldest.key)
                 runCatching { eldest.value?.destroy() }
                     .onFailure { Logger.e(TAG, "retained WebView destroy failed: ${eldest.key}", it) }
             }
         }
 
         @JvmStatic
+        @Synchronized
         fun takeRetainedSharedWebView(pluginId: String): WebView? {
             return retainedWebViews.remove(pluginId)
         }
 
+        /** 取出保留页面上次的外部打开数据；没有数据时返回 null。 */
         @JvmStatic
+        @Synchronized
+        fun takeRetainedOpenData(pluginId: String): String? =
+            retainedOpenData.remove(pluginId)?.takeIf { it.isNotEmpty() }
+
+        @JvmStatic
+        @Synchronized
         fun hasRetainedSharedWebView(pluginId: String): Boolean =
             retainedWebViews.containsKey(pluginId) && retainedWebViews[pluginId] != null
 
         @JvmStatic
+        @Synchronized
         fun clearRetainedWebViews() {
             retainedWebViews.values.forEach { it?.destroy() }
             retainedWebViews.clear()
+            retainedOpenData.clear()
         }
 
         /** 移除某插件（pluginId）关联的全部实例 WebView，用于卸载/清理 */
         @JvmStatic
+        @Synchronized
         fun removePluginWebViewsOf(pluginId: String) {
             webViewCache.keys
                 .filter { it == pluginId || it.startsWith("$pluginId:") }
                 .forEach { webViewCache.remove(it) }
             retainedWebViews.remove(pluginId)?.destroy()
+            retainedOpenData.remove(pluginId)
         }
 
         /** 从实例键中解析插件 ID（无冒号时本身即插件 ID） */
@@ -139,11 +182,11 @@ class PluginManager private constructor(
     // ==================== 状态流 ====================
 
     /** 原生插件当前存活宿主 Activity 的实例，用于默认单实例去重（pluginId -> instanceKey） */
-    private val activeNativeInstances = mutableMapOf<String, String>()
+    private val activeNativeInstances = ConcurrentHashMap<String, String>()
 
     /** 存活（未销毁）的 PluginHostActivity，键为插件 ID。
      *  用于「保留会话开启时同一插件只保留一个窗口（多任务仅显示一个）」的去重。 */
-    private val livePluginHosts = mutableMapOf<String, WeakReference<PluginHostActivity>>()
+    private val livePluginHosts = ConcurrentHashMap<String, WeakReference<PluginHostActivity>>()
 
     fun registerLivePluginHost(pluginId: String, activity: PluginHostActivity) {
         livePluginHosts[pluginId] = WeakReference(activity)
@@ -260,8 +303,9 @@ class PluginManager private constructor(
                         Logger.w(TAG, "registered plugin has no readable bundle: $pluginId")
                         return@forEach
                     }
-                    // 迁移时补写基线指纹；否则老插件第一次启动会被判成「无法验证」而拒载。
-                    PluginIntegrity.save(pluginId, preferenceManager)
+                    // H-4：从共享目录重建镜像后不自动信任当前内容。
+                    // 清掉旧记录，让加载前的完整性确认把当前内容作为新基线。
+                    PluginIntegrity.invalidate(pluginId)
                 }
                 val jsonFile = PluginPaths.manifestFile(pluginId)
                 val json = try { jsonFile.readText() } catch (e: Exception) { null }
@@ -706,6 +750,143 @@ class PluginManager private constructor(
     }
 
     /**
+     * q.txt 第 1 条：把已安装的旧示例插件升级到 assets 里的当前版本。
+     *
+     * 只处理 [BUNDLED_SAMPLE_PLUGIN_IDS]、且满足以下全部条件：
+     * - 当前版本低于 assets 里的版本；
+     * - assets 包签名有效；
+     * - 已安装插件的签名指纹与 assets 包一致。
+     *
+     * 这样不会覆盖用户自己签名的插件，也不会在启动时弹安装确认框；
+     * 示例插件的 `data/` 会由 [installPluginInternal] 备份并恢复。
+     */
+    suspend fun upgradeBundledSamplePlugins() {
+        val assetNames = try {
+            context.assets.list(BUNDLED_SAMPLE_ASSET_DIR)
+                ?.filter { it.endsWith(Constants.PLUGIN_EXTENSION) }
+                ?.sorted()
+                ?: emptyList()
+        } catch (e: Exception) {
+            Logger.w(TAG, "bundled samples: list assets failed: ${e.message}")
+            return
+        }
+        if (assetNames.isEmpty()) return
+
+        val tmpDir = File(context.cacheDir, "bundled_sample_upgrade")
+        if (!tmpDir.exists() && !tmpDir.mkdirs()) {
+            Logger.w(TAG, "bundled samples: cannot create temp dir ${tmpDir.absolutePath}")
+            return
+        }
+
+        var upgraded = 0
+        for (name in assetNames) {
+            val tmp = File(tmpDir, name)
+            try {
+                context.assets.open("$BUNDLED_SAMPLE_ASSET_DIR/$name").use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                val meta = readPluginMetaFromTpk(tmp) ?: continue
+                if (meta.pluginId !in BUNDLED_SAMPLE_PLUGIN_IDS) continue
+
+                val installedVersion = installedPluginVersion(meta.pluginId)
+                // 只升级「已安装」的示例，不把 assets 里的示例顺手装进空设备。
+                if (installedVersion <= 0 || !isPluginInstalled(meta.pluginId)) continue
+                if (installedVersion >= meta.version) continue
+
+                val verification = PluginSignatureVerifier.verify(tmp)
+                if (verification.status != PluginSignatureStatus.VALID) {
+                    Logger.w(TAG, "bundled sample ${meta.pluginId}: signature not valid, skip")
+                    continue
+                }
+                val installedSigner = PluginTrustStore.installedSigner(context, meta.pluginId)
+                    .ifEmpty { installedSignerFromFiles(meta.pluginId) }
+                    .lowercase()
+                if (installedSigner != verification.fingerprint) {
+                    // 用户改签/换过签名的插件不动；只比签名，不把旧内容当可信。
+                    Logger.i(
+                        TAG,
+                        "bundled sample ${meta.pluginId}: signer changed, skip " +
+                            "(installed=${installedSigner.take(16)}…, bundled=${verification.fingerprint.take(16)}…)"
+                    )
+                    continue
+                }
+                if (!installingIds.add(meta.pluginId)) continue
+
+                try {
+                    val info = installPluginInternal(tmp, name, expectedPluginId = meta.pluginId)
+                    if (info != null) {
+                        PluginTrustStore.recordInstalledSigner(context, meta.pluginId, verification.fingerprint)
+                        if (!PluginTrustStore.isTrusted(context, verification.fingerprint)) {
+                            PluginTrustStore.trust(
+                                context,
+                                verification.fingerprint,
+                                certificateCommonName(verification.subject).ifEmpty { meta.name },
+                                PluginTrustStore.CATEGORY_CUSTOM
+                            )
+                        }
+                        upgraded++
+                        Logger.success(TAG, "bundled sample upgraded: ${meta.pluginId} ${installedVersion} -> ${meta.version}")
+                    } else {
+                        Logger.w(TAG, "bundled sample upgrade failed: ${meta.pluginId}")
+                    }
+                } finally {
+                    installingIds.remove(meta.pluginId)
+                }
+            } catch (e: Exception) {
+                Logger.w(TAG, "bundled sample ${name}: upgrade failed: ${e.message}")
+            } finally {
+                runCatching { tmp.delete() }
+            }
+        }
+
+        if (upgraded > 0) {
+            forceRefreshPlugins()
+            notifyWidgetsRefresh()
+            Logger.success(TAG, "bundled samples upgraded: $upgraded")
+        }
+    }
+
+    /** 已安装版本优先读私有镜像清单，镜像缺失时退回共享目录。读不到按 0 处理。 */
+    private fun installedPluginVersion(pluginId: String): Int {
+        val mirror = PluginPaths.bundleDirExact(pluginId)
+            ?.let { File(it, Constants.PLUGIN_CONFIG_FILE) }
+            ?.takeIf { it.isFile }
+        val manifest = mirror ?: File(File(Constants.PLUGIN_DIR, pluginId), Constants.PLUGIN_CONFIG_FILE)
+        val json = runCatching { manifest.readText() }.getOrNull() ?: return 0
+        return PluginInfo.fromJson(json)?.version ?: 0
+    }
+
+    /**
+     * 升级早期安装的示例时，信任表里可能没有「已安装签名」记录（该记录从 7.1.0
+     * 才开始写）。这里回退到共享目录里的 JAR 签名块，只取证书指纹用于比对；
+     * 不把目录内容当成已验签 —— 真正执行的仍然是 assets 里验过签的新包。
+     */
+    private fun installedSignerFromFiles(pluginId: String): String {
+        val metaDir = File(File(Constants.PLUGIN_DIR, pluginId), "META-INF")
+        if (!metaDir.isDirectory) return ""
+        val block = metaDir.listFiles()?.firstOrNull { file ->
+            file.isFile && (
+                file.name.endsWith(".RSA", ignoreCase = true) ||
+                    file.name.endsWith(".DSA", ignoreCase = true) ||
+                    file.name.endsWith(".EC", ignoreCase = true)
+            )
+        } ?: return ""
+        return try {
+            val certificates = block.inputStream().use { input ->
+                java.security.cert.CertificateFactory.getInstance("X.509")
+                    .generateCertificates(input)
+            }
+            val fingerprints = certificates.mapNotNull { certificate ->
+                runCatching { PluginSignerCertificate.fingerprint(certificate) }.getOrNull()
+            }.distinct()
+            if (fingerprints.size == 1) fingerprints.first() else ""
+        } catch (e: Exception) {
+            Logger.w(TAG, "bundled sample ${pluginId}: read installed signer failed: ${e.message}")
+            ""
+        }
+    }
+
+    /**
      * 把待安装 TPK 复制到应用私有 cache 目录，作为「验签 + 解压」的唯一来源。
      *
      * 共享存储上的文件随时可能被第三方改写；私有目录只有本应用可写，
@@ -1072,8 +1253,9 @@ class PluginManager private constructor(
         candidates.forEach { pluginId ->
             PluginPaths.deleteBundle(pluginId)
             if (PluginPaths.mirrorFromShared(pluginId)) {
+                // H-4：恢复备份后不自动把共享目录当前内容写成可信基线；
+                // 清掉记录，下次加载按 UNKNOWN 让用户确认一次。
                 PluginIntegrity.invalidate(pluginId)
-                PluginIntegrity.save(pluginId, preferenceManager)
                 ready.add(pluginId)
             }
         }

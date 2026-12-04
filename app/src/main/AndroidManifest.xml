@@ -488,6 +488,16 @@
             android:theme="@style/Theme.UIN.Tool"
             android:label="@string/proot_container_management" />
 
+        <!-- ==================== 图形桌面（Xvfb + VNC 查看器） ==================== -->
+        <activity
+            android:name=".ui.screen.gui.GuiActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode"
+            android:theme="@style/Theme.UIN.Tool"
+            android:windowSoftInputMode="adjustNothing"
+            android:label="@string/gui_desktop_title" />
+
         <!-- ==================== 帮助 ==================== -->
         <activity
             android:name=".ui.screen.help.HelpActivity"
@@ -595,6 +605,11 @@
         <!-- 后台保活的常驻通知：只持有前台优先级，起停归「后台保活」开关 -->
         <service
             android:name=".core.keepalive.KeepAliveService"
+            android:exported="false" />
+
+        <!-- 图形会话的前台通知：退出页面后首次安装 / 桌面继续跑，起停归 GuiSessionManager -->
+        <service
+            android:name=".gui.GuiSessionService"
             android:exported="false" />
 
         <!-- ==================== 无障碍服务 ==================== -->

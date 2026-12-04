@@ -1,7 +1,7 @@
 # UIN Tool
 
-![Version](https://img.shields.io/badge/version-7.1.0-blue)
-![Build](https://img.shields.io/badge/build-28-green)
+![Version](https://img.shields.io/badge/version-8.0.0-blue)
+![Build](https://img.shields.io/badge/build-29-green)
 ![Android](https://img.shields.io/badge/Android-6.0%2B-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-orange)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-purple)
@@ -20,6 +20,7 @@ UIN Tool 是一个基于 Kotlin + Jetpack Compose 重构的 Android 插件化框
 - **灵活**：支持网格/列表视图切换，支持分类管理
 - **现代化**：基于 Jetpack Compose 构建，Material 3 设计语言
 - **强大**：内置 PRoot Linux 环境，支持 Python/Node.js/PHP 后端
+- **图形桌面**：内置 Xvfb + x11vnc + 纯 Kotlin VNC 查看器，在手机上直接操作 Linux 图形程序
 - **持久化**：插件数据独立存储，更新时自动保留用户数据
 - **全能文件管理**：双窗格浏览、归档就地解压与打包、图片查看器、APK 信息页、书签与历史、递归搜索、深链定位、并排对比、按类型着色的文件图标
 - **统一打开方式**：每个后缀可设默认打开器；内置能力（可收拢网格）/ 插件 / 系统建议 / 全部四档候选，插件区支持搜索
@@ -51,6 +52,26 @@ UIN Tool 支持两种后端模式：
 
 ---
 
+## 图形桌面（Xvfb + VNC）
+
+除了终端，UIN Tool 还能在容器里运行真正的 Linux 图形程序：Xvfb 提供虚拟显示，x11vnc 转成 VNC，应用内的纯 Kotlin 查看器直接显示，不需要 root，也不需要另装 VNC 客户端。
+
+| 能力 | 说明 |
+|------|------|
+| **两种模式** | 桌面（窗口管理器 + 终端）或单个图形程序 |
+| **按需安装** | Xvfb、x11vnc、xdotool、xterm、openbox 与字体由 apt / pkg 安装，不进 APK |
+| **完整桌面** | 可在图形桌面页一键安装 XFCE / LXDE，获得面板、文件管理器、桌面图标与开始菜单 |
+| **输入** | 触屏 / 触摸板两种手势；底部特殊按键条含方向键、修饰键与 F1–F12；中文经 xdotool 注入 |
+| **查看器** | 沉浸式全屏、适配 / 1:1 / 缩放、横竖屏自适应、工具栏最小化、断线自动重连、剪贴板双向同步 |
+| **后台保活** | 退出页面不结束会话，前台服务保活，通知栏可停止 |
+| **插件 API** | Web / 后端插件可通过 `callHost('x11', ...)` 打开、附着、停止、列出程序或预装组件 |
+
+使用方式：底部「开发」→「图形桌面」，选择后端与分辨率后启动。首次启动会安装图形组件，进度实时显示且可滚动查看。
+
+面向用户的完整说明见 [Help.md](app/src/main/assets/docs/zh-cn/Help.md) 的「图形桌面」章节；插件开发与内部实现见 [README.md](app/src/main/assets/docs/zh-cn/README.md) 的「图形插件开发」章节。
+
+---
+
 ## 文件管理（双窗格）
 
 底栏「文件」是内置文件管理器：左右两个窗格各自独立浏览，复制与移动在两窗之间流转。
@@ -76,13 +97,13 @@ Android 11 起系统会按字面量拦截 `Android/data` 与 `Android/obb` 的�
 
 ## 版本信息
 
-### 当前版本：v7.1.0 (Build 28)
+### 当前版本：v8.0.0 (Build 29)
 
 | 项目 | 信息 |
 |------|------|
-| 版本号 | 7.1.0 |
-| 版本代码 | 28 |
-| 更新日期 | 2026年11月27日 |
+| 版本号 | 8.0.0 |
+| 版本代码 | 29 |
+| 更新日期 | 2026年12月4日 |
 | 最低 Android 版本 | 6.0 (API 23) |
 | 目标 Android 版本 | 9 (API 28) |
 | 编译 SDK 版本 | 37 |
@@ -128,6 +149,13 @@ Android 11 起系统会按字面量拦截 `Android/data` 与 `Android/obb` 的�
 1. 点击底部「开发」标签
 2. 点击「打开终端」启动终端
 3. 首次启动离线解压内置 rootfs 就绪（随应用内置，无需联网）
+
+### 使用图形桌面
+
+1. 先创建并初始化一个容器（「管理」→「容器管理」）
+2. 点击底部「开发」→「图形桌面」
+3. 选择分辨率与后端，点「启动桌面」或从「单程序」列表选一个程序
+4. 首次启动会安装 Xvfb / x11vnc 等组件，进度可上下滑动查看；退出页面后仍在后台继续
 
 ### 安装插件
 

@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 7.1.0 |
-| Corresponding App Version | v7.1.0 (Build 28) |
-| Last Updated | November 27, 2026 |
+| Document Version | 8.0.0 |
+| Corresponding App Version | v8.0.0 (Build 29) |
+| Last Updated | December 4, 2026 |
 
 ---
 
@@ -31,7 +31,7 @@
 ### IV. App Shortcuts
 - [4.1 Shortcut List](#41-shortcut-list)
 - [4.2 Usage](#42-usage)
-- [4.3 Dynamic Plugin Shortcuts](#43-plugin-desktop-shortcuts)
+- [4.3 Plugin Desktop Shortcuts](#43-plugin-desktop-shortcuts)
 
 ### V. Terminal Features (Based on PRoot)
 - [5.1 Access Method](#51-access-method)
@@ -39,117 +39,127 @@
 - [5.3 Common Commands](#53-common-commands)
 - [5.4 Terminal Settings](#54-terminal-settings)
 
-### VI. Auto Update
-- [6.1 Startup Auto Detection](#61-startup-auto-detection)
-- [6.2 Force Update Mechanism](#62-force-update-mechanism)
-- [6.3 Update Options](#63-update-options)
+### VI. Graphical Desktop (Xvfb + VNC)
+- [6.1 Entry and Requirements](#61-entry-and-requirements)
+- [6.2 First Launch and Installation](#62-first-launch-and-installation)
+- [6.3 Two Modes](#63-two-modes)
+- [6.4 Viewer Toolbar](#64-viewer-toolbar)
+- [6.5 Gestures and Keyboard](#65-gestures-and-keyboard)
+- [6.6 Installing a Full Desktop](#66-installing-a-full-desktop)
+- [6.7 FAQ](#67-faq)
 
-### VII. GitHub Acceleration
-- [7.1 Access Method](#71-access-method)
-- [7.2 Mirror Site Management](#72-mirror-site-management)
-- [7.3 CDN Acceleration](#73-cdn-acceleration)
-- [7.4 Save Settings](#74-save-settings)
+### VII. Auto Update
+- [7.1 Startup Auto Detection](#71-startup-auto-detection)
+- [7.2 Force Update Mechanism](#72-force-update-mechanism)
+- [7.3 Update Options](#73-update-options)
 
-### VIII. Documentation Center
+### VIII. GitHub Acceleration
 - [8.1 Access Method](#81-access-method)
-- [8.2 Available Documents](#82-available-documents)
+- [8.2 Mirror Site Management](#82-mirror-site-management)
+- [8.3 CDN Acceleration](#83-cdn-acceleration)
+- [8.4 Save Settings](#84-save-settings)
 
-### IX. Plugin Repository
-- [9.1 Browse Plugins](#91-browse-plugins)
-- [9.2 Search Plugins](#92-search-plugins)
-- [9.3 Install Plugins](#93-install-plugins)
+### IX. Documentation Center
+- [9.1 Access Method](#91-access-method)
+- [9.2 Available Documents](#92-available-documents)
 
-### X. Plugin Management
-- [10.1 Plugin Format](#101-plugin-format)
-- [10.2 plugin.json Configuration](#102-pluginjson-configuration)
-- [10.3 Import Plugins](#103-import-plugins)
-- [10.4 Export Plugins](#104-export-plugins)
-- [10.5 Uninstall Plugins](#105-uninstall-plugins)
-- [10.6 Plugin Category Filtering](#106-plugin-category-filtering)
-- [10.7 Add Desktop Shortcut (v5.4.0)](#107-add-desktop-shortcut-v540)
+### X. Plugin Repository
+- [10.1 Browse Plugins](#101-browse-plugins)
+- [10.2 Search Plugins](#102-search-plugins)
+- [10.3 Install Plugins](#103-install-plugins)
 
-### XI. Plugin Development
-- [11.1 Create Plugin](#111-create-plugin)
-- [11.2 Wizard Step Description](#112-wizard-step-description)
-- [11.3 Plugin Notice Feature](#113-plugin-notice-feature)
-- [11.4 Web Plugin JavaScript API](#114-web-plugin-javascript-api)
-- [11.5 Plugin Data Persistent Storage](#115-plugin-data-persistent-storage)
+### XI. Plugin Management
+- [11.1 Plugin Format](#111-plugin-format)
+- [11.2 plugin.json Configuration](#112-pluginjson-configuration)
+- [11.3 Import Plugins](#113-import-plugins)
+- [11.4 Export Plugins](#114-export-plugins)
+- [11.5 Uninstall Plugins](#115-uninstall-plugins)
+- [11.6 Plugin Category Filtering](#116-plugin-category-filtering)
+- [11.7 Add Desktop Shortcut (v5.4.0)](#117-add-desktop-shortcut-v540)
 
-### XII. Plugin Runtime
-- [12.1 Run Plugin](#121-run-plugin)
-- [12.2 View Mode](#122-view-mode)
-- [12.3 Search Plugins](#123-search-plugins)
-- [12.4 Long Press Actions](#124-long-press-actions)
-- [12.5 Backend Runtime Settings (Web + Backend / CUI Plugins)](#125-backend-runtime-settings-web--backend--cui-plugins)
-- [12.6 Plugin Receives External Content (openWith Relay)](#126-plugin-receives-external-content-openwith-relay-new-in-v540)
-- [12.7 Plugin Multi-Instance](#127-plugin-multi-instance-new-in-v540)
+### XII. Plugin Development
+- [12.1 Create Plugin](#121-create-plugin)
+- [12.2 Wizard Step Description](#122-wizard-step-description)
+- [12.3 Plugin Notice Feature](#123-plugin-notice-feature)
+- [12.4 Web Plugin JavaScript API](#124-web-plugin-javascript-api)
+- [12.5 Graphical Session API (x11)](#125-graphical-session-api-x11)
+- [12.6 Plugin Data Persistent Storage](#126-plugin-data-persistent-storage)
 
-### XIII. Permission Management
-- [13.1 App Permissions](#131-app-permissions)
-- [13.2 App Permission List](#132-app-permission-list)
-- [13.3 Plugin Security Model](#133-plugin-security-model-since-710)
-- [13.4 Integrity Check](#134-integrity-check)
-- [13.5 Shizuku/Dhizuku Permissions](#135-shizukudhizuku-permissions)
+### XIII. Plugin Runtime
+- [13.1 Run Plugin](#131-run-plugin)
+- [13.2 View Mode](#132-view-mode)
+- [13.3 Search Plugins](#133-search-plugins)
+- [13.4 Long Press Actions](#134-long-press-actions)
+- [13.5 Backend Runtime Settings (Web + Backend / CUI Plugins)](#135-backend-runtime-settings-web--backend--cui-plugins)
+- [13.6 Plugin Receives External Content (openWith Relay)](#136-plugin-receives-external-content-openwith-relay-new-in-v540)
+- [13.7 Plugin Multi-Instance](#137-plugin-multi-instance-new-in-v540)
 
-### XIV. Backup & Restore
-- [14.1 Create Backup](#141-create-backup)
-- [14.2 Restore Backup](#142-restore-backup)
-- [14.3 Manage Backup Files](#143-manage-backup-files)
+### XIV. Permission Management
+- [14.1 App Permissions](#141-app-permissions)
+- [14.2 App Permission List](#142-app-permission-list)
+- [14.3 Plugin Security Model](#143-plugin-security-model-since-710)
+- [14.4 Integrity Check](#144-integrity-check)
+- [14.5 Shizuku/Dhizuku Permissions](#145-shizukudhizuku-permissions)
 
-### XV. Runtime Logs & Development Tools
-- [15.1 Entry Point](#151-entry-point)
-- [15.2 Log Content](#152-log-content)
-- [15.3 Log Location](#153-log-location)
-- [15.4 Log Operations](#154-log-operations)
-- [15.5 Developer Options](#155-developer-options)
+### XV. Backup & Restore
+- [15.1 Create Backup](#151-create-backup)
+- [15.2 Restore Backup](#152-restore-backup)
+- [15.3 Manage Backup Files](#153-manage-backup-files)
 
-### XVI. Desktop Widgets
-- [16.1 3x3 List Widget](#161-3x3-list-widget)
-- [16.2 1x1 Shortcut](#162-1x1-shortcut)
+### XVI. Runtime Logs & Development Tools
+- [16.1 Entry Point](#161-entry-point)
+- [16.2 Log Content](#162-log-content)
+- [16.3 Log Location](#163-log-location)
+- [16.4 Log Operations](#164-log-operations)
+- [16.5 Developer Options](#165-developer-options)
 
-### XVII. UI Personalization
-- [17.1 Color Configuration (38+ Color Items)](#171-color-configuration-38-color-items)
-- [17.2 Color Picker](#172-color-picker)
-- [17.3 Shape Configuration](#173-shape-configuration)
-- [17.4 Size Configuration](#174-size-configuration)
-- [17.5 Font Configuration](#175-font-configuration)
-- [17.6 Effects Configuration](#176-effects-configuration)
-- [17.7 Icon Tint Toggle](#177-icon-tint-toggle)
-- [17.8 Configuration Operations](#178-configuration-operations)
+### XVII. Desktop Widgets
+- [17.1 3x3 List Widget](#171-3x3-list-widget)
+- [17.2 1x1 Shortcut](#172-1x1-shortcut)
 
-### XVIII. Code Editor
-- [18.1 How to Open](#181-how-to-open)
-- [18.2 Layout](#182-layout)
-- [18.3 File Tree & Tabs](#183-file-tree--tabs)
-- [18.4 Saving & File Access](#184-saving--file-access)
-- [18.5 Find & Replace](#185-find--replace)
-- [18.6 More Actions Menu](#186-more-actions-menu)
-- [18.7 Hardware Keyboard Shortcuts](#187-hardware-keyboard-shortcuts)
-- [18.8 Editor Settings](#188-editor-settings)
-- [18.9 Syntax Highlighting](#189-syntax-highlighting)
-- [18.10 Code Formatting](#1810-code-formatting)
-- [18.11 Known Limitations](#1811-known-limitations)
-- [18.12 Windowed Mode (Very Large Files)](#1812-windowed-mode-very-large-files)
-- [18.13 Selection Menu: Open Link & Translate](#1813-selection-menu-open-link--translate)
+### XVIII. UI Personalization
+- [18.1 Color Configuration (38+ Color Items)](#181-color-configuration-38-color-items)
+- [18.2 Color Picker](#182-color-picker)
+- [18.3 Shape Configuration](#183-shape-configuration)
+- [18.4 Size Configuration](#184-size-configuration)
+- [18.5 Font Configuration](#185-font-configuration)
+- [18.6 Effects Configuration](#186-effects-configuration)
+- [18.7 Icon Tint Toggle](#187-icon-tint-toggle)
+- [18.8 Configuration Operations](#188-configuration-operations)
 
-### XIX. Files
-- [19.1 Layout](#191-layout)
-- [19.2 Selection & Actions](#192-selection--actions)
-- [19.3 Bookmarks & History](#193-bookmarks--history)
-- [19.4 Left Sidebar](#194-left-sidebar)
-- [19.5 Search](#195-search)
-- [19.6 Archives](#196-archives)
-- [19.7 Image Viewer](#197-image-viewer)
-- [19.8 APK Info](#198-apk-info)
-- [19.9 File Settings](#199-file-settings)
-- [19.10 Open With](#1910-open-with)
-- [19.11 Side-by-Side Compare](#1911-side-by-side-compare)
+### XIX. Code Editor
+- [19.1 How to Open](#191-how-to-open)
+- [19.2 Layout](#192-layout)
+- [19.3 File Tree & Tabs](#193-file-tree--tabs)
+- [19.4 Saving & File Access](#194-saving--file-access)
+- [19.5 Find & Replace](#195-find--replace)
+- [19.6 More Actions Menu](#196-more-actions-menu)
+- [19.7 Hardware Keyboard Shortcuts](#197-hardware-keyboard-shortcuts)
+- [19.8 Editor Settings](#198-editor-settings)
+- [19.9 Syntax Highlighting](#199-syntax-highlighting)
+- [19.10 Code Formatting](#1910-code-formatting)
+- [19.11 Known Limitations](#1911-known-limitations)
+- [19.12 Windowed Mode (Very Large Files)](#1912-windowed-mode-very-large-files)
+- [19.13 Selection Menu: Open Link & Translate](#1913-selection-menu-open-link--translate)
 
-### XX. FAQ
-- [20.1 FAQ (Q1-Q35)](#201-faq-q1-q35)
+### XX. Files
+- [20.1 Layout](#201-layout)
+- [20.2 Selection & Actions](#202-selection--actions)
+- [20.3 Bookmarks & History](#203-bookmarks--history)
+- [20.4 Left Sidebar](#204-left-sidebar)
+- [20.5 Search](#205-search)
+- [20.6 Archives](#206-archives)
+- [20.7 Image Viewer](#207-image-viewer)
+- [20.8 APK Info](#208-apk-info)
+- [20.9 File Settings](#209-file-settings)
+- [20.10 Open With](#2010-open-with)
+- [20.11 Side-by-Side Compare](#2011-side-by-side-compare)
 
-### XXI. Contact Support
-- [21.1 Contact Information](#211-contact-information)
+### XXI. FAQ
+- [21.1 FAQ (Q1-Q35)](#211-faq-q1-q35)
+
+### XXII. Contact Support
+- [22.1 Contact Information](#221-contact-information)
 
 ---
 
@@ -164,6 +174,7 @@ UIN Tool is a lightweight plugin framework that lets you dynamically load and ru
 | Plugin System | Native (Java/Kotlin) and Web (HTML/CSS/JS) plugins |
 | Data Persistence | Independent data/ directory per plugin, preserved on update |
 | Terminal | Built-in Linux terminal powered by PRoot |
+| Graphical Desktop | Xvfb + x11vnc inside the container, operated through the built-in VNC viewer; optional full XFCE / LXDE desktop |
 | Backend Integration | Unified startup command mode, built-in Debian container/real Termux globally selectable |
 | Container Runtime | Proot shared Debian container, backend and host isolated |
 | Container Management | PRoot container install / import / export / rename / reset, default container switch, shared storage binding (entry inside "Backend Runtime Settings") |
@@ -252,6 +263,7 @@ The bottom navigation has a **floating style**: style completely follows the car
 | Function | Description |
 |----------|-------------|
 | Open Terminal | Launch terminal environment |
+| Graphical Desktop | Open the graphical desktop launcher: desktop / single app, resolution, backend and full-desktop install |
 | Terminal Settings | Opens the "Backend Runtime Settings" page (backend environment, idle timeout, container management entry) |
 | Create Plugin | Unified entry, select frontend type and fill in backend startup command |
 | Export Template | Export built-in packaged plugin templates (with README.txt description) |
@@ -308,7 +320,7 @@ Long-pressing the app icon brings up a shortcut menu (Android 7.1+) for quick ac
 | Docs | Open documentation browser (DocBrowserActivity) |
 | Terminal | Open built-in terminal |
 | Backend Settings | Open backend runtime settings page (BackendSettingsActivity) |
-| Code Editor | Open the code editor (CodeEditorActivity), restoring the same session cache as a normal cold start (unsaved edits and last tabs; shows the "no file open" empty state when there is none); can be turned off via "Restore last opened files" in the editor settings (see 18.8) |
+| Code Editor | Open the code editor (CodeEditorActivity), restoring the same session cache as a normal cold start (unsaved edits and last tabs; shows the "no file open" empty state when there is none); can be turned off via "Restore last opened files" in the editor settings (see 19.8) |
 
 ### 4.2 Usage
 
@@ -373,15 +385,113 @@ The "Terminal Settings" button actually opens the **"Backend Runtime Settings" p
 
 > The terminal itself has no separate font / color scheme / shortcut settings page; the in-terminal toolbar provides a fixed row of function keys (Ctrl, Tab, arrows, ...).
 
+The terminal follows the app theme: the canvas uses the current app background, the default text and cursor switch to the theme foreground and primary colour, and bright ANSI colours are darkened in light mode so text never turns white on white. The session drawer uses the same unified cards, icon buttons and text field as the rest of the app; it has rounded right corners, fills the full content height and uses more compact session rows. Tap a session card to switch, long press to rename, and use the close icon on the right to close it.
+
+Swipe the bottom key bar to the left to open a command input field, type a command and press Enter to send it to the current session. The field uses the normal system keyboard; long commands wrap and show up to 5 lines (then scroll inside the field), which makes pasting or editing long commands easier. Swipe the key bar right, or tap the × on the right of the field, to hide it.
+
 ---
 
-## VI. Auto Update
+## VI. Graphical Desktop (Xvfb + VNC)
 
-### 6.1 Startup Auto Detection
+The graphical desktop starts a virtual X server (Xvfb) inside the container, turns its output into VNC with x11vnc, and shows it in the built-in viewer. It needs no root and no external VNC client on the phone.
+
+### 6.1 Entry and Requirements
+
+There are three entries:
+
+- The "Graphical desktop" button on the Dev page
+- The "Graphical desktop" entry on the container management page
+- The graphical desktop launcher (switch resolution and backend there)
+
+You need a working runtime first:
+
+| Backend | Requirement |
+|---------|-------------|
+| Built-in container | A created and initialised Debian container |
+| Termux local | Termux installed and the `RUN_COMMAND` permission granted |
+| Termux proot | A container created with proot-distro; full desktop installs work like the other backends, provided the distro is Debian / Ubuntu based (installs use apt) |
+
+### 6.2 First Launch and Installation
+
+The first launch installs Xvfb, x11vnc, xdotool, xterm, openbox and base fonts through apt / pkg. Output appears live in the launcher's progress panel and can be scrolled when it is long. After tapping "Start desktop" or any program, the page scrolls back to the progress area at the top, so it never looks stuck.
+
+- You can leave the page during installation: the session continues in the background and the notification can stop it.
+- Slow networks no longer hit a total timeout; it only fails after three minutes without any output.
+- If dpkg was interrupted, a "Fix dpkg and retry" button appears.
+- When startup fails or the session exits, the viewer shows the exit code and log in place and offers a restart.
+
+### 6.3 Two Modes
+
+| Mode | Description |
+|------|-------------|
+| Desktop | Starts a window manager (openbox by default) and a terminal; you can open more programs from there |
+| Single app | Runs only the selected program; the list comes from `.desktop` files in the container and always includes Debian Terminal (xterm), with search by name or command |
+
+Pick a resolution and backend before starting. Resolutions range from 1024×768 to 2560×1600. The default is picked automatically as the preset closest to the device's physical resolution — on a 1080p phone that is usually 1920×1080, where the landscape height is exactly 1080, so the desktop can be shown 1:1 with the sharpest text. If it looks too small, tap 1:1 in the toolbar and zoom in, or choose a lower preset. DPI scales with the resolution height, so moving to a higher preset keeps windows and text at the same physical size and only makes them sharper. Higher resolutions make x11vnc send more pixels, so on slower devices 2560×1600 may feel less smooth than 1920×1080. Only one session is kept at a time, and starting a new one replaces the old one.
+
+### 6.4 Viewer Toolbar
+
+The toolbar stays visible and never hides itself. Tap the minus button to collapse it; the small handle at the top-left can be dragged anywhere and tapped to bring the toolbar back.
+
+| Button | Action |
+|--------|--------|
+| Minus | Collapse the toolbar, leaving one draggable handle |
+| Close | Leave the viewer; the session keeps running in the background |
+| Power | End the whole session (asks for confirmation) |
+| Keyboard | Opens the system keyboard and expands the bottom special-key bar |
+| Right click | Toggles right-click mode |
+| Programs | Opens another program in the current session, with search; on a full desktop it reuses the same DISPLAY and dbus session bus |
+| Paste | Sends this device's clipboard to the remote and pastes; long press types it as text |
+| Fit / 1:1 / Zoom in / Zoom out | Changes the view zoom; the percentage is shown on the right |
+| Landscape | Locks landscape; tap again to follow the system orientation |
+| Touch / Trackpad | Switches the input mode |
+
+### 6.5 Gestures and Keyboard
+
+**Touch mode**: a press only syncs the pointer and does not press a button, so a tap is never mistaken for a drag; once movement passes about 1.25× the system threshold the left button is held and dragging begins, and the press happens where the finger landed so dragging title bars and scrollbars starts at the right point; lifting after a tap is a left click, and the button is held for about one frame before release so remote games and custom-drawn windows no longer swallow fast taps. A long press of about 0.5 s gives haptic feedback: lift right away for a right click, or keep moving to drag with the left button held. A two-finger tap sends a right click and a three-finger tap sends a middle click; pinch zooms around the two-finger centre; two fingers scroll vertically and horizontally; three or two fingers pan the view. Zoom versus scroll is decided from cumulative movement since both fingers landed, so a slow pinch is not mistaken for a scroll by one noisy frame. Tapping the black border does not click, but moves the pointer to the nearest edge so auto-hide panels can be revealed.
+
+**Trackpad mode**: moving a finger moves the pointer — normal speed stays 1:1, very slow movement is damped to about 0.32× so small targets are easy to hit, and fast flicks accelerate up to about 3.2×, with speed smoothed using pointer-event timestamps so batched events no longer make it jump; tap for left click; after a long press of about 0.5 s with haptics, lifting sends a right click and moving starts a left-button drag (window title bars and scrollbars drag 1:1 without acceleration); a second tap within 300 ms that moves without lifting also starts a left-button drag, with double-tap timing measured from the second press; a two-finger tap is a right click and a three-finger tap is a middle click; two fingers scroll vertically and horizontally; three fingers pan the view; pinch zooms; the view auto-pans when the pointer nears the visible edge, recalculated against the current viewport after rotation or split screen. When a two-finger gesture ends with one finger still down, that finger only moves the pointer and never adds a left click; if a gesture is interrupted by rotation or a mode switch the button is released so the remote never stays stuck in a drag.
+
+The bottom key bar contains arrows, Home/End/PgUp/PgDn, Del/Enter/Backspace, Esc/Tab, Ctrl/Alt/Shift/Super and F1–F12. Long-press Ctrl/Alt/Shift to lock them; a short tap applies them to the next key only.
+
+Chinese text is injected through xdotool; ASCII characters go through VNC keys.
+
+### 6.6 Installing a Full Desktop
+
+Only openbox (a window manager) is built in, so the default desktop is a solid background with one terminal. For a panel, file manager, desktop icons and a start menu, install XFCE or LXDE from the "Full desktop environment" card on the graphical desktop page:
+
+- It is a one-time install of a few hundred MB; Wi-Fi is recommended.
+- Once installed the install buttons disappear and the card becomes an Openbox / XFCE / LXDE switcher; the selected one is used by the next desktop session.
+- With only one desktop installed you can still add the other through "Install another desktop". The selected desktop and installed records are per backend: installing XFCE in the built-in container does not make a Termux proot that lacks it appear installed.
+- Desktops installed by older builds are detected automatically; no reinstall is needed after upgrading.
+- You can leave the page during installation; it continues in the background and progress is shown in the card.
+- Every backend (built-in container, Termux local, Termux proot) offers full desktop installs and switching. Inside proot the install uses that distro's apt, so a Debian / Ubuntu based rootfs is required; other distros fail with a log message and the desktop session keeps using Openbox.
+
+### 6.7 FAQ
+
+**The desktop is just a solid colour and one terminal?** That is the default openbox setup, not a fault; install XFCE / LXDE for a full desktop.
+
+**Black screen or stuck on "Connecting"?** The port usually becomes ready within seconds; the viewer reconnects automatically and also offers "Reconnect now". If the container was reclaimed by the system, start the session again from the launcher.
+
+**Black screen after installing XFCE / LXDE?** Older builds lacked the icon theme and pixbuf loaders, so the panel process crashed. Starting a desktop session now installs those packages automatically and provides a dbus session bus plus the XDG desktop variables; if the desktop still fails to start, the session falls back to Openbox and prints the tail of uin-desktop.log instead of leaving a black screen.
+
+**Tapping a program on a full desktop does nothing?** Programs now start with the session's DISPLAY and dbus bus, and the launcher checks whether they exit immediately within 1.5 s; a failure shows the reason from the output at the bottom instead of failing silently. If there is still no window, tap Refresh in the program panel to confirm the program is really installed.
+
+**Switching to Termux local / proot takes a long time?** The first switch wakes the supervisor to read the app list, which can take a dozen seconds; the result is cached, so later switches are instant. The Start desktop button stays usable while the list loads.
+
+**Chinese input does nothing?** It depends on xdotool inside the container, which the first install includes; reinstall `xdotool` if you trimmed the container manually.
+
+**Clipboard does not sync?** Remote copies are written to this device automatically; use the toolbar's paste button to send this device's clipboard to the remote.
+
+---
+
+## VII. Auto Update
+
+### 7.1 Startup Auto Detection
 
 Each time the app starts, the system automatically checks for the latest version on GitHub.
 
-### 6.2 Force Update Mechanism
+### 7.2 Force Update Mechanism
 
 When the Release Tag format is {version code}-{version name}-1, users are forced to update:
 
@@ -396,7 +506,7 @@ Force update characteristics:
 · The "Skip Update" button is hidden in the dialog
 · Users must choose "Auto Download" or "Manual Download"
 
-### 6.3 Update Options
+### 7.3 Update Options
 
 | Option | Description |
 |---|---|
@@ -409,14 +519,14 @@ Force update characteristics:
 
 ---
 
-## VII. GitHub Acceleration
+## VIII. GitHub Acceleration
 
-### 7.1 Access Method
+### 8.1 Access Method
 
 1. Click the "Manage" tab at the bottom
 2. Click the "GitHub Acceleration" card
 
-### 7.2 Mirror Site Management
+### 8.2 Mirror Site Management
 
 Built-in mirror sites:
 
@@ -448,27 +558,27 @@ Import/export mirror site list:
 Test availability:
 Click the "Test Availability" button, and the system will test each mirror site one by one.
 
-### 7.3 CDN Acceleration
+### 8.3 CDN Acceleration
 
 | Status | Effect |
 |---|---|
 | Enabled | Use CDN proxy to accelerate downloads |
 | Disabled | Use original GitHub address for downloads |
 
-### 7.4 Save Settings
+### 8.4 Save Settings
 
 After configuration is complete, click the "Save Settings" button to save all configurations.
 
 ---
 
-## VIII. Documentation Center
+## IX. Documentation Center
 
-### 8.1 Access Method
+### 9.1 Access Method
 
 1. Click the "Manage" tab at the bottom
 2. Click the "Documentation Center" card
 
-### 8.2 Available Documents
+### 9.2 Available Documents
 
 | Document | Content |
 |---|---|
@@ -480,9 +590,9 @@ After configuration is complete, click the "Save Settings" button to save all co
 
 ---
 
-## IX. Plugin Repository
+## X. Plugin Repository
 
-### 9.1 Browse Plugins
+### 10.1 Browse Plugins
 
 1. Click the "Repo" tab at the bottom
 2. The system automatically loads available plugins
@@ -495,13 +605,13 @@ After configuration is complete, click the "Save Settings" button to save all co
 
 > Third-party plugin sources are added under "Manage" > "Source Management" (GitHub user / repo / branch, etc.); the repository page pulls each source's `source.json` index and aggregates the results (about a 5-minute cache), with official / community trust-level badges on each entry.
 
-### 9.2 Search Plugins
+### 10.2 Search Plugins
 
 1. Click the search box on the repository page
 2. Enter keywords (supports name, ID, description, author)
 3. Search results are displayed in real-time
 
-### 9.3 Install Plugins
+### 10.3 Install Plugins
 
 1. Find the plugin you want to install in the repository list
 2. Click the "Install" button
@@ -511,9 +621,9 @@ After configuration is complete, click the "Save Settings" button to save all co
 
 ---
 
-## X. Plugin Management
+## XI. Plugin Management
 
-### 10.1 Plugin Format
+### 11.1 Plugin Format
 
 Plugin files have the extension .tpk, which is essentially a ZIP archive.
 
@@ -542,7 +652,7 @@ plugin.tpk
 └── cache/           # Plugin cache directory (created at runtime)
 ```
 
-### 10.2 plugin.json Configuration
+### 11.2 plugin.json Configuration
 
 ```json
 {
@@ -569,7 +679,7 @@ plugin.tpk
 
 > Note: Native plugins with `uiType: "native"` use `mainClass` to specify the entry class, and do not need `entry` or backend fields; the above example is a Web + Backend plugin (`uiType: "web"`, `entry` points to an HTML page, backend uses the unified `backendStartCommand` startup command). For complete field descriptions, see the development documentation README 12.3.
 
-### 10.3 Import Plugins
+### 11.3 Import Plugins
 
 | Method | Description |
 |---|---|
@@ -577,19 +687,19 @@ plugin.tpk
 | Batch Import | Select multiple .tpk files |
 | Plugin Set Import | Select a ZIP package containing multiple .tpk files |
 
-### 10.4 Export Plugins
+### 11.4 Export Plugins
 
 1. Check the plugins to export (supports multi-select)
 2. Click the "Export" button
 3. Plugins are packaged as ZIP files
 
-### 10.5 Uninstall Plugins
+### 11.5 Uninstall Plugins
 
 1. Check the plugins to uninstall
 2. Click the "Uninstall" button
 3. Confirm uninstallation
 
-### 10.6 Plugin Category Filtering
+### 11.6 Plugin Category Filtering
 
 Plugin categories come from the `category` field in plugin.json (default "Uncategorized"). The wizard Configuration page provides a category field, so manual editing of plugin.json is not required. The category bar at the top of the "Tools" page can filter the plugin list by category. When there are many categories, **you can swipe left and right horizontally** to view all categories without truncation.
 
@@ -600,7 +710,7 @@ Since v5.3.0, supports **changing categories** within the app:
 - Category popup supports **selecting existing categories** or **custom new categories**
 - Plugin details popup adds "**Uninstall**" button (can uninstall directly from both management and tools pages, with confirmation dialog before uninstalling)
 
-### 10.7 Add Desktop Shortcut (v5.4.0)
+### 11.7 Add Desktop Shortcut (v5.4.0)
 
 The **`+` button** on the right side of each plugin list item in the "Plugin Management" page is used to quickly **create a desktop shortcut** for that plugin:
 
@@ -613,9 +723,9 @@ The **`+` button** on the right side of each plugin list item in the "Plugin Man
 
 ---
 
-## XI. Plugin Development
+## XII. Plugin Development
 
-### 11.1 Create Plugin
+### 12.1 Create Plugin
 
 1. Click the "Dev" tab at the bottom
 2. Click "Create Plugin"
@@ -628,7 +738,7 @@ The **`+` button** on the right side of each plugin list item in the "Plugin Man
 5. Fill in plugin information according to the wizard
 6. Click "Finish" to generate project files
 
-### 11.2 Wizard Step Description
+### 12.2 Wizard Step Description
 
 | Type | Steps | Step Content |
 |------|-------|--------------|
@@ -637,9 +747,9 @@ The **`+` button** on the right side of each plugin list item in the "Plugin Man
 | Web + Backend | 4 steps | Config → Icon → Web Code → Package (auto-generates scripts/start.sh + server.py) |
 | CUI Terminal | 4 steps | Config → Terminal Script → Generate Project Files → Package |
 
-> Wizard "Config" page fields (streamlined from v5.5.0): Plugin ID / Name / Author / Description / **Plugin Notice (notice)** / Version / Version Name / Main Class Name (native) / Entry File (Web) / Minimum Host Version / Category / Update URL; Web+Backend additionally provides "Backend Startup Command / Backend Timeout / Health Check Path"; openWith (receive external content) toggle and reception configuration are optional. **No longer provided**: Max Memory / Max CPU Time / Max Concurrent Tasks (resource limits), Dependencies, API Level, Backend Keep-Alive (these fields are not written to wizard-generated plugin.json, but can still be retained when manually writing, see 12.3).
+> Wizard "Config" page fields (streamlined from v5.5.0): Plugin ID / Name / Author / Description / **Plugin Notice (notice)** / Version / Version Name / Main Class Name (native) / Entry File (Web) / Minimum Host Version / Category / Update URL; Web+Backend additionally provides "Backend Startup Command / Backend Timeout / Health Check Path"; openWith (receive external content) toggle and reception configuration are optional. **No longer provided**: Max Memory / Max CPU Time / Max Concurrent Tasks (resource limits), Dependencies, API Level, Backend Keep-Alive (these fields are not written to wizard-generated plugin.json, but can still be retained when manually writing, see 13.3).
 
-### 11.3 Plugin Notice Feature
+### 12.3 Plugin Notice Feature
 
 Add the notice field in plugin.json:
 
@@ -655,7 +765,7 @@ On first opening the plugin, the notice dialog is automatically displayed. Users
 · "Don't show again": Permanently close this plugin's notice
 · "Remind later": Close dialog, show again next time the plugin is opened
 
-### 11.4 Web Plugin JavaScript API
+### 12.4 Web Plugin JavaScript API
 
 ```javascript
 // Call host features
@@ -684,7 +794,47 @@ UINPlugin.getAppVersion();
 UINPlugin.getBackendStatus();
 ```
 
-### 11.5 Plugin Data Persistent Storage
+### 12.5 Graphical Session API (x11)
+
+New in 8.0.0. Web plugins can ask the host to run an X11 program inside the container and show it with the built-in VNC viewer:
+
+```javascript
+UINPlugin.callHost('x11', JSON.stringify({
+    action: 'open',                  // open | attach | stop | list | install
+    mode: 'app',                     // app | desktop
+    command: 'gimp $1',              // $1 is replaced with the quoted file path
+    file: '/storage/emulated/0/a.png',
+    title: 'GIMP',
+    width: 1920, height: 1080,
+    callbackId: 'x11-1'
+}));
+
+window.UINPluginCallbacks = window.UINPluginCallbacks || {};
+window.UINPluginCallbacks['x11-1'] = function (json) {
+    const r = JSON.parse(json);
+    if (r.event === 'exited') { /* r.code, r.logTail */ }
+};
+```
+
+- `open`: start a session and open the viewer. First callback: `{ ok, sessionId, port, display, mode, backend }`.
+- `attach`: show the current session if one exists.
+- `stop`: stop the current session.
+- `list`: return `{ ok, apps: [{ name, exec, comment }] }` from .desktop files.
+- `install`: only install graphical packages (both modes install the same set, including openbox and xterm).
+- The same `callbackId` later receives `{ event: 'exited', sessionId, code }`, `{ event: 'failed', sessionId, error }` or `{ event: 'stopped', sessionId }`.
+- The first launch installs Xvfb, x11vnc, xdotool, xterm, openbox and fonts from the container package manager, so it needs network access.
+- A plugin may ship its own programs or .deb packages: put them in the plugin folder and let the plugin start script install them, for example `apt-get install -y /storage/emulated/0/UIN_Tool/plugins/<id>/pkg/app.deb`. Shared storage is visible in all three environments; inside a proot-distro container the plugin folder is mounted at `/plugins/<id>/...` instead.
+- Binaries cannot run directly from shared storage because it is mounted noexec. Copy them into the container (for example `/opt/<id>/`) and run `chmod +x` there. Shell scripts can run in place with `sh <path>`.
+- The host does not check the architecture, signature or license of packages that a plugin brings. Use arm64 packages and keep the distribution risk on the plugin side.
+- There is no separate graphical plugin type. X11 is a host capability, so any web plugin or backend plugin can call `callHost('x11', ...)`.
+- Optional `backend`: `builtin` (built-in container, otherwise follows the global setting), `termux` (real Termux local environment) or `termux_proot` (a proot-distro container inside Termux). `list` and `install` accept the same field.
+- The two Termux backends require Termux installed and the `com.termux.permission.RUN_COMMAND` permission; `termux_proot` also needs a container created with `proot-distro`.
+- Graphical session output (Xvfb, x11vnc, apt or pkg) is written to the app log and can be checked on the log page. Termux backends additionally keep `/storage/emulated/0/UIN_Tool/.uin/logs/backend_<key>.log`.
+- Leaving the graphical page does not end the session: the first install and the desktop keep running in the background, with a Graphical desktop is running notification. Reopening connects to the same session. To end it, tap the power button in the viewer toolbar or Stop in the notification.
+
+For end-user instructions (entry points, gestures, toolbar, full desktop install), see [VI. Graphical Desktop](#vi-graphical-desktop-xvfb--vnc).
+
+### 12.6 Plugin Data Persistent Storage
 
 New feature in v4.4.0
 
@@ -730,28 +880,28 @@ val content = pctx.readFile("data.txt")
 
 ---
 
-## XII. Plugin Runtime
+## XIII. Plugin Runtime
 
-### 12.1 Run Plugin
+### 13.1 Run Plugin
 
 1. Click "Tools" at the bottom
 2. Browse the plugin list
 3. Click the plugin to run
 
-### 12.2 View Mode
+### 13.2 View Mode
 
 | Mode | Description |
 |---|---|
 | List View | Display plugin details list |
 | Grid View | Display plugin icons in a grid |
 
-### 12.3 Search Plugins
+### 13.3 Search Plugins
 
 1. Click the search icon
 2. Enter keywords
 3. Results are filtered in real-time
 
-### 12.4 Long Press Actions
+### 13.4 Long Press Actions
 
 **Long-pressing** a plugin on the "Tools" page brings up the same **details popup** as the "Plugin Management" page, allowing quick viewing and running without switching pages:
 
@@ -762,13 +912,15 @@ val content = pctx.readFile("data.txt")
 
 > For plugin import, export, uninstall, and other operations, please use "Manage" > "Plugin Management".
 
-### 12.5 Backend Runtime Settings (Web + Backend / CUI Plugins)
+### 13.5 Backend Runtime Settings (Web + Backend / CUI Plugins)
 
 Plugins with backends (WebView + Backend, CUI) need to start a backend service (HTTP service, etc.). How the host starts it and what runtime environment to use is **globally configured** in the "**Backend Runtime Settings**" on the "Manage" page, taking effect for all backend plugins.
 
+The first time you run any plugin with a backend, a one-time dialog explains that the backend is starting; later runs, including the first run of other backend plugins, never show it again. A dialog appears again only when the backend fails to start. Apart from that one-time notice, startup shows no Toast and does not block the page.
+
 > ⚠️ Since v5.2.0, "Backend Runtime Settings" has been changed to a **standalone page** (`BackendSettingsActivity`), only available on the management page; the development page no longer has an entry point.
 
-#### 12.5.1 Backend Implementation: Built-in Debian Container or Real Termux
+#### 13.5.1 Backend Implementation: Built-in Debian Container or Real Termux
 
 | Option | Description | Suitable Scenario |
 |--------|-------------|-------------------|
@@ -778,7 +930,7 @@ Plugins with backends (WebView + Backend, CUI) need to start a backend service (
 - **Built-in Debian container**: Debian rootfs is built into the app (offline recovery from assets), no network installation required
 - **Real Termux**: Requires Termux to be installed on the device with initialization completed, otherwise a guide will pop up automatically if startup fails
 
-#### 12.5.2 Backend Environment (Real Termux Only)
+#### 13.5.2 Backend Environment (Real Termux Only)
 
 | Option | Description |
 |--------|-------------|
@@ -787,7 +939,7 @@ Plugins with backends (WebView + Backend, CUI) need to start a backend service (
 
 - Built-in Debian container **forces** direct PRoot execution, this option is not applicable
 
-#### 12.5.3 Idle Auto Reclamation
+#### 13.5.3 Idle Auto Reclamation
 
 The backend automatically stops after being idle for the set duration to avoid long-term resource usage; plugin activity requests refresh the timer. After exiting the plugin for the set duration, its backend is automatically cleaned up. Duration options include preset 3 / 5 / 10 / 15 minutes (default 5 minutes), or enter any number of minutes in the "Custom (minutes)" input box; selecting "**Unlimited**" means the backend will never be automatically reclaimed, only stopping when actively stopped.
 
@@ -795,9 +947,9 @@ The backend automatically stops after being idle for the set duration to avoid l
 
 - When stopping, the host first calls the HTTP `/stop` endpoint for **graceful shutdown**
 - **Built-in Debian container**: Additionally terminates by process group `SIGKILL`
-- **Real Termux**: Idle reclamation is managed uniformly by the shared supervisor (see 12.5.5), with independent timeout recursive process tree killing per plugin based on `idle/<key>.start` startup timestamps, **does not depend on the plugin implementing `/stop`**; the host only does port detection and state cleanup. Selecting "Unlimited" does not write idle files. Please ensure `com.termux.permission.RUN_COMMAND` is granted and "Allow external apps to run commands" is enabled
+- **Real Termux**: Idle reclamation is managed uniformly by the shared supervisor (see 13.5.5), with independent timeout recursive process tree killing per plugin based on `idle/<key>.start` startup timestamps, **does not depend on the plugin implementing `/stop`**; the host only does port detection and state cleanup. Selecting "Unlimited" does not write idle files. Please ensure `com.termux.permission.RUN_COMMAND` is granted and "Allow external apps to run commands" is enabled
 
-#### 12.5.4 Real Termux Initialization Command
+#### 13.5.4 Real Termux Initialization Command
 
 After selecting "Real Termux", the settings page displays an "**Initialization Command**" card; click the copy icon to copy to clipboard, paste into Termux and execute once:
 
@@ -812,12 +964,12 @@ This command completes the following in order:
 
 > If backend startup fails, the host will automatically detect missing items and prompt: `allow-external-apps` not enabled, `termux-setup-storage` not executed, container not installed or missing `RUN_COMMAND` permission, etc. Follow the prompts to resolve.
 
-#### 12.5.5 Real Termux Shared Supervisor
+#### 13.5.5 Real Termux Shared Supervisor
 
 Real Termux (proot or native mode) uses a **single resident shared supervisor**: the container/session is only initialized once, and all plugin backends run as supervisor child processes. Subsequent plugin startup saves proot initialization overhead (cold startup about 5s). Built-in Debian container remains unchanged (each plugin has its own proot).
 
 - Communication protocol (control directory `<plugins_root>/.uin/`): `cmd/<key>.cmd` (startup command), `pid/<key>` (backend PID), `stop/<key>` (stop request), `idle/<key>` (idle minutes), `idle/<key>.start` (startup timestamp), `alive` (supervisor alive marker), `host_alive` (host heartbeat, touch every 30s, supervisor auto-exits on 300s timeout), `shutdown` (exit marker), `keep_alive` (background keep-alive marker)
-- proot startup: `proot-distro login <container> --bind '<plugins_root>:/plugins' -- sh -lc 'sh /plugins/.uin/supervisor.sh /plugins'`
+- proot startup: `proot-distro login <container> --bind '<plugins_root>:/plugins' --bind '/storage/emulated/0:/storage/emulated/0' -- sh -lc 'sh /plugins/.uin/supervisor.sh /plugins'`
 - Native startup: `sh '<plugins_root>/.uin/supervisor.sh' '<plugins_root>'`
 - Idle reclamation: supervisor independently times out and recursively kills process trees per plugin based on `idle/<key>.start` startup timestamps; `kill -0 $pid` detects process liveness
 - Supervisor stays resident during host lifetime; host writes `shutdown` marker on exit, supervisor auto-exits
@@ -825,7 +977,7 @@ Real Termux (proot or native mode) uses a **single resident shared supervisor**:
 - Backend settings page adds "Shared Scheduler" status card (RUN_COMMAND permission + supervisor alive status)
 - **Background Keep-Alive** (optional): When enabled, supervisor no longer exits when host process is killed, combined with battery optimization exemption + notification bar + Shizuku/Dhizuku permissions to maintain background survival
 
-#### 12.5.6 How the Runtime Environment Takes Effect
+#### 13.5.6 How the Runtime Environment Takes Effect
 
 After a plugin is opened, the host selects the execution path based on global settings and uniformly injects `$PORT`, `$PLUGIN_ID`, `$PLUGIN_DIR`, `$WORK_DIR` environment variables:
 
@@ -835,7 +987,7 @@ After a plugin is opened, the host selects the execution path based on global se
 
 The plugin does not need to be aware of the runtime environment; it just needs to read environment variables according to the convention, listen on `$PORT`, and implement `/health` and `/stop`.
 
-#### 12.6 Plugin Receives External Content (openWith Relay, New in v5.4.0)
+#### 13.6 Plugin Receives External Content (openWith Relay, New in v5.4.0)
 
 Content **shared** or **opened with other apps** by the system/other apps can be handed to plugins that support that content:
 
@@ -849,9 +1001,9 @@ Content **shared** or **opened with other apps** by the system/other apps can be
 - The top of the page is a **grid of built-in capabilities** (the same tiles as the file manager's "Open with"): open in the code editor, locate in the file manager, and viewers that fit the content type; the plugin list and search box sit below it
 - Relay page supports **search**: real-time filtering by plugin display name / plugin ID / description
 - Only plugins whose authors have declared `openWith` in `plugin.json` will appear in the relay page and system share entry
-- The file manager can also use "Open with → Plugins": the file is **not** copied into `.incoming/`; the plugin reads the original through `openData.filePath` (see 19.10)
+- The file manager can also use "Open with → Plugins": the file is **not** copied into `.incoming/`; the plugin reads the original through `openData.filePath` (see 20.10)
 
-#### 12.7 Plugin Multi-Instance (New in v5.4.0)
+#### 13.7 Plugin Multi-Instance (New in v5.4.0)
 
 The same plugin can run **multiple independent instances** simultaneously:
 
@@ -862,15 +1014,15 @@ The same plugin can run **multiple independent instances** simultaneously:
 
 ---
 
-## XIII. Permission Management
+## XIV. Permission Management
 
-### 13.1 App Permissions
+### 14.1 App Permissions
 
 The "Permission Management" page in UIN Tool is used to view and request **Android permissions for the host app itself** (storage, camera, location and so on). Plugins no longer have a separate declarative permission page.
 
 Access: click "Manage" > "App permissions".
 
-### 13.2 App Permission List
+### 14.2 App Permission List
 
 | Category | Permission Item | Description |
 |---|---|---|
@@ -887,7 +1039,7 @@ Access: click "Manage" > "App permissions".
 | Accessibility | Accessibility Service | Automated operations |
 | Advanced | Install Unknown Apps, etc. | Advanced features |
 
-### 13.3 Plugin Security Model (since 7.1.0)
+### 14.3 Plugin Security Model (since 7.1.0)
 
 Since 7.1.0 the **declarative plugin permission system has been removed**. Plugins no longer request capabilities through the `permissions` field in `plugin.json`:
 
@@ -909,13 +1061,13 @@ These three measures only protect the **origin of the distributed package** and 
 
 > Risk notices appear on install, first run and app start. Install only when you fully trust the plugin source.
 
-### 13.4 Integrity Check
+### 14.4 Integrity Check
 
 - If any program file changes after installation (including `plugin.json`), loading shows a risk prompt with Ignore, Uninstall and Exit. Ignore records the current fingerprint and loads the plugin; another change prompts again.
 - The plugin detail page also shows a "Modified" badge and a "Load anyway" shortcut, which is equivalent to Ignore.
 - After restoring a backup, installed plugins are re-registered and missing private mirrors are rebuilt with a fresh baseline.
 
-### 13.5 Shizuku/Dhizuku Permissions
+### 14.5 Shizuku/Dhizuku Permissions
 
 v5.3.0 adds Shizuku and Dhizuku permission support, **using official APIs** (`dev.rikka.shizuku:api` / `dev.rikka.shizuku:provider` and `io.github.iamr0s:Dhizuku-API`):
 - **Shizuku**: `Shizuku.pingBinder()` + `checkSelfPermission()` detects service and authorization status; `Shizuku.requestPermission()` requests authorization, results are **refreshed in real-time** via `addRequestPermissionResultListener` callback; Manifest registers `rikka.shizuku.ShizukuProvider`
@@ -932,9 +1084,9 @@ Steps to grant permissions:
 
 ---
 
-## XIV. Backup & Restore
+## XV. Backup & Restore
 
-### 14.1 Create Backup
+### 15.1 Create Backup
 
 1. Click "Manage" > "Backup & Restore"
 2. Select backup options (including UI configuration, app settings)
@@ -950,7 +1102,7 @@ Backup contents:
 · Working directory configuration
 · Mirror site configuration
 
-### 14.2 Restore Backup
+### 15.2 Restore Backup
 
 1. Select the backup file to restore
 2. Confirm the restore operation
@@ -959,7 +1111,7 @@ Backup contents:
 
 ⚠️ Note: The restore operation will overwrite existing plugins and configurations!
 
-### 14.3 Manage Backup Files
+### 15.3 Manage Backup Files
 
 · Click a backup file to view details
 · Click "Restore" to restore the backup
@@ -967,18 +1119,18 @@ Backup contents:
 
 ---
 
-## XV. Runtime Logs & Development Tools
+## XVI. Runtime Logs & Development Tools
 
-### 15.1 Entry Point
+### 16.1 Entry Point
 
 "Runtime Logs" and "Development Tools" are **two separate cards** on the bottom "Manage" page:
 
 · **Runtime Logs** → the log viewer: view / export / clear runtime logs; after a crash the app jumps here automatically on next launch
-· **Development Tools** → developer option toggles (see 15.5)
+· **Development Tools** → developer option toggles (see 16.5)
 
 > Since 6.2.0 the old embedded log viewer inside the development tools page has been removed; all log capabilities live in the "Runtime Logs" page (`LogViewerScreen`).
 
-### 15.2 Log Content
+### 16.2 Log Content
 
 The log page has **two sources**, switchable via a top-bar button:
 
@@ -989,7 +1141,7 @@ The log page has **two sources**, switchable via a top-bar button:
 
 In logcat mode the page **prefers the on-disk file** (`LogcatRecorder` keeps writing logcat to disk from startup, with rotation and "clear logs" semantics identical to the app log) and falls back to a live `logcat -d` read when the file has no content yet.
 
-### 15.3 Log Location
+### 16.3 Log Location
 
 ```
 /storage/emulated/0/UIN_Tool/logs/uin_tool_date.log
@@ -997,7 +1149,7 @@ In logcat mode the page **prefers the on-disk file** (`LogcatRecorder` keeps wri
 /storage/emulated/0/UIN_Tool/logs/uin_tool_logcat_date.log   ← logcat on-disk file
 ```
 
-### 15.4 Log Operations
+### 16.4 Log Operations
 
 | Operation | Description |
 |---|---|
@@ -1011,7 +1163,7 @@ In logcat mode the page **prefers the on-disk file** (`LogcatRecorder` keeps wri
 
 > In logcat mode, if the system has not granted `READ_LOGS` you can only read your own app's lines — the page shows a hint and provides a copyable `pm grant` command.
 
-### 15.5 Developer Options
+### 16.5 Developer Options
 
 | Option | Description |
 |---|---|
@@ -1023,9 +1175,9 @@ In logcat mode the page **prefers the on-disk file** (`LogcatRecorder` keeps wri
 
 ---
 
-## XVI. Desktop Widgets
+## XVII. Desktop Widgets
 
-### 16.1 3x3 List Widget
+### 17.1 3x3 List Widget
 
 Displays 9 plugins, click to run directly.
 
@@ -1043,7 +1195,7 @@ Configuration method:
 2. Select the plugin for each position
 3. Save the configuration
 
-### 16.2 1x1 Shortcut
+### 17.2 1x1 Shortcut
 
 Desktop shortcut bound to a single plugin.
 
@@ -1057,19 +1209,19 @@ How to add:
 
 ---
 
-## XVII. UI Personalization
+## XVIII. UI Personalization
 
 The left side is a **navigation drawer** (open it via the top-bar menu button or by swiping from the screen edge), grouping every configuration area by attribute:
 
 | Group | Sub-items |
 |---|---|
-| Style | Default, Neumorphism (each style keeps its own config and cache, switching never overwrites the other) |
+| Style | Default, Neumorphism (colors / shapes etc. keep separate configs and caches, switching never overwrites the other; the gradient background is global and does not follow the style) |
 | Appearance | Colors; Shapes (corner radius / width-height / border thickness); Material (shadow / translucency); Background (gradient / solid / image) |
 | Content | Text (size / font / weight / language), image |
 | Interaction | Click effect, animation speed |
 | Layout | Outer margin, layout position |
 
-### 17.1 Color Configuration (38+ Color Items)
+### 18.1 Color Configuration (38+ Color Items)
 
 | Category | Color Items |
 |---|---|
@@ -1079,7 +1231,7 @@ The left side is a **navigation drawer** (open it via the top-bar menu button or
 | Background Colors | Background color, surface color, variant surface color |
 | Border Colors | Divider color, glass background color, disabled color |
 
-### 17.2 Color Picker
+### 18.2 Color Picker
 
 Click any color configuration item to open the color picker:
 
@@ -1090,7 +1242,7 @@ Click any color configuration item to open the color picker:
 · 16-grid preset palette for quick selection
 · Dialog follows theme (dark mode auto-adapts to dark color scheme, new in v5.3.0)
 
-### 17.3 Shape Configuration
+### 18.3 Shape Configuration
 
 | Option | Description |
 |---|---|
@@ -1102,7 +1254,7 @@ Click any color configuration item to open the color picker:
 | Card Corner Radius | Card corner radius size |
 | Dialog Corner Radius | Dialog corner radius size |
 
-### 17.4 Size Configuration
+### 18.4 Size Configuration
 
 | Option | Description |
 |---|---|
@@ -1112,7 +1264,7 @@ Click any color configuration item to open the color picker:
 | Small/Medium/Large Icons | Icon sizes |
 | Progress Bar Height | Progress bar style |
 
-### 17.5 Font Configuration
+### 18.5 Font Configuration
 
 | Option | Description |
 |---|---|
@@ -1127,11 +1279,11 @@ Click any color configuration item to open the color picker:
 - **Status Bar / Navigation Bar Color**: Set on the "Colors" page, **takes effect immediately on save**, no longer overridden by theme background color
 - **Dark Primary (primary_dark)**: Maps to secondary container text color (`onSecondaryContainer`), old defaults auto-migrated on upgrade
 
-### 17.6 Effects Configuration
+### 18.6 Effects Configuration
 
 | Option | Description |
 |---|---|
-| Gradient Background | Unified gradient background for all pages (new in v5.3.0) |
+| Gradient Background | Unified gradient background for all pages (new in v5.3.0); it is global and follows only the light/dark mode, not the selected style |
 | Glass Effect | Frosted glass texture UI components |
 | Neumorphism Style | Soft concave-convex light-shadow effect UI components (new in v5.6.0, mutually exclusive with glass effect) |
 | Ripple Effect | Click ripple feedback |
@@ -1145,6 +1297,7 @@ Click any color configuration item to open the color picker:
   - **Multi-select (multi-color gradient)**: Gradient composed of 2-6 colors, can **add colors**, **edit** each color (click edit icon to open color picker), or **delete** (keep at least 1 color)
 - **Gradient Direction**: Can set "**Start Direction**" and "**End Direction**" separately (up/down/top-left/bottom-left/top-right/bottom-right, 6 directions), selected via **dropdown**, colors arranged along start → end direction
 - **Default single-color gradient (theme-adaptive)**: Light `#FFF9F9F9` / Dark `#FF4C4F51` (direction **bottom-right → top-left**), ready to use out of the box; old defaults (the multi-color three-color default, later `#FFC4D6DF`) auto-upgrade to the new default on next initialization, user custom colors untouched
+- The gradient background is a **global setting** that follows only the current light/dark mode; switching between Default and Neumorphism does not change it
 - Gradient background covers **all pages** (main interface four tabs + various management/tools/help/documentation sub-pages), auto-adapts with light/dark theme
 - Gradient configuration participates in **save/reset/export/import**
 - All gradient configuration (toggle/mode/direction/colors) **merged into a single card**, more centralized configuration
@@ -1155,14 +1308,14 @@ Click any color configuration item to open the color picker:
 - Plugin management page **checkboxes only show in selection mode** (top bar list icon enters/exits selection mode); batch delete supports **deleting all selected plugins at once** (with quantity confirmation dialog)
 - White/transparent background **outline buttons** have 1dp theme outline, clear contours
 
-### 17.7 Icon Tint Toggle
+### 18.7 Icon Tint Toggle
 
 | Status | Effect |
 |---|---|
 | Enabled | All icons use theme color tinting |
 | Disabled | Icons keep original colors |
 
-### 17.8 Configuration Operations
+### 18.8 Configuration Operations
 
 | Operation | Description |
 |---|---|
@@ -1175,11 +1328,11 @@ Click any color configuration item to open the color picker:
 
 ---
 
-## XVIII. Code Editor
+## XIX. Code Editor
 
 Since 6.2.0 the code editor is no longer just a draft surface inside the plugin wizard — it is a full standalone editor with a file tree, multiple tabs, direct disk read/write, find & replace, syntax highlighting and code formatting, and other apps can hand files to it through "Open with".
 
-### 18.1 How to Open
+### 19.1 How to Open
 
 | Entry | Description |
 |---|---|
@@ -1199,7 +1352,7 @@ Storage permission is requested on entry:
 
 You can browse and view without granting (`content://` files never need storage permission), but you cannot write back — the status bar then shows "Read-only". Once granted, the file tree defaults to the external storage root so you can pick files immediately.
 
-### 18.2 Layout
+### 19.2 Layout
 
 | Area | Contents |
 |---|---|
@@ -1212,14 +1365,14 @@ You can browse and view without granting (`content://` files never need storage 
 | Status bar | **Bottom-left: page switcher `n/N`** (shown only for multi-page documents; tapping it opens a dropdown where you can type a page number); **right side: read-only badge, encoding button (encoding type shown in full, never truncated), ⚙ settings (pinned rightmost)**. **No file name here**; Ln/Col and the selection count moved to the information bar, the match count now lives in the search panel's status line, and the word-wrap toggle now lives in the editor settings. The right group never compresses, so ⚙ is never pushed off screen on narrow displays |
 | File tree drawer | Slides in from the left; the ☰ icon at the top-left opens / closes it |
 
-### 18.3 File Tree & Tabs
+### 19.3 File Tree & Tabs
 
 | Action | How |
 |---|---|
 | Open folder | FolderOpen icon at the top of the drawer → system folder picker; the chosen directory becomes the tree root. If the result cannot be turned into a readable directory the app now **reports the failure explicitly**, instead of silently doing nothing as in 6.1 |
 | New file / folder | Created inside the selected directory; the name may contain `a/b` to create nested folders automatically |
 | Rename / delete / properties | Tap the row's ⋮: rename, delete, or view **Properties** (name, path, type, size, lines, bytes, characters, modified time). **Tap any row** in the dialog to copy its value. Delete removes everything underneath and is **irreversible** |
-| Long-press / long names | **Long-press** any file or folder row = tapping its trailing ⋮, opening the same menu (rename / delete / properties), anchored at the ⋮. An over-long file name is **clipped to one line** with an ellipsis by default so the ⋮ always stays visible; turn on **File tree multi-line names** (see 18.8) in the editor settings to wrap the name across lines with an adaptive row height |
+| Long-press / long names | **Long-press** any file or folder row = tapping its trailing ⋮, opening the same menu (rename / delete / properties), anchored at the ⋮. An over-long file name is **clipped to one line** with an ellipsis by default so the ⋮ always stays visible; turn on **File tree multi-line names** (see 19.8) in the editor settings to wrap the name across lines with an adaptive row height |
 | Long-press a tab | **Long-press** a file tab in the top tab strip to open that file's **full properties** dialog directly (same dialog as ⋮ → Properties); line/character counts are tallied on a background stream, and only byte size is reported for very large files |
 | Double-press a tab | **Double-press** a file tab in the top tab strip to open the left drawer, jump to its folder and highlight the file in the list; uri / draft tabs without a local path show a hint instead |
 | Switch files | Tapping a file opens it in a new tab; switching back and forth loses nothing |
@@ -1227,7 +1380,7 @@ You can browse and view without granting (`content://` files never need storage 
 
 When no file is open, the editor shows a "No file open" empty state whose button expands the file tree directly.
 
-### 18.4 Saving & File Access
+### 19.4 Saving & File Access
 
 | Action | Description |
 |---|---|
@@ -1239,11 +1392,11 @@ When no file is open, the editor shows a "No file open" empty state whose button
 
 **Auto-detect**: when a file is opened its bytes are inspected — BOM first, then a strict UTF-8 validation, then a GBK/GB18030 heuristic (legacy Chinese files), with ISO-8859-1 as the last resort. Through 6.1 every file was decoded as UTF-8, so GBK files came out as `锟斤拷`-style mojibake; 6.2.0 both detects them correctly and gives you a manual override.
 
-**Size limit**: files over 16 MB now always open in **windowed mode** automatically (real pagination, 2000 lines per page — see 18.12); any other file that fits in the available memory can be opened, and a **memory pre-check runs before reading** (3.25× the file size plus a force-collected heap **whose concurrent sweep is allowed to finish before measuring** — ART returns from `System.gc()` early, and measuring mid-collection used to misjudge files that actually fit; the slack prevents passing the check and then dying halfway through the read, while the GC stops a document that was closed a moment ago from being mistaken for "file too large"). An oversized file reports "file too large, out of memory" right away instead of freezing the UI for ten-plus seconds (repeated GC triggered by an OOM) and only then failing. Re-opening the same file through "open with" **no longer re-reads it either** — the editor reuses the same instance and just switches back to the already-open tab, so a second attempt can never be judged "file too large". Keep **Large-file mode** on (see 18.8) when opening very large files so highlighting and sticky scroll do not slow down scrolling.
+**Size limit**: files over 16 MB now always open in **windowed mode** automatically (real pagination, 2000 lines per page — see 19.12); any other file that fits in the available memory can be opened, and a **memory pre-check runs before reading** (3.25× the file size plus a force-collected heap **whose concurrent sweep is allowed to finish before measuring** — ART returns from `System.gc()` early, and measuring mid-collection used to misjudge files that actually fit; the slack prevents passing the check and then dying halfway through the read, while the GC stops a document that was closed a moment ago from being mistaken for "file too large"). An oversized file reports "file too large, out of memory" right away instead of freezing the UI for ten-plus seconds (repeated GC triggered by an OOM) and only then failing. Re-opening the same file through "open with" **no longer re-reads it either** — the editor reuses the same instance and just switches back to the already-open tab, so a second attempt can never be judged "file too large". Keep **Large-file mode** on (see 19.8) when opening very large files so highlighting and sticky scroll do not slow down scrolling.
 
 **Session restore**: if the system kills the process, coming back through the recents screen re-opens the last document instead of dropping you on the "No file open" empty state; plugin-wizard mode restores its whole draft set. If restoring fails (file deleted, out of memory, the sender's grant already revoked), the empty state **shows the actual failure reason** instead of a generic "No file open".
 
-### 18.5 Find & Replace
+### 19.5 Find & Replace
 
 ⋮ → Find, or press `Ctrl+F`:
 
@@ -1261,17 +1414,17 @@ In regex mode the replacement text supports `$1`, `$2` backreferences.
 
 Searching and replacing always operate on the **whole file for every document** (paged huge files are scanned page by page with a streaming pass, everything else in a single in-memory pass; progress is visible and cancellable), no toggle needed: results are listed as `absolute line:column`, and tapping one selects and **highlights the match**. Replace has a single entry — "Replace all (whole file)": paged files are rewritten page by page into the on-disk write-back spool and only land on disk on save; fully-loaded files are rewritten in one in-memory pass (undo history resets; reaches disk when you save). Both ask for confirmation first (details in 18.12). The full-results list's scrollbar is now **tappable and draggable** for proportional jumping (20 dp hit area, thumb follows the finger while dragging); the "All results" dialog caps its total height at `min(600 dp, 75% of screen height)` with the list sizing to its content (short lists make a shorter dialog), so it no longer overflows in landscape or on short screens. After tapping a result to locate it, `Prev` / `Next` **use that match as the baseline** — locating and stepping share one full list in one order, so matches beyond the first 500 previewed rows step correctly too.
 
-### 18.6 More Actions Menu
+### 19.6 More Actions Menu
 
 | Group | Items |
 |---|---|
 | Edit | Undo, Redo (greyed out when no history), Cut, Copy, Paste, Select all |
-| Selection | Open link, Translate (both need a selection first; open link also needs a link inside it — see 18.13) |
+| Selection | Open link, Translate (both need a selection first; open link also needs a link inside it — see 19.13) |
 | Line | Duplicate line, Cut line, Select line, Indent, Outdent |
 | Navigate | Go to line (1-based), Go to document start, Go to document end |
-| Other | Format code (see 18.10) |
+| Other | Format code (see 19.10) |
 
-### 18.7 Hardware Keyboard Shortcuts
+### 19.7 Hardware Keyboard Shortcuts
 
 Available with a hardware keyboard or the system split keyboard:
 
@@ -1284,7 +1437,7 @@ Available with a hardware keyboard or the system split keyboard:
 | `Ctrl+Shift+Z` | Redo |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` | Copy / Cut / Paste / Select all (system default; the editor does not intercept them) |
 
-### 18.8 Editor Settings
+### 19.8 Editor Settings
 
 Open the settings panel from ⚙ at the bottom-right of the status bar. All 29 settings are described below, **grouped by category with a horizontal divider between groups** (same order as the tables in this section), plus 2 management entries at the end of the page where **the whole row is tappable**.
 
@@ -1312,7 +1465,7 @@ Open the settings panel from ⚙ at the bottom-right of the status bar. All 29 s
 | Show placeholders | Switch | On | Renders `void`, `null` etc. in a more conspicuous style |
 | Bracket matching | Switch | On | Highlights the matching bracket when you type or delete one. The pair is drawn with a thin **~1.5dp stroke** (sora's default is 1dp); the earlier 6.2.0 build zeroed the stroke colour, which left only an 11%-alpha background that was effectively invisible — it is visible again now, just thinner |
 | Large-file mode | Switch | On | When the content exceeds roughly **2M characters**, automatically turns off syntax highlighting, sticky scroll and the block guide, and limits hex-color hints to the first 10,000 lines so scrolling stays smooth; **manually picking a syntax still keeps highlighting** (that is an explicit request). Turn it off and **every one of those measures is lifted immediately** (full syntax and hints return) — and the hint scan itself is now optimized: lines without `#` are skipped at **zero cost**, the scan **aborts the moment the editor closes**, and each file produces at most **50,000 highlights**, so full-scan mode no longer tanks performance. From 6.2.0 there is **no more "read-only over 32MB"** — any file that fits in memory is editable, and the read-only flag no longer sticks to files opened afterwards |
-| File tree multi-line names | Switch | Off | How the file tree shows a name too long for the row: **Off** (default) clips it to a single line with an ellipsis so the trailing ⋮ button always stays visible; **On** wraps the name across lines with an adaptive row height. In both modes **long-pressing a row** equals tapping ⋮ (see 18.3) |
+| File tree multi-line names | Switch | Off | How the file tree shows a name too long for the row: **Off** (default) clips it to a single line with an ellipsis so the trailing ⋮ button always stays visible; **On** wraps the name across lines with an adaptive row height. In both modes **long-pressing a row** equals tapping ⋮ (see 19.3) |
 
 **Scrolling & Positioning**
 
@@ -1330,7 +1483,7 @@ Open the settings panel from ⚙ at the bottom-right of the status bar. All 29 s
 |---|---|---|---|
 | Auto completion | Switch | On | Pops up keyword suggestions while typing. Built-in word lists cover XML, HTML, CSS, Gradle, JSON, YAML and other config formats |
 | Cursor blink | Switch | On | Whether the caret blinks |
-| Selection popup | Switch | On | Shows a Cut / Copy / Paste popup after selecting text, plus Open link and Translate buttons (Open link only shows when a link is detected, see 18.13); it **auto-dismisses and never sits on top of** overlays like the settings page or the navigation drawer, and re-anchors to the new bounds when the editor viewport changes (symbol bar toggled, search panel expanding, …) so it never floats over the bottom symbol bar / pagination bar |
+| Selection popup | Switch | On | Shows a Cut / Copy / Paste popup after selecting text, plus Open link and Translate buttons (Open link only shows when a link is detected, see 19.13); it **auto-dismisses and never sits on top of** overlays like the settings page or the navigation drawer, and re-anchors to the new bounds when the editor viewport changes (symbol bar toggled, search panel expanding, …) so it never floats over the bottom symbol bar / pagination bar |
 | Symbol bar | Switch | Off | Shows a horizontally scrollable strip of symbols (`{}()[];:,=+-*/<>&\|!?'"._@#$%`) at the bottom. Tapping one inserts it through exactly the same path as the soft keyboard, so tapping `(` auto-completes `)` and tapping `"` pairs quotes |
 | Tab width | Segmented 2/4/8 | 4 | How many spaces a Tab key press or auto-indent occupies; the block guides follow it |
 | Line separator | Segmented LF/CRLF/CR | LF | Which line ending **newly inserted lines** use from now on. It **does not rewrite line endings already in the document**. LF is for Unix/Linux, CRLF for Windows, CR for classic macOS |
@@ -1348,14 +1501,14 @@ Open the settings panel from ⚙ at the bottom-right of the status bar. All 29 s
 | Syntax & theme files | Tabs list **built-in plus imported** themes and grammars. Built-in items are marked "Built-in" and read-only; "Import files" opens the system file picker with **multiple selection**, validates content (a theme needs `colors`, `tokenColors` or `settings`, and a grammar must declare a `scopeName` that does not clash with an existing one), writes into the app's private directory and **takes effect immediately** — every rejected file reports its reason. Imported items get a delete button: the registry has no hot-remove API, so already-loaded items **apply their deletion after a restart** |
 | Translation APIs | The three built-in channels (Bing / Google / MyMemory) each have a switch, and a switched-off one **no longer appears in the "Choose a translation method" list**. Below you can **add a custom LibreTranslate-compatible endpoint** (name + URL + optional key, with a "Test" button to verify connectivity right there) and delete it |
 
-### 18.9 Syntax Highlighting
+### 19.9 Syntax Highlighting
 
 - Tap the palette icon in the top bar to open the language list (60+ languages plus `Auto` and `Plain Text`; added zig, smali, nim, protobuf, graphql, viml, luau, dot, brainfuck, gitignore, minecraft-lang and more — driven by `assets/textmate/languages.json` and its extension map, and **grammars you imported manually show up here too**); the list is **sorted alphabetically** (case-insensitive, `Auto` participating via its localized label) and has a **search box** at the top (clearable, with a hint when nothing matches)
 - By default the language is inferred from the **file extension** and shown as `Auto (by extension)`; the manifest's extension rules act as a fallback behind the built-in guess (existing built-in branches stay first, so behavior is unchanged)
 - Picking a language manually makes the current tab remember it and override the extension guess; switching back to `Auto` restores the guess
 - Grammars still load in the background for the first few seconds after a cold start, so a file opened during that window may briefly have no highlighting; it appears automatically once loading finishes
 
-### 18.10 Code Formatting
+### 19.10 Code Formatting
 
 | Aspect | Description |
 |---|---|
@@ -1366,12 +1519,12 @@ Open the settings panel from ⚙ at the bottom-right of the status bar. All 29 s
 | Undo | One formatting run is a **single undo step**; one `Ctrl+Z` reverts everything |
 | Why not XML | The platform XML serializer is a pretty-printer, not a value-preserving re-indenter: it normalizes attribute quotes, strips whitespace-only text nodes and may drop a DOCTYPE internal subset. That conflicts with "touch whitespace, never touch values". The XML this app deals with is mainly AndroidManifest and layout files, which Android Studio already formats |
 
-### 18.11 Known Limitations
+### 19.11 Known Limitations
 
 - **Git integration** is not provided yet
 
 
-### 18.12 Windowed Mode (Very Large Files)
+### 19.12 Windowed Mode (Very Large Files)
 
 Files over 16 MB (as well as files rejected by the memory pre-check because the whole file does not fit in the heap) are no longer rejected with "File too large". Instead they are opened in **windowed mode** automatically — an Android-scaled take on EmEditor's "spill to disk + section window" architecture:
 
@@ -1384,12 +1537,12 @@ Files over 16 MB (as well as files rejected by the memory pre-check because the 
 - Changing the charset **rebuilds the index** with the new encoding and returns to page 1 (same semantics as a full reload, edits are overwritten);
 - **Save As is not supported** in this mode (the whole document is not in memory — it could only write out the current page) — save to the original file instead. If index rebuilding fails after a save, the tab is locked read-only with a hint to reopen the file.
 
-### 18.13 Selection Menu: Open Link & Translate
+### 19.13 Selection Menu: Open Link & Translate
 
 When text is selected, the floating selection popup gains two buttons next to Cut / Copy / Paste / Select all (the top-bar ⋮ menu has the same entries, so they stay reachable when the "Selection popup" switch is off):
 
 - **Open link**: auto-detects URLs in the selection — `http(s)://…` links and bare domains (trailing punctuation is not part of the URL). One match opens in the system browser right away, several show a picker; **when no link is detected the icon / menu entry is not shown at all** (no dead entry that only toasts an error). Only `http` / `https` are allowed (`javascript:`, `file:` and the like are rejected).
-- **Translate**: first a "Choose a translation method" dialog — the online channels shown there follow the "Translation APIs" switches and custom endpoints (see 18.8), plus system translation; once inside an online result page **the target language defaults to the language the app itself is in** (Chinese UI → Simplified Chinese, English UI → English, and so on; each channel spells it differently — Bing `zh-Hans`, Google / MyMemory / custom `zh-CN` — falling back UI language → same prefix → Simplified Chinese, with the default chip placed first in the language strip). Tap a language chip to change it:
+- **Translate**: first a "Choose a translation method" dialog — the online channels shown there follow the "Translation APIs" switches and custom endpoints (see 19.8), plus system translation; once inside an online result page **the target language defaults to the language the app itself is in** (Chinese UI → Simplified Chinese, English UI → English, and so on; each channel spells it differently — Bing `zh-Hans`, Google / MyMemory / custom `zh-CN` — falling back UI language → same prefix → Simplified Chinese, with the default chip placed first in the language strip). Tap a language chip to change it:
   - **Bing Translator** (online): [bing-translate-api](https://github.com/plainheart/bing-translate-api)'s request flow is ported into the app (fetch the credentials from `bing.com/translator`, then POST `ttranslatev3`); the source language is auto-detected. Tap a target language to get the result, which **can be copied**. Over-long text (1000 chars for languages outside the whitelist, 3000 for whitelisted ones, 5000 on the China node) and rate-limit / captcha responses are reported clearly and can be retried; the API host adapts to the network (it re-sends via the other node when `www` answers empty or 302s to `cn`).
   - **Google Translate** (online): the **free anonymous** gtx channel on `translate.googleapis.com`, source language auto-detected. The endpoint answers a "Sorry" risk-control page over HTTP/2, so this channel **forces HTTP/1.1**; when rate-limited it clearly suggests retrying later.
   - **MyMemory Translate** (online): the **free anonymous** channel on `api.mymemory.translated.net` (translation-memory backfill, 5000 chars per day); exceeding the quota reports "daily quota exhausted". The source language is probed first and **when the reply echoes the source text, the request is re-sent with the explicit language pair the probe reported** (measured on 2026-10-31: English → Chinese echoes under `autodetect`, while `en|zh-CN` returns Chinese right away); the 500-char-per-request cap is absorbed by **splitting along line breaks** (the newlines between pieces are restored verbatim), and if not one piece comes back translated the app reports an error instead of passing the original text off as a translation.
@@ -1400,11 +1553,11 @@ When text is selected, the floating selection popup gains two buttons next to Cu
 
 ---
 
-## XIX. Files
+## XX. Files
 
 The Files entry in the bottom bar is a built-in file manager: two panes side by side, each browsing independently, with copy and move flowing between them.
 
-### 19.1 Layout
+### 20.1 Layout
 
 | Area | Contents |
 |---|---|
@@ -1419,7 +1572,7 @@ The Files entry in the bottom bar is a built-in file manager: two panes side by 
 - Single-pane / dual-pane layout and pane ratio can be switched in settings
 - File icons are coloured by type (images, video, audio, documents, code, archives and more each have their own colour) instead of a wall of grey icons
 
-### 19.2 Selection & Actions
+### 20.2 Selection & Actions
 
 - Long-press any item to enter **selection mode**; the bottom bar becomes a selection bar with select all / invert / same type, and "Exit" in the top-right
 - The long-press menu (outside selection mode) adapts to the item: select / copy / move / rename / compress / extract / add to archive / open with / share / compare / hide or unhide / add bookmark / properties / delete. Actions that do not apply are not shown (for example folders have no "Open with", and entries inside an archive have no "Move")
@@ -1431,7 +1584,7 @@ The Files entry in the bottom bar is a built-in file manager: two panes side by 
 - Deleting a system directory adds an extra warning
 - Deletes go to the **recycle bin** by default (can be disabled in settings), so an accidental delete is recoverable
 
-### 19.3 Bookmarks & History
+### 20.3 Bookmarks & History
 
 **Swipe up** on the bottom navigation bar to open the Bookmarks and History sheet:
 
@@ -1440,7 +1593,7 @@ The Files entry in the bottom bar is a built-in file manager: two panes side by 
 | Bookmarks | Long-press any folder to add it; tap to jump there |
 | History | Records real directories only; tapping one navigates without adding a new entry |
 
-### 19.4 Left Sidebar
+### 20.4 Left Sidebar
 
 The ☰ in the page header opens the sidebar, in three sections from top to bottom:
 
@@ -1450,9 +1603,9 @@ The ☰ in the page header opens the sidebar, in three sections from top to bott
 | Open | Code editor, terminal, extract APK |
 | Manage | Background tasks, recycle bin, file settings, remote management |
 
-Bookmarks and history are not in the sidebar; they live in the sheet opened by swiping up from the bottom bar (see 19.3).
+Bookmarks and history are not in the sidebar; they live in the sheet opened by swiping up from the bottom bar (see 20.3).
 
-### 19.5 Search
+### 20.5 Search
 
 ⋮ → Search to look recursively inside the current pane's directory:
 
@@ -1471,7 +1624,7 @@ Bookmarks and history are not in the sidebar; they live in the sheet opened by s
 - Search can be **stopped** at any time; results cap at 2000 by default (adjustable or unlimited in settings), and exceeding it reports that the limit was reached
 - The search history dropdown can refill the field, capped at 15 entries, repeats move to the front, removable one by one
 
-### 19.6 Archives
+### 20.6 Archives
 
 Tap a zip / 7z / tar archive, or one of their gzip, bzip2, xz or zstd outer layers, to browse it **in place**; the path bar looks like `archive!/inner/path` and the back key exits layer by layer.
 
@@ -1486,15 +1639,15 @@ Tap a zip / 7z / tar archive, or one of their gzip, bzip2, xz or zstd outer laye
 
 **Extract**: defaults to alongside the archive, changeable to a chosen directory in settings.
 
-### 19.7 Image Viewer
+### 20.7 Image Viewer
 
 Tap an image to open it: pinch zoom, drag to pan, double-tap zoom, paging within the folder, GIF playback. The top shows "Image N of M".
 
-### 19.8 APK Info
+### 20.8 APK Info
 
 Tap an `.apk` to open its info page: package name, version, version code, size, min / target SDK, permissions, signing certificate (SHA-256 fingerprint and issuer), plus **Install**, **Share file** and **Copy package name**. A package with no signature says so explicitly.
 
-### 19.9 File Settings
+### 20.9 File Settings
 
 The "File settings" row at the end of the root directory's list; changes take effect immediately:
 
@@ -1506,10 +1659,10 @@ The "File settings" row at the end of the root directory's list; changes take ef
 
 - Default sort and order, directories first and similar options belong to the **current pane** and live in the sort menu above the list
 - Compression format, level, password and split volumes are chosen in the "Compress" dialog; extraction target and overwrite policy are chosen in the "Extract" dialog
-- "Default open-with management" is the same page as "Manage defaults" in the "Open with" dialog (see 19.10)
+- "Default open-with management" is the same page as "Manage defaults" in the "Open with" dialog (see 20.10)
 - These settings are exported and imported together with the global UI configuration
 
-### 19.10 Open With
+### 20.10 Open With
 
 Long-press a file → "Open with" opens the unified dialog. The title sits on the left of the top bar, with search and help on the right; the bottom-left "Type" dropdown switches between **Built-in / Plugins / Suggested / All**, and "Close" is on the right. Each category shows only its own candidates, so they never squeeze each other out of the dialog.
 
@@ -1535,7 +1688,7 @@ Long-press a file → "Open with" opens the unified dialog. The title sits on th
 - The query runs on a background thread so the first opening does not stutter; the search box filters by app name
 - Each suffix can be bound to one default opener, used the next time the file is opened directly. Bind or remove it in the details dialog, or manage everything under "File settings → Default open with" (search by suffix, switch or remove)
 
-### 19.11 Side-by-Side Compare
+### 20.11 Side-by-Side Compare
 
 Select **exactly two** items in the file list (two files, or two folders) and the long-press menu offers "Compare":
 
@@ -1546,9 +1699,9 @@ Select **exactly two** items in the file list (two files, or two folders) and th
 
 ---
 
-## XX. FAQ
+## XXI. FAQ
 
-### 20.1 FAQ (Q1-Q35)
+### 21.1 FAQ (Q1-Q35)
 
 Q1: How to get more plugins?
 A: Install official plugins from the "Repository" page, or develop your own plugins.
@@ -1660,9 +1813,9 @@ A: From 7.0.0 on the app uses a new signing key, which differs from older builds
 
 ---
 
-## XXI. Contact Support
+## XXII. Contact Support
 
-### 21.1 Contact Information
+### 22.1 Contact Information
 
 | Channel | Contact Info |
 |---|---|
@@ -1675,9 +1828,9 @@ A: From 7.0.0 on the app uses a new signing key, which differs from older builds
 
 | Item | Info |
 |---|---|
-| Document Version | 7.1.0 |
-| Last Updated | November 27, 2026 |
-| Corresponding App Version | v7.1.0 (Build 28) |
+| Document Version | 8.0.0 |
+| Last Updated | December 4, 2026 |
+| Corresponding App Version | v8.0.0 (Build 29) |
 
 ---
 

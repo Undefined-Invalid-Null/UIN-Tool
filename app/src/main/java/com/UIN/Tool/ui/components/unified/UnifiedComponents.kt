@@ -30,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -196,7 +197,16 @@ fun UnifiedButton(
     icon: ImageVector? = null,
     iconPosition: IconPosition = IconPosition.Start,
     containerColor: Color? = null,
-    contentColor: Color? = null
+    contentColor: Color? = null,
+    /**
+     * 矢量图标资源（例如显示器）。按 [LocalContentColor] 着色，跟着主题色走；
+     * 需要别的颜色时用 [iconTint] 覆盖。
+     */
+    iconRes: Int? = null,
+    /** [iconRes] 的着色；不传则跟随按钮文字色（即主题色）。 */
+    iconTint: Color? = null,
+    /** 描边色覆盖。用于让入口按钮的描边与主题色一致，而不是默认的中性灰。 */
+    borderColor: Color? = null,
 ) {
     // 用户反馈 e29：**弹窗里的按钮一律不铺底色，最多给文字上色**（「不要加背景
     // （主题色背景或者红色背景），最多只能给文字着色」）。标记由 UnifiedDialog 注入
@@ -325,7 +335,7 @@ fun UnifiedButton(
             effectiveVariant == ButtonVariant.Outlined ->
                 BorderStroke(
                     1.dp,
-                    if (isFilledVariant) fallbackTextColor.copy(alpha = 0.7f)
+                    borderColor ?: if (isFilledVariant) fallbackTextColor.copy(alpha = 0.7f)
                     else MaterialTheme.colorScheme.outline
                 )
             // i.txt 第 2 条：弹窗里由填充型降级来的文字按钮要有一圈描边 ——
@@ -393,8 +403,17 @@ fun UnifiedButton(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (icon != null && iconPosition == IconPosition.Start) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                if ((iconRes != null || icon != null) && iconPosition == IconPosition.Start) {
+                    if (iconRes != null) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = iconTint ?: LocalContentColor.current
+                        )
+                    } else {
+                        Icon(icon!!, contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
                     Spacer(modifier = Modifier.width(AppDimens.spacingSmall))
                 }
                 Text(
@@ -411,9 +430,18 @@ fun UnifiedButton(
                     softWrap = true,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (icon != null && iconPosition == IconPosition.End) {
+                if ((iconRes != null || icon != null) && iconPosition == IconPosition.End) {
                     Spacer(modifier = Modifier.width(AppDimens.spacingSmall))
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                    if (iconRes != null) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = iconTint ?: LocalContentColor.current
+                        )
+                    } else {
+                        Icon(icon!!, contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }
@@ -493,6 +521,8 @@ fun UnifiedCard(
     shape: Shape = RoundedCornerShape(AppDimens.cardCornerRadius),
     elevation: Dp = AppDimens.cardElevation,
     containerColor: Color? = null,
+    /** 卡片内容内边距；列表型卡片可收紧，让单行更矮。 */
+    contentPadding: PaddingValues = PaddingValues(AppDimens.cardPadding),
     content: @Composable ColumnScope.() -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -569,7 +599,7 @@ fun UnifiedCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(AppDimens.cardPadding),
+                        .padding(contentPadding),
                     content = content
                 )
             }
@@ -588,7 +618,7 @@ fun UnifiedCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(AppDimens.cardPadding),
+                        .padding(contentPadding),
                     content = content
                 )
             }
@@ -606,7 +636,7 @@ fun UnifiedCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(AppDimens.cardPadding),
+                        .padding(contentPadding),
                     content = content
                 )
             }
@@ -622,7 +652,7 @@ fun UnifiedCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(AppDimens.cardPadding),
+                        .padding(contentPadding),
                     content = content
                 )
             }
@@ -1029,6 +1059,87 @@ fun UnifiedChip(
                 enabled = enabled
             ),
             shape = RoundedCornerShape(AppDimens.radiusXXXLarge)
+        )
+    }
+}
+
+// ==================== 统一按键标签 ====================
+/**
+ * 查看器 / 快捷键条用的可选中按键标签。
+ *
+ * 与 [UnifiedChip] 分开是因为这里需要「长按锁定」：Ctrl / Alt / Shift 轻点只对
+ * 下一个键生效，长按则保持按下。配色、圆角、新拟态/玻璃态与 [UnifiedChip]
+ * 完全一致，避免 VNC 覆盖层和主界面像是两套 UI。
+ */
+@Composable
+fun UnifiedKeyChip(
+    label: String,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    locked: Boolean = false,
+    enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val neu = UIConfig.isNeumorphismEnabled()
+    val isDark = UIConfig.shouldUseDarkTheme()
+    val shape = RoundedCornerShape(AppDimens.radiusXXXLarge)
+    val active = selected || locked
+    val glass = AppColors.glassEnabled()
+    val container = when {
+        !enabled -> MaterialTheme.colorScheme.surface
+        active -> if (neu) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+        } else {
+            MaterialTheme.colorScheme.primary
+        }
+        else -> if (glass) AppColors.glassBackground() else MaterialTheme.colorScheme.surface
+    }
+    val content = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        active -> if (neu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary
+        else -> if (neu) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        modifier = modifier
+            .then(
+                if (neu && !active) Modifier.neuRaised(
+                    shape, isDark, NeuDefaults.Intensity.LIGHT,
+                    AppDimens.radiusXXXLarge, backgroundColor = Color.Transparent
+                ) else Modifier
+            )
+            .clip(shape)
+            .background(container)
+            .then(
+                if (!neu && !active) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, shape)
+                else Modifier
+            )
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .defaultMinSize(minHeight = 32.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        leadingIcon?.let {
+            Icon(
+                imageVector = it,
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        Text(
+            text = label,
+            color = content,
+            fontSize = AppDimens.captionTextSize.sp,
+            maxLines = 1
         )
     }
 }

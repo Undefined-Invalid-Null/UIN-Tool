@@ -1,7 +1,7 @@
 # UIN Tool
 
-![Version](https://img.shields.io/badge/version-7.1.0-blue)
-![Build](https://img.shields.io/badge/build-28-green)
+![Version](https://img.shields.io/badge/version-8.0.0-blue)
+![Build](https://img.shields.io/badge/build-29-green)
 ![Android](https://img.shields.io/badge/Android-6.0%2B-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-orange)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-purple)
@@ -9,7 +9,7 @@
 
 ## App Introduction
 
-UIN Tool is an Android plugin framework application rebuilt with Kotlin + Jetpack Compose, allowing users to dynamically load and run third-party plugins. Whether it is native Java plugins or Web technology stack (HTML/CSS/JS) plugins, they can run seamlessly in UIN Tool. It provides a complete plugin ecosystem, including plugin development, management, runtime, signature and trust management, **PRoot container backend**, and a built-in **dual-pane file manager**.
+UIN Tool is an Android plugin framework application rebuilt with Kotlin + Jetpack Compose, allowing users to dynamically load and run third-party plugins. Whether it is native Java plugins or Web technology stack (HTML/CSS/JS) plugins, they can run seamlessly in UIN Tool. It provides a complete plugin ecosystem, including plugin development, management, runtime, signature and trust management, **PRoot container backend**, a built-in **dual-pane file manager**, and a **built-in graphical desktop (X11/VNC)**.
 
 ### Core Philosophy
 
@@ -20,6 +20,7 @@ UIN Tool is an Android plugin framework application rebuilt with Kotlin + Jetpac
 - **Flexible**: Supports grid/list view switching, supports category management
 - **Modern**: Built on Jetpack Compose, Material 3 design language
 - **Powerful**: Built-in PRoot Linux environment, supports Python/Node.js/PHP backends
+- **Graphical**: Built-in X11 desktop and single-app sessions, rendered by an in-app RFB viewer
 - **Persistent**: Plugin data independently stored, user data automatically preserved on updates
 - **Full file management**: dual-pane browsing, in-place archive extract and pack, image viewer, APK info, bookmarks and history, recursive search, deep links, side-by-side compare, type-coloured file icons
 - **Unified Open With**: one default opener per suffix; four candidate categories — built-in / plugins / suggested / all — with the plugins category using the top search box
@@ -62,6 +63,27 @@ UIN Tool supports two backend modes:
 
 ---
 
+## Graphical Desktop (v8.0.0)
+
+The container can run a real X11 desktop, shown inside the app by an in-app RFB viewer.
+
+| Item | Description |
+|------|-------------|
+| **Server side** | Xvfb + x11vnc, installed on demand from the container package manager (apt in Debian, pkg in Termux); not bundled in the APK |
+| **Client side** | Pure Kotlin RFB client (raw + copyrect), gestures and IME implemented in Compose, with the viewer running inside the app |
+| **Two entries** | Desktop session (openbox window manager plus a terminal) or a single program; both share one session engine |
+| **Full desktop** | Openbox only by default; install XFCE / LXDE from the graphical desktop page for a panel, file manager, desktop icons and a start menu |
+| **Three backends** | Built-in PRoot container, real Termux, and a container inside Termux via proot-distro |
+| **Input** | Touch and trackpad modes: one-finger move and scroll, two-finger scroll, pinch zoom, long-press right click, pointer acceleration; the bottom key bar has Esc/Tab/Ctrl/Alt/Shift/Super/arrows/F1–F12 with long-press locking |
+| **CJK input** | Non-ASCII text is injected with `xdotool`, so Chinese input works on Xvfb |
+| **Lifecycle** | One session at a time; leaving the page keeps it running in the background with a notification, and stopping is explicit |
+| **Plugin API** | `callHost('x11', ...)` with `open` / `attach` / `stop` / `list` / `install`, plus `exited` / `failed` / `stopped` events |
+| **Rootfs** | merged-usr layout, still xz compressed (24.1 MiB), extracted on first use |
+
+Graphical packages are downloaded the first time a session starts; both modes install the same set (including openbox and xterm), about 87 MiB.
+
+---
+
 ## File Manager (Dual Pane)
 
 The Files entry in the bottom bar is a built-in file manager: two panes browse independently, with copy and move flowing between them.
@@ -83,13 +105,13 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 ## Version Information
 
-### Current Version: v7.1.0 (Build 28)
+### Current Version: v8.0.0 (Build 29)
 
 | Item | Info |
 |------|------|
-| Version Name | 7.1.0 |
-| Version Code | 28 |
-| Update Date | November 27, 2026 |
+| Version Name | 8.0.0 |
+| Version Code | 29 |
+| Update Date | December 4, 2026 |
 | Minimum Android | 6.0 (API 23) |
 | Target Android | 9 (API 28) |
 | Compile SDK | 37 |
@@ -99,6 +121,7 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 | Version | Build | Date | Highlights |
 |---------|-------|------|------------|
+| v8.0.0 | 29 | 2026-12-04 | Built-in graphical desktop: Xvfb + x11vnc server with an in-app Kotlin RFB viewer, desktop and single-app sessions on three backends, new plugin x11 bridge; merged-usr rootfs (24.1 MiB, was 42.1 MiB) and a smaller APK |
 | v7.1.0 | 28 | 2026-11-27 | Plugin security focus (TPK JAR v1 signing, trust store, integrity checks and a private mirror; declarative permissions removed), native plugins unified on host UinViews controls; file picker rewritten as a single pane with file-manager swipe multi-select; app icon badges and random `data/app` folders in the file page; paused and resumed plugin downloads, unified onboarding and dialog interactions |
 | v7.0.0 | 27 | 2026-11-19 | Dual-pane file manager (in-place archive browse and write, image viewer, APK info, compress/extract, bookmarks/history/search, deep links, side-by-side compare), Open With merged into a single entry; full-text search reworked with nine new syntaxes; plugin permissions moved to a two-level page; per-style configuration isolation; toolchain raised to AGP 9.1.1 / Kotlin 2.4.21 / Gradle 9.3.1 / compileSdk 37 / Compose BOM 2026.09.00 / Coil 3.6.3 |
 | v6.2.0 | 26 | 2026-10-31 | Code editor focus (file tree / tabs / direct disk access / ACTION_VIEW external entry, Unified UI, four rounds of syntax-highlighting root-cause fixes, sora 0.24.6 + Kotlin 2.3.10) |
@@ -145,12 +168,12 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 | Terminal | Terminal emulator | Done | Based on PRoot |
 | Terminal | Linux environment | Done | APT / pacman / apk |
 | Terminal | Multi-session | Done | Several sessions at once |
-| Backend | Python backend | Done | Starts Python automatically |
-| Backend | Node.js backend | Done | Starts Node.js automatically |
-| Backend | PHP backend | Done | Starts PHP automatically |
-| Backend | Binary backend | Done | Choose an executable |
-| Backend | Health check | Done | /health endpoint |
-| Backend | Process management | Done | Automatic start/stop |
+| Terminal | Graphical desktop | Done | Xvfb + x11vnc + in-app RFB viewer, desktop or single app |
+| Terminal | Plugin x11 bridge | Done | `callHost('x11', ...)`: open / attach / stop / list / install |
+| Backend | Unified startup command | Done | Any language (Python / Node.js / PHP / executable); the command decides how it starts |
+| Backend | Three runtimes | Done | Built-in PRoot container / real Termux native / Termux proot container |
+| Backend | Health check | Done | Configurable health path (default /health) |
+| Backend | Process management | Done | Automatic start/stop, idle reclamation, shared supervisor on Termux |
 | Plugin engine | Dynamic DEX loading | Done | DexClassLoader |
 | Plugin engine | Resource isolation | Done | Independent Context |
 | Plugin engine | Lifecycle management | Done | Full lifecycle |

@@ -19,10 +19,9 @@ object UIConfig {
     private const val KEY_CURRENT_THEME = "current_theme"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_CURRENT_STYLE = "current_style"
-    // v.txt 第 1 条（用户）：每个风格系统各自记录自己的整份配置。
-    // 旧实现只有一份全局 config —— 切风格时把预设写进同一份配置，新拟态里改的
-    // 渐变/颜色会覆盖默认风格，反过来也一样。现在按风格名分开存：切出时把当前
-    // 配置写回旧风格，切入时载入目标风格自己那份（没有则留空，由调用方用预设）。
+    // v.txt 第 1 条（用户）：每个风格系统各自记录自己的配色 / 形状 / 字体配置。
+    // 渐变是全局设置（只跟深浅色模式有关），切风格时由 carryGlobalSections 整体
+    // 带入新风格，不参与风格之间的覆盖。
     private const val KEY_STYLE_CONFIGS = "style_configs"
 
     // v.txt 第 7 条（用户）：出厂默认 UI 配置的数据源（资产目录，不再写死在代码里）。
@@ -44,7 +43,7 @@ object UIConfig {
     private var currentTheme: String = "default"
     private var themeMode: String = THEME_MODE_SYSTEM
     private var currentStyle: String = "default"
-    /** 风格名 → 该风格自己的整份配置（含浅/深两套渐变槽）。 */
+    /** 风格名 → 该风格自己的配置；渐变槽只是全局值的镜像，切风格时会被覆盖。 */
     private var styleConfigs: JSONObject = JSONObject()
     /** `assets/config/uiconfig.json` 的原始解析结果（只读缓存，对外一律返回深拷贝）。 */
     private var defaultConfigCache: JSONObject? = null
@@ -558,8 +557,8 @@ object UIConfig {
      * - [hasStyleConfig] / [getStyleConfig] 供 StyleManager 判断「这个风格以前有没有存过」；
      * - [setCurrentStyle] 切出时把当前配置写回旧风格，切入时载入目标风格那份。
      *
-     * 深浅色模式（themeMode）仍是全局设置：它属于「系统级」而不是某个风格，
-     * 切风格只换配色/渐变/形状，不改变用户选的浅色/深色/跟随系统。
+     * 深浅色模式（themeMode）和渐变背景是全局设置：切风格只换配色/形状，
+     * 渐变的浅色/深色槽原样保留，不改变用户选的浅色/深色/跟随系统。
      */
     fun hasStyleConfig(style: String): Boolean = styleConfigs.optJSONObject(style) != null
 
@@ -571,34 +570,37 @@ object UIConfig {
             saveConfig()
             return
         }
-        // 1) 先把旧风格的当前状态落进它自己的槽位。
+        // 1) 先把旧风格的当前状态落进它自己的槽位；渐变是全局设置，
+        //    在载入目标风格之前先留一份，后面原样带过去。
+        val previous = config
         styleConfigs.put(currentStyle, JSONObject(config.toString()))
         currentStyle = style
         // 2) 目标风格有历史配置就整份载入。
         val saved = styleConfigs.optJSONObject(style)
         if (saved != null) {
             val next = JSONObject(saved.toString())
-            carryGlobalSections(next)
+            carryGlobalSections(next, previous)
             config = next
             ensureDefaultSections()
             saveConfig()
         }
         // w.txt 第 5 条（用户）：目标风格**没有**历史配置时这里不能再 saveConfig()。
-        // 旧实现会顺手把「上一个风格」的整份 config（含它的浅/深渐变槽）复制进
-        // 新风格的槽位 —— 于是切一次风格、换一次深浅色，渐变就跑到另一个风格系统里。
-        // 现在留空，由 [com.UIN.Tool.ui.common.StyleManager.switchStyle] 用该风格
-        // 自己的预设调 [seedStyleConfig] 铺底。
+        // 旧实现会顺手把「上一个风格」的整份 config 复制进新风格的槽位，导致
+        // 预设与全局渐变互相覆盖。现在留空，由
+        // [com.UIN.Tool.ui.common.StyleManager.switchStyle] 用该风格自己的预设调
+        // [seedStyleConfig] 铺底；渐变再由 carryGlobalSections 原样带过去。
     }
 
     /**
      * w.txt 第 5 条（用户）：首次进入某个风格时，用它**自己**的配置铺底。
      *
-     * 语言 / 导航 / 小部件仍从当前配置带过来（全局设置，不属于任何风格），
-     * 其余配色、渐变、形状全部来自 [seed] —— 绝不继承另一个风格的槽值。
+     * 语言 / 导航 / 小部件 / 渐变仍从当前配置带过来（全局设置，不属于任何风格），
+     * 其余配色、形状全部来自 [seed] —— 绝不继承另一个风格的槽值。
      */
     fun seedStyleConfig(style: String, seed: JSONObject) {
         val next = JSONObject(seed.toString())
-        carryGlobalSections(next)
+        // 当前 config 仍是切风格前那份，从中取全局设置带进新风格。
+        carryGlobalSections(next, config)
         ensureDefaultSections(next)
         config = next
         currentStyle = style
@@ -607,18 +609,25 @@ object UIConfig {
     }
 
     /**
-     * 语言 / 导航 / 小部件属于**全局**设置，不属于任何风格系统 ——
-     * 切风格载入另一份配置时要把它们带过去，否则切一次风格就换一次语言。
+     * 语言 / 导航 / 小部件 / 渐变属于**全局**设置，不属于任何风格系统 ——
+     * 切风格载入另一份配置时要把它们带过去，否则切一次风格就换一次语言或渐变。
+     *
+     * 渐变只跟浅色 / 深色模式有关：它在 [source] 里已经有浅色和深色两套槽位，
+     * 整体原样带过去即可，不能从新风格的预设里重新铺一套（预设只有一种模式，
+     * 会把浅色渐变写进深色槽）。
      */
-    private fun carryGlobalSections(target: JSONObject) {
+    private fun carryGlobalSections(target: JSONObject, source: JSONObject = config) {
         try {
-            val font = config.optJSONObject("font")
+            val font = source.optJSONObject("font")
             val targetFont = target.optJSONObject("font") ?: JSONObject().also { target.put("font", it) }
             if (font != null && font.has("language")) {
                 targetFont.put("language", font.get("language"))
             }
             for (section in listOf("nav", "widget")) {
-                config.optJSONObject(section)?.let { target.put(section, JSONObject(it.toString())) }
+                source.optJSONObject(section)?.let { target.put(section, JSONObject(it.toString())) }
+            }
+            source.optJSONObject("gradient")?.let {
+                target.put("gradient", JSONObject(it.toString()))
             }
         } catch (e: Exception) {
             Logger.w(TAG, "carryGlobalSections failed: ${e.message}")

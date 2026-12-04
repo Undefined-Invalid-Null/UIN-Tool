@@ -85,6 +85,9 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
         /** 单次接收的最大文件个数 */
         private const val MAX_INCOMING_FILES = 50
 
+        /** H-3：一次投递复制到 `.incoming/` 的总量上限，避免主线程/磁盘被超大分享拖垮。 */
+        private const val MAX_INCOMING_TOTAL_SIZE = 500L * 1024 * 1024
+
         /** 缓存复制的进度刷新节流间隔。每 8KB 一刷会把状态发射本身变成复制的瓶颈。 */
         private const val COPY_TICK_MS = 200L
     }
@@ -107,6 +110,9 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
 
     /** n.txt 第 3 条：私有目录文件的预拷贝是否仍在进行（进行中禁用内置能力并给提示）。 */
     private var preparing by mutableStateOf(false)
+
+    /** H-3：打开插件前的复制是否在进行，避免重复点选启动多个插件页。 */
+    private var opening by mutableStateOf(false)
 
     /**
      * 复制用的协程宿主，**不挂在任何生命周期上** ——
@@ -462,13 +468,39 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
     // ============================================================
 
     private fun openPlugin(plugin: PluginInfo, data: JSONObject) {
-        val finalData = if (kind == "file") copyIncomingFiles(plugin, data) else data
+        if (opening) return
+        // 非文件内容没有复制开销，直接启动。
+        if (kind != "file") {
+            launchPlugin(plugin, data)
+            return
+        }
+        // H-3：content:// 兜底复制可能几十 MB，放主线程会 ANR。
+        // 复制在 IO 线程完成后再回主线程启动插件页。
+        opening = true
+        copyJob = copyScope.launch {
+            try {
+                val finalData = withContext(Dispatchers.IO) { copyIncomingFiles(plugin, data) }
+                launchPlugin(plugin, finalData)
+            } catch (e: CancellationException) {
+                opening = false
+                throw e
+            } catch (e: Exception) {
+                Logger.e(TAG, Str.get(R.string.open_with_copy_failed, e.message ?: ""), e)
+                AppToast.warning(this@PluginOpenDispatchActivity, Str.get(R.string.open_with_copy_failed, e.message ?: ""))
+                opening = false
+            }
+        }
+    }
+
+    /** 真正启动插件页；必须在主线程调用。 */
+    private fun launchPlugin(plugin: PluginInfo, data: JSONObject) {
         val intent = Intent(this, PluginHostActivity::class.java).apply {
             putExtra(PluginHostActivity.EXTRA_PLUGIN_ID, plugin.pluginId)
-            putExtra(PluginHostActivity.EXTRA_OPEN_DATA, finalData.toString())
+            putExtra(PluginHostActivity.EXTRA_OPEN_DATA, data.toString())
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         Logger.i(TAG, Str.get(R.string.opening_plugin_for_open_data, plugin.pluginId))
+        opening = false
         startActivity(intent)
         finish()
     }
@@ -485,6 +517,7 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
         val dir = File(File(Constants.PLUGIN_DIR, plugin.pluginId), ".incoming")
         try {
             var copied = 0
+            var totalCopied = 0L
 
             fun copyOne(uriStr: String, name: String, target: JSONObject) {
                 try {
@@ -516,10 +549,40 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
                     }
                     val safeName = sanitizeFileName(name.ifEmpty { "file" })
                     if (safeName.isEmpty()) return
+                    if (totalCopied >= MAX_INCOMING_TOTAL_SIZE) {
+                        Logger.w(TAG, Str.get(R.string.open_with_copy_limit_reached))
+                        return
+                    }
                     val dest = File(dir, "${System.currentTimeMillis()}_$safeName")
+                    // 先写 .part，成功后再改名；失败/超限删除半成品，避免留下截断文件。
+                    val tmp = File(dir, "${dest.name}.part")
                     val input = contentResolver.openInputStream(uri) ?: return
-                    input.use { ins ->
-                        dest.outputStream().use { out -> ins.copyTo(out) }
+                    var written = 0L
+                    try {
+                        input.use { ins ->
+                            tmp.outputStream().use { out ->
+                                val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                                while (true) {
+                                    val read = ins.read(buf)
+                                    if (read < 0) break
+                                    written += read
+                                    if (written > MAX_INCOMING_FILE_SIZE ||
+                                        totalCopied + written > MAX_INCOMING_TOTAL_SIZE
+                                    ) {
+                                        throw IllegalStateException("incoming file too large")
+                                    }
+                                    out.write(buf, 0, read)
+                                }
+                            }
+                        }
+                        if (!tmp.renameTo(dest)) {
+                            tmp.copyTo(dest, overwrite = true)
+                            tmp.delete()
+                        }
+                        totalCopied += written
+                    } catch (e: Exception) {
+                        tmp.delete()
+                        throw e
                     }
                     target.put("filePath", dest.absolutePath)
                     target.put("incomingName", dest.name)

@@ -1,6 +1,9 @@
 #!/bin/sh
 # UIN shared backend supervisor (root passed as $1)
 ROOT=$1
+# S-1：命令签名密钥由宿主通过命令行传入，不写进共享存储。
+# 没有密钥时一律拒绝执行 cmd，避免共享目录里的伪造命令被执行。
+SECRET=$2
 CTRL=$ROOT/.uin
 LOGDIR=$CTRL/logs
 LOG=$LOGDIR/supervisor.log
@@ -11,6 +14,21 @@ mkdir -p $CTRL/cmd $CTRL/pid $CTRL/stop $CTRL/idle $CTRL/done $CTRL/rc $LOGDIR
 chmod 777 $CTRL/cmd $CTRL/pid $CTRL/stop $CTRL/idle $CTRL/done $CTRL/rc $LOGDIR 2>/dev/null
 
 log() { echo "[$(date '+%H:%M:%S')] $*" >> "$LOG"; }
+
+# S-1：校验命令文件。宿主写入的是 sha256(secret + 内容)，这里按同样顺序重算。
+# 校验失败的命令直接删除，不执行。
+verify_file() {
+  _f="$1"; _sig="$2"
+  [ -n "$SECRET" ] || return 1
+  [ -f "$_sig" ] || return 1
+  if command -v sha256sum >/dev/null 2>&1; then
+    _calc=$( { printf '%s' "$SECRET"; cat "$_f"; } | sha256sum | awk '{print $1}' )
+  else
+    return 1
+  fi
+  _want=$(cat "$_sig" 2>/dev/null | tr -d ' \r\n')
+  [ -n "$_want" ] && [ "$_calc" = "$_want" ]
+}
 # 递归杀进程树：pgrep 不可用时用 /proc 兜底
 find_children() {
   local p="$1"
@@ -97,10 +115,29 @@ while true; do
   for f in $CTRL/cmd/*.cmd; do
     [ -f "$f" ] || continue
     k=$(basename "$f" .cmd)
+    # 先把命令复制到随机临时文件，验签与执行都用同一份，缩小验签后被替换的窗口。
+    TMP="$CTRL/done/$k.$$.tmp"
+    if ! cp "$f" "$TMP" 2>/dev/null; then
+      rm -f "$f" "$CTRL/cmd/$k.sig"
+      continue
+    fi
+    if ! verify_file "$TMP" "$CTRL/cmd/$k.sig"; then
+      # 宿主先写 .sig 再原子替换 .cmd，理论上不会撞上；这里再等一拍，
+      # 防止旧版本/慢速存储上把刚写入的合法命令误删。
+      sleep 1
+      cp "$f" "$TMP" 2>/dev/null
+      if ! verify_file "$TMP" "$CTRL/cmd/$k.sig"; then
+        log "CMD reject: key=$k (missing or bad signature)"
+        rm -f "$f" "$CTRL/cmd/$k.sig" "$TMP"
+        continue
+      fi
+    fi
+    rm -f "$CTRL/cmd/$k.sig" 2>/dev/null
     rm -f "$CTRL/rc/$k.rc" 2>/dev/null
     TC=$(date +%s%3N 2>/dev/null || date +%s)
-    CMD=$(cat "$f" 2>/dev/null)
+    CMD=$(cat "$TMP" 2>/dev/null)
     mv "$f" "$CTRL/done/" 2>/dev/null
+    rm -f "$TMP"
     # 先杀掉同 key 的旧后端进程，避免端口泄漏
     if [ -f "$CTRL/pid/$k" ]; then
       old_pid=$(cat "$CTRL/pid/$k" 2>/dev/null)
@@ -122,7 +159,18 @@ while true; do
   # ── stop backends ──
   for f in "$CTRL"/stop/*; do
     [ -f "$f" ] || continue
+    case "$f" in *.sig) continue;; esac
     k=$(basename "$f")
+    if ! verify_file "$f" "$CTRL/stop/$k.sig"; then
+      # 同 CMD：给宿主写完签名/内容留一拍，仍不匹配才拒绝。
+      sleep 1
+      if ! verify_file "$f" "$CTRL/stop/$k.sig"; then
+        log "STOP reject: key=$k (missing or bad signature)"
+        rm -f "$f" "$CTRL/stop/$k.sig"
+        continue
+      fi
+    fi
+    rm -f "$CTRL/stop/$k.sig" 2>/dev/null
     p=$(cat "$CTRL/pid/$k" 2>/dev/null)
     if [ -n "$p" ]; then
       kt $p
