@@ -1,6 +1,7 @@
 # UIN Tool — Release 构建与发布
 #
-# 触发：push 形如 `27-7.0.0-0` 的 tag（`{versionCode}-{versionName}-{强制标志}`），
+# 触发：push 形如 `30-8.1.0` 或 `27-7.0.0-0` 的 tag
+#       （`{versionCode}-{versionName}[-{强制标志}]`），
 #       或手动 workflow_dispatch 指定一个已存在的 tag。
 #
 # 流程：校验 tag 与 app/build.gradle 一致 → 还原签名密钥库 → assembleRelease
@@ -22,11 +23,11 @@ name: Release
 on:
   push:
     tags:
-      - '[0-9]*-*-*'
+      - '[0-9]*-*'
   workflow_dispatch:
     inputs:
       tag:
-        description: '已存在的 tag，例如 27-7.0.0-0'
+        description: '已存在的 tag，例如 30-8.1.0 或 27-7.0.0-0'
         required: true
         type: string
 
@@ -69,14 +70,17 @@ jobs:
 
       - name: Validate tag format
         run: |
-          if ! [[ "$TAG" =~ ^([0-9]+)-([0-9]+\.[0-9]+\.[0-9]+)-([01])$ ]]; then
-            echo "::error::tag '$TAG' 不符合 {versionCode}-{versionName}-{强制标志}，例如 27-7.0.0-0"
+          if ! [[ "$TAG" =~ ^([0-9]+)-([0-9]+\.[0-9]+\.[0-9]+)(-([01]))?$ ]]; then
+            echo "::error::tag '$TAG' 不符合 {versionCode}-{versionName}[-{强制标志}]，例如 30-8.1.0 或 27-7.0.0-0"
             exit 1
           fi
-          echo "VERSION_CODE=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
-          echo "VERSION_NAME=${BASH_REMATCH[2]}" >> "$GITHUB_ENV"
-          echo "FORCE_UPDATE=${BASH_REMATCH[3]}" >> "$GITHUB_ENV"
-          echo "tag=$TAG code=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} force=${BASH_REMATCH[3]}"
+          code="${BASH_REMATCH[1]}"
+          name="${BASH_REMATCH[2]}"
+          force="${BASH_REMATCH[4]:-0}"
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "FORCE_UPDATE=$force" >> "$GITHUB_ENV"
+          echo "tag=$TAG code=$code name=$name force=$force"
 
       # tag 与 build.gradle 不一致是最常见的发布事故：客户端按 tag 的 versionCode
       # 判断更新，装上的包却是另一个号，升级链就断了。

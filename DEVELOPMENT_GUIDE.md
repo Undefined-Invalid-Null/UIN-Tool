@@ -364,18 +364,19 @@ versionName versionCode 说明
 
 5.3 发布 Tag
 
-发布 Tag 决定客户端的更新检测与是否强更，格式为三段（`UpdateChecker` 按 `-` 最多切 3 段解析）：
+发布 Tag 决定客户端的更新检测与是否强更，格式为 `{versionCode}-{versionName}`，可再加一段强制标志（`UpdateChecker` 按 `-` 最多切 3 段解析）：
 
 ```
-{versionCode}-{versionName}-{强制标志}
+{versionCode}-{versionName}[-{强制标志}]
 
-30-8.1.0-0   # 普通更新
+30-8.1.0     # 普通更新
+30-8.1.0-0   # 普通更新（显式）
 30-8.1.0-1   # 强制更新（用户无法跳过）
 ```
 
 - 第 1 段：`versionCode`（对应 `app/build.gradle`）
 - 第 2 段：`versionName`
-- 第 3 段：强制标志，`1` = 强更，其余 = 普通更新
+- 第 3 段（可选）：强制标志，`1` = 强更；省略或 `0` = 普通更新
 
 5.4 自动构建与发布（GitHub Actions）
 
