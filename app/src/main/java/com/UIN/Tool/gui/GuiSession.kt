@@ -51,13 +51,56 @@ data class GuiAppLaunchState(
     val error: String? = null,
 )
 
+/** .desktop 的 Exec 里声明的文件参数类型。 */
+enum class GuiFileArgMode {
+    /** 没有 %f/%F/%u/%U，程序不能直接接收文件。 */
+    NONE,
+
+    /** %f / %F：传本地路径。 */
+    PATH,
+
+    /** %u / %U：传 file:// URI。 */
+    URI,
+}
+
 /** .desktop 里解析出来的一个可启动程序。 */
 data class GuiAppEntry(
     val name: String,
     val exec: String,
     val comment: String? = null,
     val desktopFile: String? = null,
-)
+    /** 原始 Exec（保留 %f/%u 等占位符），用于带文件启动。 */
+    val execTemplate: String = exec,
+    /** .desktop 的 MimeType 列表。 */
+    val mimeTypes: List<String> = emptyList(),
+    /** Exec 里声明的文件参数类型。 */
+    val fileArgMode: GuiFileArgMode = GuiFileArgMode.NONE,
+) {
+    /** 收藏 / 最近使用的稳定键。 */
+    val key: String get() = "$name|$exec"
+
+    /**
+     * 这个程序是否能接住 [mime]。
+     *
+     * 只有声明了文件参数（%f/%F/%u/%U）的程序才算「能打开文件」；没有声明的
+     * 程序启动后仍需用户自己选文件，不能拿来做默认打开方式。
+     * MimeType 留空的程序按通用文件程序处理（例如只写 `%f` 的编辑器）。
+     */
+    fun acceptsMime(mime: String): Boolean {
+        if (fileArgMode == GuiFileArgMode.NONE) return false
+        if (mime.isBlank() || mime == "*/*") return true
+        if (mimeTypes.isEmpty()) return true
+        val m = mime.lowercase()
+        return mimeTypes.any { rule ->
+            val r = rule.trim().lowercase()
+            when {
+                r == "*/*" -> true
+                r.endsWith("/*") -> m.substringBefore('/') == r.substringBefore('/')
+                else -> m == r
+            }
+        }
+    }
+}
 
 data class GuiLaunchRequest(
     val mode: GuiMode,

@@ -389,8 +389,11 @@ class PluginJSInterface(
                 val backend = parseGuiBackend(o.optString("backend", ""))
                 Logger.i(TAG, "x11 open: mode=$mode backend=${backend?.name ?: "settings"}")
                 val rawFile = o.optString("file", "")
-                val width = o.optInt("width", 0).takeIf { it > 0 } ?: 1920
-                val height = o.optInt("height", 0).takeIf { it > 0 } ?: 1080
+                val savedResolution = GuiSessionManager.savedResolution(app)
+                val width = o.optInt("width", 0).takeIf { it > 0 }
+                    ?: savedResolution?.first ?: 1920
+                val height = o.optInt("height", 0).takeIf { it > 0 }
+                    ?: savedResolution?.second ?: 1080
                 Thread({
                     try {
                         val file = materializeX11File(app, rawFile)

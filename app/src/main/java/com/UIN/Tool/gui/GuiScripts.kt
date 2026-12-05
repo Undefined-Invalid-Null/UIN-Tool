@@ -271,8 +271,41 @@ object GuiScripts {
             """.trimIndent()
         } else {
             """
+            # 单程序模式原先没有窗口管理器：程序按自己的请求落在 (0,0)，在整块黑屏里
+            # 缩在左上角，查看器 fit 之后又小又偏。这里起一个只负责摆放的 openbox：
+            # 正常窗口居中并占屏幕约 90%，四周留出一圈黑边，标题栏可以拖动窗口；
+            # 双击标题栏还能最大化/还原。不把窗口钉成 100%——铺满 Xvfb 后反而没有
+            # 拖动空间，窗口一旦被对话框或自身布局卡住就挪不动。
+            # 只对 normal 窗口套用尺寸，文件选择器等 dialog 保持自己的大小。
+            # 写标记文件是为了让查看器里再起程序时复用同一个 WM，避免第二个 openbox
+            # 抢窗口（appInSession 会读这个标记）。
+            uin_wm_marker="${'$'}{TMPDIR:-/tmp}/.uin-wm-$display"
+            if command -v openbox >/dev/null 2>&1; then
+              uin_ob_dir="${'$'}{TMPDIR:-/tmp}/.uin-openbox-app-$display"
+              mkdir -p "${'$'}uin_ob_dir"
+              # 居中 + 90% 尺寸：窗口四周留出黑边，可以自由拖动。
+              printf '%s\n' \
+                '<?xml version="1.0" encoding="UTF-8"?>' \
+                '<openbox_config xmlns="http://openbox.org/3.4/rc">' \
+                '  <placement><policy>Center</policy></placement>' \
+                '  <applications><application class="*" type="normal"><position><x>center</x><y>center</y></position><size><width>90%</width><height>90%</height></size><maximized>no</maximized></application></applications>' \
+                '</openbox_config>' >"${'$'}uin_ob_dir/rc.xml"
+              openbox --config-file "${'$'}uin_ob_dir/rc.xml" --replace \
+                >"${'$'}logdir/uin-openbox-app.log" 2>&1 &
+              echo ${'$'}! >"${'$'}uin_wm_marker" 2>/dev/null
+              # 给 WM 一点时间接管；程序一映射就会被按规则居中。
+              sleep 1
+            fi
+
             ${command.ifBlank { "sh" }}
             rc=${'$'}?
+
+            if [ -f "${'$'}uin_wm_marker" ]; then
+              uin_app_wm=${'$'}(cat "${'$'}uin_wm_marker" 2>/dev/null)
+              [ -n "${'$'}uin_app_wm" ] && kill "${'$'}uin_app_wm" 2>/dev/null
+              rm -f "${'$'}uin_wm_marker" 2>/dev/null
+            fi
+            rm -rf "${'$'}{TMPDIR:-/tmp}/.uin-openbox-app-$display" 2>/dev/null
             """.trimIndent()
         }
 

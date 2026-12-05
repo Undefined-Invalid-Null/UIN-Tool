@@ -118,8 +118,20 @@ class VncViewportState {
     fun clampPan() {
         val s = scale
         if (s <= 0f) return
-        val maxX = ((remoteSize.width * s - viewSize.width) / 2f).coerceAtLeast(0f)
-        val maxY = ((remoteSize.height * s - viewSize.height) / 2f).coerceAtLeast(0f)
+        val overflowX = remoteSize.width * s - viewSize.width
+        val overflowY = remoteSize.height * s - viewSize.height
+        // 未放大（画面比视口小）时，按「适配」会把平移锁死为 0：窗口停在远端画面
+        // 边缘时只能看不能挪。这里始终保留一段额外平移量，并把「画面边缘」和
+        // 「固定留白」取较大值：跨越适配比例时不会从自由平移突然锁死，也不会
+        // 因为画面刚超出视口就跳一下；放大到很大后仍以画面边缘为主，不会把内容拖丢。
+        val maxX = maxOf(
+            overflowX.coerceAtLeast(0f) / 2f,
+            viewSize.width * FREE_PAN_FRACTION
+        )
+        val maxY = maxOf(
+            overflowY.coerceAtLeast(0f) / 2f,
+            viewSize.height * FREE_PAN_FRACTION
+        )
         pan = Offset(
             pan.x.coerceIn(-maxX, maxX),
             pan.y.coerceIn(-maxY, maxY)
@@ -226,6 +238,8 @@ class VncViewportState {
     private companion object {
         const val MIN_ZOOM = 0.25f
         const val MAX_ZOOM = 16f
+        /** 适配比例下允许的额外平移量（相对视口尺寸），用来把画面挪到舒服的位置。 */
+        const val FREE_PAN_FRACTION = 0.45f
     }
 }
 
@@ -524,10 +538,13 @@ fun VncView(
                                             if (intent != 0) twoFingerTapCandidate = false
                                         }
                                         when (intent) {
-                                            1 -> if (lastDistance > 1f) {
+                                            1 -> if (lastDistance > 24f && distance > 24f) {
+                                                // 两指几乎重合时分母极小，一帧就能把画面放大几十倍；
+                                                // 把单帧比例限制在 0.7–1.4，跨过意图阈值时也不会突变。
+                                                val ratio = (distance / lastDistance)
+                                                    .coerceIn(0.7f, 1.4f)
                                                 vp.applyZoom(
-                                                    (vp.zoom * (distance / lastDistance))
-                                                        .coerceIn(0.25f, 16f),
+                                                    (vp.zoom * ratio).coerceIn(0.25f, 16f),
                                                     center
                                                 )
                                             }
@@ -797,10 +814,13 @@ fun VncView(
                                             if (intent != 0) twoFingerTapCandidate = false
                                         }
                                         when (intent) {
-                                            1 -> if (lastDistance > 1f) {
+                                            1 -> if (lastDistance > 24f && distance > 24f) {
+                                                // 两指几乎重合时分母极小，一帧就能把画面放大几十倍；
+                                                // 把单帧比例限制在 0.7–1.4，跨过意图阈值时也不会突变。
+                                                val ratio = (distance / lastDistance)
+                                                    .coerceIn(0.7f, 1.4f)
                                                 vp.applyZoom(
-                                                    (vp.zoom * (distance / lastDistance))
-                                                        .coerceIn(0.25f, 16f),
+                                                    (vp.zoom * ratio).coerceIn(0.25f, 16f),
                                                     center
                                                 )
                                             }

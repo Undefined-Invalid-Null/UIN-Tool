@@ -102,6 +102,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.UIN.Tool.R
 import com.UIN.Tool.constants.AppConstants as Constants
 import com.UIN.Tool.domain.model.PluginInfo
+import com.UIN.Tool.gui.GuiAppEntry
+import com.UIN.Tool.gui.GuiSessionManager
 import com.UIN.Tool.plugin.PluginHostActivity
 import com.UIN.Tool.plugin.PluginManager
 import com.UIN.Tool.plugin.PluginResultBus
@@ -1501,6 +1503,8 @@ internal fun OpenWithDialog(
     // r.txt 第 1 条：内置能力区可收拢；下方插件区有自己的搜索框。
     var builtInExpanded by rememberSaveable { mutableStateOf(true) }
     var pluginQuery by rememberSaveable { mutableStateOf("") }
+    // 8.1.0：Linux 图形程序是独立一档，列表要异步读 `.desktop`，搜索框单独记。
+    var guiQuery by rememberSaveable { mutableStateOf("") }
     val mime = remember(path) { mimeOf(file) }
     val pluginManager = remember(context) { PluginManager.getInstance(context) }
     val installedPlugins by pluginManager.plugins.collectAsState()
@@ -1522,13 +1526,43 @@ internal fun OpenWithDialog(
         }
     }
 
+    // 8.1.0：能接住当前文件的 Linux 图形程序。只在「Linux 应用」/「全部」档读取，
+    // 读 `.desktop` 要跑脚本，不在打开弹窗的第一帧做。
+    var guiApps by remember(path) { mutableStateOf<List<GuiAppEntry>>(emptyList()) }
+    var guiLoading by remember(path) { mutableStateOf(false) }
+    // 装完程序后点一下重读 .desktop，不必重启进程。
+    var guiRefreshing by remember { mutableStateOf(false) }
+    val guiRefreshScope = rememberCoroutineScope()
+    LaunchedEffect(path, currentMode) {
+        if (currentMode != OpenWithMode.GUI && currentMode != OpenWithMode.ALL) return@LaunchedEffect
+        guiLoading = true
+        guiApps = withContext(Dispatchers.IO) {
+            runCatching { GuiSessionManager.appsForFile(context, mime) }
+                .onFailure { AppLog.w(TAG, "gui open-with failed: ${it.message}") }
+                .getOrDefault(emptyList())
+        }
+        guiLoading = false
+    }
+    val visibleGuiApps = remember(guiApps, guiQuery) {
+        val q = guiQuery.trim()
+        if (q.isEmpty()) guiApps
+        else guiApps.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                (it.comment ?: "").contains(q, ignoreCase = true) ||
+                it.exec.contains(q, ignoreCase = true)
+        }
+    }
+
     // 系统候选要 queryIntentActivities + 逐个 loadLabel/loadIcon（含 bitmap 解码），
     // 是实打实的 IO —— 原来写在 remember 里，组合期在主线程跑，首次弹「打开方式」必掉帧。
     // 口径对齐 FileOpenWithManageScreen 的已修写法：LaunchedEffect + withContext(IO)。
     var systemItems by remember { mutableStateOf<List<OpenWithItem>>(emptyList()) }
     LaunchedEffect(path, currentMode) {
-        // s.txt 第 1 条：插件是独立一档，不需要向系统查候选。
-        if (currentMode == OpenWithMode.BUILT_IN || currentMode == OpenWithMode.PLUGINS) {
+        // s.txt 第 1 条：插件是独立一档，不需要向系统查候选；8.1.0 的 Linux 应用同理。
+        if (currentMode == OpenWithMode.BUILT_IN ||
+            currentMode == OpenWithMode.PLUGINS ||
+            currentMode == OpenWithMode.GUI
+        ) {
             systemItems = emptyList()
             return@LaunchedEffect
         }
@@ -1591,19 +1625,27 @@ internal fun OpenWithDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     // s.txt 第 1 条：插件档的搜索就是插件搜索 —— 顶栏一个输入框，
-                    // 不再上下摆两个各管一半。
-                    value = if (currentMode == OpenWithMode.PLUGINS) pluginQuery else query,
+                    // 不再上下摆两个各管一半。8.1.0 的 Linux 应用档同理。
+                    value = when (currentMode) {
+                        OpenWithMode.PLUGINS -> pluginQuery
+                        OpenWithMode.GUI -> guiQuery
+                        else -> query
+                    },
                     onValueChange = {
-                        if (currentMode == OpenWithMode.PLUGINS) pluginQuery = it else query = it
+                        when (currentMode) {
+                            OpenWithMode.PLUGINS -> pluginQuery = it
+                            OpenWithMode.GUI -> guiQuery = it
+                            else -> query = it
+                        }
                     },
                     singleLine = true,
                     placeholder = {
                         Text(
                             Str.get(
-                                if (currentMode == OpenWithMode.PLUGINS) {
-                                    R.string.files_open_plugin_search
-                                } else {
-                                    R.string.files_search_hint
+                                when (currentMode) {
+                                    OpenWithMode.PLUGINS -> R.string.files_open_plugin_search
+                                    OpenWithMode.GUI -> R.string.files_open_linux_search
+                                    else -> R.string.files_search_hint
                                 }
                             )
                         )
@@ -1766,12 +1808,132 @@ internal fun OpenWithDialog(
                             .verticalScroll(rememberScrollState())
                     ) {
                         visiblePlugins.forEach { plugin ->
+                            val item = remember(plugin.pluginId) {
+                                OpenWithItem(
+                                    label = plugin.name.ifBlank { plugin.pluginId },
+                                    icon = OpenWithIcon.Vector(Icons.Default.Extension),
+                                    target = TARGET_PLUGIN_PREFIX + plugin.pluginId,
+                                ) {
+                                    openFileWithPlugin(context, plugin, file, mime, onLaunchPlugin)
+                                }
+                            }
                             OpenWithPluginRow(
                                 plugin = plugin,
                                 onClick = {
                                     openFileWithPlugin(context, plugin, file, mime, onLaunchPlugin)
                                     onDismiss()
+                                },
+                                onLongClick = { detail = item }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ---- Linux 图形程序：8.1.0 独立一档 ----
+            if (currentMode == OpenWithMode.GUI ||
+                (currentMode == OpenWithMode.ALL && guiApps.isNotEmpty())
+            ) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = Str.get(R.string.files_open_linux_apps),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (guiApps.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = guiApps.size.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    // 刚装好的程序不会自动出现在缓存里，给一个显眼的重新读取入口。
+                    UnifiedIconButton(
+                        icon = Icons.Default.Refresh,
+                        onClick = {
+                            if (!guiRefreshing) {
+                                guiRefreshing = true
+                                guiRefreshScope.launch {
+                                    guiApps = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            GuiSessionManager.appsForFile(
+                                                context,
+                                                mime,
+                                                refresh = true
+                                            )
+                                        }.getOrDefault(emptyList())
+                                    }
+                                    guiRefreshing = false
                                 }
+                            }
+                        },
+                        enabled = !guiRefreshing,
+                        contentDescription = Str.get(R.string.gui_refresh),
+                        iconSize = 20.dp
+                    )
+                }
+                // 「全部」里插件与 Linux 应用并列，各自保留输入框；独立档用顶栏搜索。
+                if (currentMode != OpenWithMode.GUI) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    UnifiedTextField(
+                        value = guiQuery,
+                        onValueChange = { guiQuery = it },
+                        placeholder = Str.get(R.string.files_open_linux_search),
+                        leadingIcon = Icons.Default.Search,
+                        showClearButton = true,
+                        autoFocus = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                when {
+                    guiLoading && guiApps.isEmpty() -> Text(
+                        text = Str.get(R.string.files_open_linux_loading),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    )
+                    guiApps.isEmpty() -> Text(
+                        text = Str.get(R.string.files_open_linux_none),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    )
+                    visibleGuiApps.isEmpty() -> Text(
+                        text = Str.get(R.string.files_open_linux_no_match),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    )
+                    else -> Column(
+                        modifier = Modifier
+                            .heightIn(max = 184.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        visibleGuiApps.forEach { app ->
+                            val item = remember(app.key) {
+                                OpenWithItem(
+                                    label = app.name,
+                                    icon = OpenWithIcon.Vector(Icons.Default.Apps),
+                                    target = GuiSessionManager.targetFor(app),
+                                ) {
+                                    GuiSessionManager.launchFileWithApp(context, app, file)
+                                }
+                            }
+                            OpenWithGuiRow(
+                                app = app,
+                                onClick = {
+                                    GuiSessionManager.launchFileWithApp(context, app, file)
+                                    onDismiss()
+                                },
+                                onLongClick = { detail = item }
                             )
                         }
                     }
@@ -1906,7 +2068,8 @@ internal fun OpenWithTile(
 @Composable
 private fun OpenWithPluginRow(
     plugin: PluginInfo,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     val subtitle = plugin.openWith?.label
         ?.takeIf { it.isNotBlank() && it != plugin.name }
@@ -1915,7 +2078,7 @@ private fun OpenWithPluginRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1929,6 +2092,70 @@ private fun OpenWithPluginRow(
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * 「打开方式」Linux 图形程序区的一行：图标 + 名称 + 一句说明。
+ *
+ * 点击 = 在现有图形会话里起这个程序（没有会话就新建单程序会话）；长按进详情，
+ * 可把这个后缀的默认打开方式设为该程序。
+ */
+@Composable
+private fun OpenWithGuiRow(
+    app: GuiAppEntry,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Apps,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = app.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            val subtitle = app.comment?.takeIf { it.isNotBlank() }
+                ?: app.exec.substringAfterLast('/')
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,

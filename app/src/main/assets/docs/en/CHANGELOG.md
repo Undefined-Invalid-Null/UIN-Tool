@@ -12,6 +12,32 @@ This document records all important version updates and feature changes of UIN T
 
 ---
 
+## [8.1.0] - 2026-12-05
+
+> Graphical Desktop 2.0 and an expanded Open With: the launcher gains favorites/recent, and plugins plus Linux graphical apps can be made the default opener by long press.
+
+### Graphical Desktop 2.0
+
+- The launcher adds All / Favorites / Recent filters; the star on each app card toggles a favorite, and favorites/recent entries are stored per backend
+- Launching from the viewer's program panel records the app as recently used, so it appears in the launcher next time
+- Tapping another app while a session is preparing now asks "The current session is still preparing. Stop it and start this app?" before replacing it, so an in-progress desktop install is not killed silently
+- The foreground notification adds an Open action next to Stop
+- The launcher remembers the last resolution you selected and reuses it next time
+- A single-app session starts a placement-only openbox: the program window is centered at about 90% of the screen, keeps black margins around it, can be moved freely by dragging its title bar, and can be maximized/restored by double-tapping the title bar; it no longer sticks to the top-left corner or fills the screen so completely that it cannot move
+- Panning also works at the fit scale: three fingers shift the whole picture within the black margin so a program stuck at an edge can be moved somewhere comfortable
+- The toolbar now docks to the screen edge by default: a horizontal strip along the top in portrait, a vertical strip along the left in landscape; while dragging the handle it only snaps when the panel actually reaches an edge (top/bottom horizontal, left/right vertical), and stays a floating grid in the middle
+- Resolution presets are trimmed to four common sizes (1024 x 768, 1280 x 800, 1920 x 1080, 2560 x 1600), still labelled with the full width × height; a Custom option accepts any width × height (width 320–8192, height 240–8192, up to 12 million pixels)
+- The grid toolbar gains a drag handle to the left of its title: the whole panel can be moved; dragging toward the top/bottom switches to a horizontal row, toward the left/right to a vertical column, and a short drag keeps the grid; the vertical strip shrinks to its content (roughly 60–75dp), showing only the handle, input chips and icons, with the two chips stacked and spaced out so neither side is left blank; the grid has a fixed width so portrait and landscape use the same columns and landscape is no longer stretched into one long strip
+- Fixed panning suddenly locking after zooming in and one-frame pinch jumps: panning always keeps a movement margin and each frame scales by at most 0.7–1.4×
+
+### Open With
+
+- New "Linux apps" section: filters `.desktop` entries by `MimeType` and `Exec`, listing only programs that declare `%f/%F/%u/%U`; tapping fills the real path or `file://` URI into the command, launching in the existing X display or creating a single-app session
+- Plugin rows and Linux app rows support long press to open details and set the suffix default to `plugin:<id>`, `gui:<desktop path>` or `gui:exec:<command>`
+- The All section lists plugins, Linux apps and system suggestions side by side; plugins and Linux apps keep their own search fields, while system suggestions use the top search box
+- The Linux app list now scans `.desktop` files in a single process and also covers the XDG user directory, `/usr/local`, and the Flatpak / Snap export directories; the list is cached per container and persisted, and a refresh button next to the section title re-reads it after installing an app
+- Version 8.1.0 / versionCode 30
+
 ## [8.0.0] - 2026-12-04
 
 > Built-in graphical desktop: Xvfb and x11vnc installed on demand, with a pure Kotlin VNC client; the merged-usr rootfs makes the package smaller.
@@ -1340,9 +1366,9 @@ v4.0.0 is a major refactoring, please note before upgrading:
 
 | Item | Info |
 |------|------|
-| Document Version | 8.0.0 |
-| Last Updated | December 4, 2026 |
-| Corresponding App Version | v8.0.0 (Build 29) |
+| Document Version | 8.1.0 |
+| Last Updated | December 5, 2026 |
+| Corresponding App Version | v8.1.0 (Build 30) |
 
 ---
 

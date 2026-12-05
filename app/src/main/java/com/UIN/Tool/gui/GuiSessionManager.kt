@@ -2,6 +2,7 @@
 package com.UIN.Tool.gui
 
 import android.content.Context
+import android.net.Uri
 import com.UIN.Tool.R
 import com.UIN.Tool.constants.AppConstants
 import com.UIN.Tool.log.Logger
@@ -11,6 +12,7 @@ import com.UIN.Tool.plugin.RealTermuxRuntime
 import com.UIN.Tool.plugin.SharedSupervisor
 import com.UIN.Tool.proot.ProotRuntime
 import com.UIN.Tool.proot.RootfsManager
+import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.Str
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +31,8 @@ import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.text.Charsets
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * GUI 会话引擎。
@@ -53,9 +57,18 @@ object GuiSessionManager {
     private const val MAX_PROGRESS_LINES = 300
     /** 桌面环境选择等轻量设置。 */
     private const val PREF_GUI = "gui"
+    /** 程序列表落盘前缀；实际键 = 前缀 + 后端/容器。 */
+    private const val KEY_APPS_CACHE = "apps_cache_v1_"
     private const val KEY_DESKTOP_PROFILE = "desktop_profile"
+    /** 启动器记住的分辨率，格式 `宽x高`。 */
+    private const val KEY_RESOLUTION = "launch_resolution"
     /** 已装好的完整桌面方案（逗号分隔的 id），用来在启动器里隐藏重复的安装按钮。 */
     private const val KEY_DESKTOP_INSTALLED = "desktop_installed"
+    /** 8.1.0：启动器收藏 / 最近使用的程序键（按后端分开存）。 */
+    private const val KEY_FAVORITE_APPS = "favorite_apps"
+    private const val KEY_RECENT_APPS = "recent_apps"
+    private const val MAX_RECENT_APPS = 8
+    private const val APP_LIST_SEPARATOR = "\u001F"
 
     private val _state = MutableStateFlow<GuiSessionState>(GuiSessionState.Idle)
     val state: StateFlow<GuiSessionState> = _state.asStateFlow()
@@ -190,13 +203,61 @@ object GuiSessionManager {
 
     // ==================== 列表缓存 ====================
     // Termux 后端每次读程序列表 / 探测桌面都要经 supervisor 起一次 shell（冷启动可达
-    // 十几秒）。切换后端时先用缓存把界面填上，只有缓存为空或用户主动刷新才真的去读。
+    // 十几秒）。切换后端时先用缓存把界面填上，只有缓存过期、目录变化或用户主动刷新
+    // 才真的去读。
 
-    private val appsCache = ConcurrentHashMap<GuiBackendKind, List<GuiAppEntry>>()
+    /**
+     * 程序列表缓存条目。
+     *
+     * [fingerprint] 只在本地容器有意义（目录 mtime + 文件数）；远程后端读一次成本高，
+     * 用 [at] 的 TTL 控制新鲜度，装完程序最多等一个 TTL 就能看到。
+     */
+    private data class AppsCacheEntry(
+        val apps: List<GuiAppEntry>,
+        val fingerprint: String,
+        val at: Long,
+    )
+
+    private val appsCache = ConcurrentHashMap<String, AppsCacheEntry>()
     private val desktopCache = ConcurrentHashMap<GuiBackendKind, Set<GuiDesktopProfile>>()
 
-    fun cachedApps(context: Context, backend: GuiBackendKind? = null): List<GuiAppEntry>? =
-        appsCache[backend ?: backendOf(context)]
+    /** 远程后端（Termux / proot）的列表 TTL。 */
+    private const val REMOTE_APPS_TTL_MS = 60_000L
+
+    /** 内置容器可能同时存在多个，缓存必须按容器分开，否则切容器会看到上一个的程序。 */
+    private fun appsCacheKey(context: Context, kind: GuiBackendKind): String =
+        if (kind == GuiBackendKind.BUILTIN) {
+            "BUILTIN:${RootfsManager.getDefaultContainer(context)}"
+        } else {
+            kind.name
+        }
+
+    fun cachedApps(context: Context, backend: GuiBackendKind? = null): List<GuiAppEntry>? {
+        val kind = backend ?: backendOf(context)
+        val entry = appsCache[appsCacheKey(context, kind)] ?: return null
+        return if (entry.isFresh(context, kind)) withDefaultApps(entry.apps) else null
+    }
+
+    /**
+     * 上一次读到的程序列表（不检查新鲜度）。
+     *
+     * 冷启动时 supervisor 还没起来，先用上一份落盘结果把界面填上，再在后台刷新；
+     * 比「空白列表 + 转圈」更接近秒开。调用方应在 IO 线程使用（会读一次
+     * SharedPreferences 和一段 JSON）。
+     */
+    fun lastKnownApps(context: Context, backend: GuiBackendKind? = null): List<GuiAppEntry>? {
+        val kind = backend ?: backendOf(context)
+        return loadPersistedApps(context, appsCacheKey(context, kind))
+            ?.let { withDefaultApps(it.apps) }
+    }
+
+    private fun AppsCacheEntry.isFresh(context: Context, kind: GuiBackendKind): Boolean =
+        if (kind == GuiBackendKind.BUILTIN) {
+            // apt 装/删程序都会改变目录 mtime 或文件数。
+            fingerprint == localAppsFingerprint(context)
+        } else {
+            System.currentTimeMillis() - at < REMOTE_APPS_TTL_MS
+        }
 
     /** 最近一次 Termux 后端失败原因（Termux 未装 / 无 RUN_COMMAND 权限 / supervisor 未就绪）。 */
     fun lastBackendError(): String? = SharedSupervisor.lastError
@@ -207,8 +268,78 @@ object GuiSessionManager {
     ): Set<GuiDesktopProfile>? = desktopCache[backend ?: backendOf(context)]
 
     private fun invalidateCache(kind: GuiBackendKind) {
-        appsCache.remove(kind)
+        // 内置容器的键带容器名，按前缀一并清掉。
+        appsCache.keys.toList()
+            .filter { it == kind.name || it.startsWith("${kind.name}:") }
+            .forEach { appsCache.remove(it) }
         desktopCache.remove(kind)
+    }
+
+    // ==================== 程序列表落盘 ====================
+    // Termux 后端读一次列表要经 supervisor（轮询 1s + 容器内扫描），进程重启后
+    // 内存缓存全空、第一眼又要等一轮。把上次结果落盘，冷启动先拿它顶上，
+    // 新鲜度仍按 [AppsCacheEntry.isFresh] 判断。
+
+    private fun loadPersistedApps(context: Context, key: String): AppsCacheEntry? {
+        val raw = context.getSharedPreferences(PREF_GUI, Context.MODE_PRIVATE)
+            .getString(KEY_APPS_CACHE + key, null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val arr = obj.getJSONArray("apps")
+            val apps = ArrayList<GuiAppEntry>(arr.length())
+            for (i in 0 until arr.length()) {
+                val a = arr.getJSONObject(i)
+                apps.add(
+                    GuiAppEntry(
+                        name = a.getString("n"),
+                        exec = a.getString("e"),
+                        comment = a.optString("c").takeIf { it.isNotEmpty() },
+                        desktopFile = a.optString("d").takeIf { it.isNotEmpty() },
+                        execTemplate = a.optString("t").ifEmpty { a.getString("e") },
+                        mimeTypes = a.optJSONArray("m")?.let { m ->
+                            (0 until m.length()).map { m.getString(it) }
+                        } ?: emptyList(),
+                        fileArgMode = runCatching {
+                            GuiFileArgMode.valueOf(
+                                a.optString("f", GuiFileArgMode.NONE.name)
+                            )
+                        }.getOrDefault(GuiFileArgMode.NONE),
+                    )
+                )
+            }
+            AppsCacheEntry(
+                apps = apps,
+                fingerprint = obj.optString("fp", ""),
+                at = obj.optLong("at", 0L),
+            )
+        }.getOrNull()
+    }
+
+    private fun savePersistedApps(context: Context, key: String, entry: AppsCacheEntry) {
+        runCatching {
+            val arr = JSONArray()
+            for (a in entry.apps) {
+                val o = JSONObject()
+                o.put("n", a.name)
+                o.put("e", a.exec)
+                a.comment?.let { o.put("c", it) }
+                a.desktopFile?.let { o.put("d", it) }
+                o.put("t", a.execTemplate)
+                o.put("m", JSONArray(a.mimeTypes))
+                o.put("f", a.fileArgMode.name)
+                arr.put(o)
+            }
+            val obj = JSONObject()
+            obj.put("apps", arr)
+            obj.put("fp", entry.fingerprint)
+            obj.put("at", entry.at)
+            context.getSharedPreferences(PREF_GUI, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_APPS_CACHE + key, obj.toString())
+                .apply()
+        }.onFailure {
+            Logger.w(TAG, "savePersistedApps failed: ${it.message}")
+        }
     }
 
     // ==================== 启动 / 停止 ====================
@@ -689,8 +820,18 @@ object GuiSessionManager {
         refresh: Boolean = false,
     ): List<GuiAppEntry> = withContext(Dispatchers.IO) {
         val kind = backend ?: backendOf(context)
+        val key = appsCacheKey(context, kind)
         if (!refresh) {
-            appsCache[kind]?.let { return@withContext it }
+            val cached = appsCache[key]
+            if (cached != null && cached.isFresh(context, kind)) {
+                return@withContext withDefaultApps(cached.apps)
+            }
+            // 进程重启后内存缓存为空：先用上次落盘的列表顶上，避免再等一轮 supervisor。
+            val persisted = loadPersistedApps(context, key)
+            if (persisted != null && persisted.isFresh(context, kind)) {
+                appsCache[key] = persisted
+                return@withContext withDefaultApps(persisted.apps)
+            }
         }
         var ok = true
         val entries = try {
@@ -718,9 +859,29 @@ object GuiSessionManager {
             ok = false
             emptyList()
         }
-        val result = withDefaultApps(entries)
-        if (ok) appsCache[kind] = result
-        result
+        if (ok) {
+            val entry = AppsCacheEntry(
+                apps = entries,
+                fingerprint = if (kind == GuiBackendKind.BUILTIN) {
+                    localAppsFingerprint(context)
+                } else {
+                    ""
+                },
+                at = System.currentTimeMillis(),
+            )
+            appsCache[key] = entry
+            savePersistedApps(context, key, entry)
+            Logger.d(TAG, "listApps(${kind.name}): ${entries.size} entries")
+        }
+        if (!ok) {
+            // 读取失败（supervisor 没起来 / 超时）时，上一份落盘列表比「只有终端」有用。
+            val fallback = loadPersistedApps(context, key)
+            if (fallback != null) {
+                Logger.w(TAG, "listApps failed, fallback to ${fallback.apps.size} persisted entries")
+                return@withContext withDefaultApps(fallback.apps)
+            }
+        }
+        withDefaultApps(entries)
     }
 
     /**
@@ -742,17 +903,273 @@ object GuiSessionManager {
         }
     }
 
-    private fun listAppsFromRootfs(context: Context): List<GuiAppEntry> {
-        val container = RootfsManager.getDefaultContainer(context)
-        val dir = File(RootfsManager.rootfsDir(context, container), "usr/share/applications")
-        if (!dir.isDirectory) return emptyList()
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".desktop") } ?: return emptyList()
-        val entries = ArrayList<GuiAppEntry>(files.size)
-        for (f in files) {
-            parseDesktop(f.absolutePath, runCatching { f.readText() }.getOrDefault(""))?.let { entries.add(it) }
-        }
-        return entries.distinctBy { "${it.name}|${it.exec}" }.sortedBy { it.name.lowercase(Locale.getDefault()) }
+    // ==================== 8.1.0：文件 → Linux 应用 ====================
+
+    /**
+     * 能接住 [mime] 的图形程序。
+     *
+     * 只认 `.desktop` 里真正声明了文件参数（`%f/%F/%u/%U`）的程序 —— 没有声明的
+     * 程序启动后仍需用户自己选文件，把它列进「打开方式」只会让用户以为文件被传过去了。
+     */
+    suspend fun appsForFile(
+        context: Context,
+        mime: String,
+        backend: GuiBackendKind? = null,
+        refresh: Boolean = false,
+    ): List<GuiAppEntry> = withContext(Dispatchers.IO) {
+        listApps(context, backend, refresh).filter { it.acceptsMime(mime) }
     }
+
+    /**
+     * 按 `.desktop` 的 Exec 模板把文件拼成启动命令。
+     *
+     * 支持标准字段码：`%f/%F` 传路径，`%u/%U` 传 `file://` URI，`%%` 转义成 `%`；
+     * 其它字段码（`%i/%c/%k` 等）在无桌面文件管理器上下文时没有意义，直接丢掉。
+     * 返回 null 表示这个程序没有声明文件参数，不能带文件启动。
+     */
+    fun buildFileCommand(app: GuiAppEntry, file: File): String? {
+        if (app.fileArgMode == GuiFileArgMode.NONE) return null
+        val path = GuiScripts.shQuote(file.absolutePath)
+        val uri = GuiScripts.shQuote(Uri.fromFile(file).toString())
+        // 先把 `%%` 保护起来，否则 `%%f` 会被当成 `%` + `%f` 误替换成路径。
+        val marker = "\u0000"
+        var s = app.execTemplate.replace("%%", marker)
+        // 先处理被引号包住的占位符，避免 shQuote 之后又落在一对引号里。
+        s = s.replace(Regex("""["']%[fF]["']""")) { path }
+        s = s.replace(Regex("""["']%[uU]["']""")) { uri }
+        // 再处理裸占位符。
+        s = s.replace(Regex("%[fF]")) { path }
+        s = s.replace(Regex("%[uU]")) { uri }
+        // 其它字段码直接删除；最后把 `%%` 还原成字面量 %。
+        s = s.replace(Regex("%[dDnNickvm]"), "")
+        s = s.replace(marker, "%")
+        return s.replace(Regex("\\s+"), " ").trim().ifEmpty { null }
+    }
+
+    /**
+     * 用图形程序打开文件。
+     *
+     * 已有会话时直接在同一个 X display 里起程序；没有会话时新建单程序会话并打开
+     * 查看器。返回 false 表示这个程序没有声明文件参数，或已有会话里启动失败。
+     */
+    fun launchFileWithApp(
+        context: Context,
+        app: GuiAppEntry,
+        file: File,
+        backend: GuiBackendKind? = null,
+    ): Boolean {
+        val command = buildFileCommand(app, file) ?: return false
+        val appContext = context.applicationContext
+        val current = active
+        val kind = current?.backend ?: backend ?: backendOf(appContext)
+        markRecentApp(appContext, kind, app.key)
+        if (current != null) {
+            val ok = launchInSession(appContext, command, app.name)
+            if (ok) {
+                try {
+                    com.UIN.Tool.ui.screen.gui.GuiActivity.start(appContext)
+                } catch (e: Exception) {
+                    Logger.w(TAG, "open GUI viewer failed: ${e.message}")
+                }
+            }
+            return ok
+        }
+        val saved = savedResolution(appContext)
+        val width = saved?.first ?: 1920
+        val height = saved?.second ?: 1080
+        launch(
+            appContext,
+            GuiLaunchRequest(
+                mode = GuiMode.APP,
+                title = app.name,
+                command = command,
+                width = width,
+                height = height,
+                backend = kind,
+            )
+        )
+        try {
+            com.UIN.Tool.ui.screen.gui.GuiActivity.start(appContext)
+        } catch (e: Exception) {
+            Logger.w(TAG, "open GUI viewer failed: ${e.message}")
+        }
+        return true
+    }
+
+    /**
+     * 默认打开方式里存的是 `gui:<desktop 路径>` 或 `gui:exec:<命令>`。
+     * 这里先查缓存；缓存没有（例如进程刚重启）再异步读一次程序列表。
+     */
+    fun launchFileWithTarget(
+        context: Context,
+        target: String,
+        file: File,
+    ): Boolean {
+        if (!target.startsWith("gui:")) return false
+        val appContext = context.applicationContext
+        cachedAppForTarget(appContext, target)?.let { app ->
+            return launchFileWithApp(appContext, app, file)
+        }
+        scope.launch {
+            val app = resolveAppForTarget(appContext, target)
+            if (app == null) {
+                Logger.w(TAG, "GUI target not found: $target")
+                withContext(Dispatchers.Main) {
+                    AppToast.warning(
+                        appContext,
+                        Str.get(R.string.files_open_linux_missing)
+                    )
+                }
+                return@launch
+            }
+            launchFileWithApp(appContext, app, file)
+        }
+        return true
+    }
+
+    /** 目标串：优先用 .desktop 路径，兜底用原始 Exec（保留 %f/%u 等字段码）。 */
+    fun targetFor(app: GuiAppEntry): String =
+        "gui:" + (app.desktopFile?.takeIf { it.isNotBlank() } ?: "exec:${app.execTemplate}")
+
+    fun cachedAppForTarget(context: Context, target: String): GuiAppEntry? {
+        if (!target.startsWith("gui:")) return null
+        val kind = active?.backend ?: backendOf(context)
+        val raw = target.removePrefix("gui:")
+        return appsCache[appsCacheKey(context, kind)]?.apps?.firstOrNull { targetFor(it) == target }
+            ?: appsCache.values.asSequence()
+                .map { it.apps }
+                .flatten()
+                .firstOrNull { targetFor(it) == target }
+            ?: if (raw.startsWith("exec:")) {
+                GuiAppEntry(
+                    name = raw.removePrefix("exec:").substringAfterLast('/'),
+                    exec = raw.removePrefix("exec:"),
+                    execTemplate = raw.removePrefix("exec:"),
+                    fileArgMode = fileArgModeOf(raw.removePrefix("exec:")),
+                )
+            } else null
+    }
+
+    private suspend fun resolveAppForTarget(context: Context, target: String): GuiAppEntry? {
+        if (!target.startsWith("gui:")) return null
+        val kind = active?.backend ?: backendOf(context)
+        // 缓存里没有不代表程序已被卸载：可能是进程重启后缓存为空，或缓存在
+        // 程序安装前就读过。这里强制重读一次，避免默认项被误报「找不到」。
+        return listApps(context, kind, refresh = true).firstOrNull { targetFor(it) == target }
+    }
+
+    // ==================== 8.1.0：收藏 / 最近使用 ====================
+
+    private fun appListKey(base: String, kind: GuiBackendKind) =
+        "$base.${kind.name.lowercase(Locale.ROOT)}"
+
+    private fun readAppKeys(context: Context, base: String, kind: GuiBackendKind): List<String> =
+        context.getSharedPreferences(PREF_GUI, Context.MODE_PRIVATE)
+            .getString(appListKey(base, kind), "")
+            .orEmpty()
+            .split(APP_LIST_SEPARATOR)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+    private fun writeAppKeys(
+        context: Context,
+        base: String,
+        kind: GuiBackendKind,
+        keys: List<String>,
+    ) {
+        context.getSharedPreferences(PREF_GUI, Context.MODE_PRIVATE)
+            .edit()
+            .putString(appListKey(base, kind), keys.joinToString(APP_LIST_SEPARATOR))
+            .apply()
+    }
+
+    fun favoriteAppKeys(context: Context, backend: GuiBackendKind? = null): List<String> =
+        readAppKeys(context, KEY_FAVORITE_APPS, backend ?: backendOf(context))
+
+    /** 切换收藏，返回切换后是否已收藏。 */
+    fun toggleFavoriteApp(
+        context: Context,
+        backend: GuiBackendKind? = null,
+        key: String,
+    ): Boolean {
+        val kind = backend ?: backendOf(context)
+        val current = readAppKeys(context, KEY_FAVORITE_APPS, kind).toMutableList()
+        val nowFavorite = if (key in current) {
+            current.remove(key)
+            false
+        } else {
+            current.add(key)
+            true
+        }
+        writeAppKeys(context, KEY_FAVORITE_APPS, kind, current)
+        return nowFavorite
+    }
+
+    fun recentAppKeys(context: Context, backend: GuiBackendKind? = null): List<String> =
+        readAppKeys(context, KEY_RECENT_APPS, backend ?: backendOf(context))
+
+    fun markRecentApp(context: Context, backend: GuiBackendKind? = null, key: String) {
+        if (key.isBlank()) return
+        val kind = backend ?: backendOf(context)
+        val current = readAppKeys(context, KEY_RECENT_APPS, kind)
+            .filter { it != key }
+            .toMutableList()
+        current.add(0, key)
+        while (current.size > MAX_RECENT_APPS) current.removeAt(current.lastIndex)
+        writeAppKeys(context, KEY_RECENT_APPS, kind, current)
+    }
+
+    /**
+     * 内置容器里可能放 `.desktop` 的目录。
+     *
+     * 除发行版标准的 `/usr/share/applications`，还看用户目录、`/usr/local` 与 Flatpak /
+     * Snap 导出目录 —— 少扫一个目录就会出现「明明装了却看不到」。
+     */
+    private fun localAppsDirs(context: Context): List<File> {
+        val rootfs = RootfsManager.rootfsDir(
+            context,
+            RootfsManager.getDefaultContainer(context)
+        )
+        // 用户目录排在系统目录前面：同名 `.desktop` 以用户覆盖为准（与 XDG 一致）。
+        val userDirs = mutableListOf(File(rootfs, "root/.local/share/applications"))
+        File(rootfs, "home").listFiles()?.forEach { home ->
+            if (home.isDirectory) userDirs.add(File(home, ".local/share/applications"))
+        }
+        return userDirs + listOf(
+            File(rootfs, "usr/local/share/applications"),
+            File(rootfs, "usr/share/applications"),
+            File(rootfs, "var/lib/flatpak/exports/share/applications"),
+            File(rootfs, "var/lib/snapd/desktop/applications"),
+        )
+    }
+
+    /** 本地程序目录的指纹：目录 mtime + `.desktop` 文件数，用来判断缓存是否过期。 */
+    private fun localAppsFingerprint(context: Context): String =
+        localAppsDirs(context).joinToString(";") { dir ->
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".desktop") }
+            "${dir.absolutePath}:${dir.lastModified()}:${files?.size ?: 0}"
+        }
+
+    private fun listAppsFromRootfs(context: Context): List<GuiAppEntry> {
+        val entries = ArrayList<GuiAppEntry>()
+        for (dir in localAppsDirs(context)) {
+            if (!dir.isDirectory) continue
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".desktop") } ?: continue
+            for (f in files) {
+                parseDesktop(f.absolutePath, runCatching { f.readText() }.getOrDefault(""))
+                    ?.let { entries.add(it) }
+            }
+        }
+        return entries.distinctBy { appIdentity(it) }
+            .sortedBy { it.name.lowercase(Locale.getDefault()) }
+    }
+
+    /**
+     * 同一个 `.desktop` 可能同时出现在用户目录和系统目录；按文件名去重，先扫到的优先
+     * （脚本按 XDG 优先级顺序输出，用户覆盖排在前面）。
+     */
+    private fun appIdentity(app: GuiAppEntry): String =
+        app.desktopFile?.let { File(it).name } ?: "${app.name}|${app.exec}"
 
     /** 实体 Termux 只能通过 supervisor 跑命令，把结果写到共享控制目录再读回来。 */
     private suspend fun captureScript(
@@ -776,7 +1193,8 @@ object GuiSessionManager {
             val deadline = System.currentTimeMillis() + timeoutMs
             while (System.currentTimeMillis() < deadline) {
                 if (hostDone.exists()) break
-                delay(150)
+                // 50ms：脚本本身只跑一个 awk，主要延迟在调度往返，轮询太稀反而白等。
+                delay(50)
             }
             val text = runCatching { hostOut.takeIf { it.exists() }?.readText() }.getOrNull()
             SharedSupervisor.clearBackendRecord(key)
@@ -794,7 +1212,7 @@ object GuiSessionManager {
             val body = if (nl >= 0) chunk.substring(nl + 1) else ""
             parseDesktop(file, body)?.let { entries.add(it) }
         }
-        return entries.distinctBy { "${it.name}|${it.exec}" }.sortedBy { it.name.lowercase(Locale.getDefault()) }
+        return entries.distinctBy { appIdentity(it) }.sortedBy { it.name.lowercase(Locale.getDefault()) }
     }
 
     private fun parseDesktop(file: String, text: String): GuiAppEntry? {
@@ -803,6 +1221,7 @@ object GuiSessionManager {
         var exec: String? = null
         var comment: String? = null
         var type: String? = null
+        var mimeTypes: List<String> = emptyList()
         var noDisplay = false
         var hidden = false
         var terminal = false
@@ -825,6 +1244,9 @@ object GuiSessionManager {
                 k == "Exec" -> exec = v
                 k == "Comment" -> comment = v
                 k == "Type" -> type = v
+                k == "MimeType" -> mimeTypes = v.split(';')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
                 k == "NoDisplay" -> noDisplay = v.equals("true", true)
                 k == "Hidden" -> hidden = v.equals("true", true)
                 k == "Terminal" -> terminal = v.equals("true", true)
@@ -833,7 +1255,8 @@ object GuiSessionManager {
 
         if (type != null && type != "Application") return null
         if (noDisplay || hidden || terminal) return null
-        val cleaned = cleanExec(exec ?: return null)
+        val rawExec = exec ?: return null
+        val cleaned = cleanExec(rawExec)
         if (cleaned.isEmpty()) return null
 
         val displayName = if (Locale.getDefault().language == "zh") {
@@ -841,7 +1264,15 @@ object GuiSessionManager {
         } else {
             name ?: cleaned
         }
-        return GuiAppEntry(displayName, cleaned, comment, file)
+        return GuiAppEntry(
+            name = displayName,
+            exec = cleaned,
+            comment = comment,
+            desktopFile = file,
+            execTemplate = rawExec,
+            mimeTypes = mimeTypes,
+            fileArgMode = fileArgModeOf(rawExec),
+        )
     }
 
     /** 去掉 .desktop 的字段码（%f %U 等），保留 %%。 */
@@ -851,6 +1282,17 @@ object GuiSessionManager {
         s = s.replace(Regex("%[fFuUdDnNickvm]"), " ")
         s = s.replace(marker, "%")
         return s.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /** Exec 里是否声明了可接收文件的字段码。 */
+    private fun fileArgModeOf(exec: String): GuiFileArgMode {
+        // `%%` 是字面量 %，先换成占位符剔除，避免 `%%f` 被误判成文件参数。
+        val s = exec.replace("%%", "\u0000")
+        return when {
+            Regex("%[fF]").containsMatchIn(s) -> GuiFileArgMode.PATH
+            Regex("%[uU]").containsMatchIn(s) -> GuiFileArgMode.URI
+            else -> GuiFileArgMode.NONE
+        }
     }
 
     // ==================== 中文/非 ASCII 输入 ====================
@@ -1120,6 +1562,24 @@ object GuiSessionManager {
             .apply()
         // 能选到完整桌面就说明它已经装好了；顺手记下来，切回 Openbox 后安装按钮也不会重现。
         if (profile.isFullDesktop) markDesktopInstalled(context, backend, profile)
+    }
+
+    /** 启动器记住的分辨率；没保存过返回 null，调用方按设备尺寸自选默认档。 */
+    fun savedResolution(context: Context): Pair<Int, Int>? {
+        val raw = context.getSharedPreferences(PREF_GUI, Context.MODE_PRIVATE)
+            .getString(KEY_RESOLUTION, null) ?: return null
+        val parts = raw.split('x')
+        val width = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val height = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        return if (width > 0 && height > 0) width to height else null
+    }
+
+    fun saveResolution(context: Context, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        context.getSharedPreferences(PREF_GUI, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_RESOLUTION, "${width}x$height")
+            .apply()
     }
 
     /** 该后端已安装的完整桌面；Openbox 是内置的，不算在这里。 */

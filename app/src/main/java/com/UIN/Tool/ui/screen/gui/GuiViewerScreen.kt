@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
@@ -75,9 +79,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +94,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -113,8 +120,11 @@ import com.UIN.Tool.ui.components.unified.UnifiedTitleText
 import com.UIN.Tool.ui.components.unified.UnifiedIconButton
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.Str
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 远端画面 + 输入。
@@ -186,7 +196,8 @@ fun GuiViewerScreen(
     val focusRequester = remember { FocusRequester() }
 
     val density = LocalDensity.current
-    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val imeVisible = imeBottomPx > 0
     // 覆盖层统一走主题 surface，不再用写死的深灰；深浅主题下都和主界面同一套配色。
     val panelColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
     val panelContent = MaterialTheme.colorScheme.onSurface
@@ -203,6 +214,109 @@ fun GuiViewerScreen(
         o.x.coerceIn(0, (screenWidthPx - handleSizePx).toInt().coerceAtLeast(0)),
         o.y.coerceIn(0, (screenHeightPx - handleSizePx).toInt().coerceAtLeast(0))
     )
+
+    // 工具栏是一个可拖动面板：位置按「相对屏幕中心」的像素偏移保存，
+    // 允许拖到与屏幕边缘齐平；默认贴顶部（竖屏）/ 左侧（横屏）。
+    val portrait = screenWidthPx <= screenHeightPx
+    var gridOffset by remember { mutableStateOf(Offset.Zero) }
+    var gridSize by remember { mutableStateOf(IntSize.Zero) }
+    var gridDock by remember {
+        mutableStateOf(if (portrait) ToolbarDock.TOP else ToolbarDock.LEFT)
+    }
+    // 拖动过程中累计的手指位移：松手时只用于判断往哪个方向拖（斜着拖到角落时二选一），
+    // 真正是否吸边看面板有没有贴到屏幕边缘。
+    var gridDragX by remember { mutableStateOf(0f) }
+    var gridDragY by remember { mutableStateOf(0f) }
+
+    // 贴底时给输入法和底部特殊按键条让位，否则键盘一弹工具栏就被盖住。
+    val bottomKeysInsetPx = with(density) { 80.dp.toPx() }
+    fun bottomInsetPx(): Float =
+        (if (imeBottomPx > 0) imeBottomPx.toFloat() else 0f) +
+            (if (bottomKeysOn) bottomKeysInsetPx else 0f)
+
+    // 面板能移动的最大偏移；不额外留边距，这样「贴紧」就是真正贴到屏幕边缘。
+    fun edgeOffsets(): Pair<Float, Float> {
+        if (gridSize.width <= 0 || gridSize.height <= 0) return 0f to 0f
+        val maxX = ((screenWidthPx - gridSize.width) / 2f).coerceAtLeast(0f)
+        val maxY = ((screenHeightPx - gridSize.height) / 2f).coerceAtLeast(0f)
+        return maxX to maxY
+    }
+
+    fun clampGridOffset(o: Offset): Offset {
+        val (maxX, maxY) = edgeOffsets()
+        return Offset(
+            o.x.coerceIn(-maxX, maxX),
+            o.y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    // 松手时只有面板真的贴到屏幕边缘才吸边（8.txt 第 1 点）；停在中间就是网格。
+    // 排列方式由接触到的边决定：上/下横向，左/右纵向。斜着拖到角落时，
+    // 用拖动的主方向二选一，避免一次碰到两条边时来回跳。
+    fun resolveGridDockByEdge(dx: Float, dy: Float): ToolbarDock {
+        if (gridSize.width <= 0 || gridSize.height <= 0) return ToolbarDock.GRID
+        val (maxX, maxY) = edgeOffsets()
+        val tol = with(density) { 1.dp.toPx() }
+        // 面板在某个方向上几乎没有活动空间时（例如满宽横向长条只剩几 dp），
+        // 不能算「贴到」那一侧的边，否则往下拖时稍微偏一点就误判成纵向。
+        val minTravel = with(density) { 16.dp.toPx() }
+        val bottom = (maxY - bottomInsetPx()).coerceAtLeast(0f)
+        val atTop = maxY >= minTravel && gridOffset.y <= -maxY + tol
+        val atBottom = maxY >= minTravel && gridOffset.y >= bottom - tol
+        val atLeft = maxX >= minTravel && gridOffset.x <= -maxX + tol
+        val atRight = maxX >= minTravel && gridOffset.x >= maxX - tol
+
+        // 还贴着当前吸的那条边就保持原排列：横向长条左右小幅滑动、
+        // 纵向长条上下滑动时，不会因为顺手蹭到相邻的边就突然换方向。
+        val stillDocked = when (gridDock) {
+            ToolbarDock.TOP -> atTop
+            ToolbarDock.BOTTOM -> atBottom
+            ToolbarDock.LEFT -> atLeft
+            ToolbarDock.RIGHT -> atRight
+            else -> false
+        }
+        if (stillDocked) return gridDock
+
+        val sideEdge = when {
+            atLeft && !atRight -> ToolbarDock.LEFT
+            atRight && !atLeft -> ToolbarDock.RIGHT
+            else -> null
+        }
+        val flatEdge = when {
+            atTop && !atBottom -> ToolbarDock.TOP
+            atBottom && !atTop -> ToolbarDock.BOTTOM
+            else -> null
+        }
+        return when {
+            sideEdge != null && flatEdge == null -> sideEdge
+            flatEdge != null && sideEdge == null -> flatEdge
+            sideEdge != null && flatEdge != null ->
+                if (abs(dx) > abs(dy)) sideEdge else flatEdge
+            else -> ToolbarDock.GRID
+        }
+    }
+
+    // 切换排列、尺寸或输入法/按键条状态变化后，把面板贴到对应边缘；
+    // 网格状态只做范围夹紧。
+    LaunchedEffect(
+        gridDock, gridSize, screenWidthPx, screenHeightPx,
+        imeBottomPx, bottomKeysOn
+    ) {
+        if (gridSize.width <= 0 || gridSize.height <= 0) return@LaunchedEffect
+        val (maxX, maxY) = edgeOffsets()
+        val bottom = (maxY - bottomInsetPx()).coerceIn(-maxY, maxY)
+        gridOffset = when (gridDock) {
+            // 吸到边上时沿边居中：横向长条居中显示，纵向长条上下居中。
+            ToolbarDock.TOP -> Offset(0f, -maxY)
+            ToolbarDock.BOTTOM -> Offset(0f, bottom)
+            ToolbarDock.LEFT -> Offset(-maxX, 0f)
+            ToolbarDock.RIGHT -> Offset(maxX, 0f)
+            else -> Offset(
+                gridOffset.x.coerceIn(-maxX, maxX),
+                gridOffset.y.coerceIn(-maxY, maxY)
+            )
+        }
+    }
 
     fun setKeyboard(show: Boolean) {
         keyboardOn = show
@@ -271,7 +385,10 @@ fun GuiViewerScreen(
             return@LaunchedEffect
         }
         appQuery = ""
-        GuiSessionManager.cachedApps(context, session.backend)?.let { desktopApps = it }
+        val cached = withContext(Dispatchers.IO) {
+            GuiSessionManager.cachedApps(context, session.backend)
+        }
+        cached?.let { desktopApps = it }
         if (desktopApps.isEmpty()) {
             loadingApps = true
             desktopApps = GuiSessionManager.listApps(context, session.backend)
@@ -560,164 +677,306 @@ fun GuiViewerScreen(
         }
 
         if (toolbar) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .background(panelColor)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        session.title,
-                        color = panelContent,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    // 触屏 / 触摸板：带文字的显式分段入口，比图标好发现。
-                    UnifiedKeyChip(
-                        label = Str.get(R.string.gui_input_touch),
-                        selected = !trackpad,
-                        onClick = { trackpad = false }
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    UnifiedKeyChip(
-                        label = Str.get(R.string.gui_input_trackpad),
-                        selected = trackpad,
-                        onClick = {
-                            trackpad = true
-                            if (!trackpadHintShown) {
-                                trackpadHintShown = true
-                                AppToast.showLong(context, Str.get(R.string.gui_trackpad_hint))
-                            }
+            // 工具栏就是一个可拖动面板（7.txt 第 1 条 / 8.txt）：
+            // 默认贴住屏幕边——竖屏贴顶部横向，横屏贴左侧纵向；
+            // 拖到上/下边吸成横向长条，拖到左/右边吸成纵向长条，
+            // 停在屏幕中间就是浮动网格。只有真的贴到边缘才会吸边。
+            val toolbarActions: @Composable () -> Unit = {
+                UnifiedIconButton(
+                    icon = Icons.Default.Remove,
+                    onClick = { toolbar = false },
+                    contentDescription = Str.get(R.string.gui_minimize_toolbar),
+                    tint = panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.Close,
+                    onClick = onExit,
+                    contentDescription = Str.get(R.string.gui_close),
+                    tint = panelContent
+                )
+                // 关闭只退出页面，会话留在后台；这里才是真正结束会话
+                UnifiedIconButton(
+                    icon = Icons.Default.PowerSettingsNew,
+                    onClick = { confirmStop = true },
+                    contentDescription = Str.get(R.string.gui_stop_session),
+                    tint = panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.Keyboard,
+                    onClick = {
+                        // c.txt 第 5 条：点键盘直接弹出系统输入法，同时展开底部
+                        // 特殊按键条（方向键 / 修饰键仍可用）。再点一次收起输入法，
+                        // 按键条保留，方便继续点方向键。
+                        val show = !keyboardOn
+                        setKeyboard(show)
+                        if (show) bottomKeysOn = true
+                    },
+                    contentDescription = Str.get(R.string.gui_keyboard),
+                    tint = if (keyboardOn) MaterialTheme.colorScheme.primary else panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.ScreenRotation,
+                    onClick = { toggleLandscape() },
+                    contentDescription = Str.get(R.string.gui_landscape),
+                    tint = if (landscapeLock) MaterialTheme.colorScheme.primary else panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.TouchApp,
+                    onClick = { rightClick = !rightClick },
+                    contentDescription = Str.get(R.string.gui_right_click),
+                    tint = if (rightClick) MaterialTheme.colorScheme.primary else panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.Apps,
+                    onClick = { showApps = true },
+                    contentDescription = Str.get(R.string.gui_open_program),
+                    tint = panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.ContentPaste,
+                    onClick = {
+                        val text = clipboard.getText()?.text.orEmpty()
+                        pasteCtrlV(text)
+                    },
+                    onLongClick = {
+                        // 终端里 Ctrl+V 不生效时，用「键入方式」粘贴
+                        val text = clipboard.getText()?.text.orEmpty()
+                        if (text.isNotEmpty()) {
+                            sendText(text)
+                            AppToast.show(context, Str.get(R.string.gui_clipboard_sent))
                         }
+                    },
+                    contentDescription = Str.get(R.string.gui_paste),
+                    tint = panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.FitScreen,
+                    onClick = { viewport.resetToFit() },
+                    contentDescription = Str.get(R.string.gui_zoom_fit),
+                    tint = panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.CropFree,
+                    onClick = {
+                        // 1:1 显示远端像素：不做缩放插值，字最清楚，可再用单指/双指平移。
+                        viewport.actualSize()
+                    },
+                    contentDescription = Str.get(R.string.gui_zoom_actual),
+                    tint = panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.ZoomIn,
+                    onClick = { viewport.zoomBy(1.25f) },
+                    contentDescription = Str.get(R.string.gui_zoom_in),
+                    tint = panelContent
+                )
+                UnifiedIconButton(
+                    icon = Icons.Default.ZoomOut,
+                    onClick = { viewport.zoomBy(0.8f) },
+                    contentDescription = Str.get(R.string.gui_zoom_out),
+                    tint = panelContent
+                )
+                Text(
+                    "${viewport.zoomPercent}%",
+                    color = panelContent,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+            // 工具栏的移动把手：拖它可以把整个面板挪开；松手时面板贴到屏幕边缘
+            // 才吸边并切换排列，停在中间就是网格。
+            val gridDragHandle: @Composable () -> Unit = {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .pointerInput(
+                            screenWidthPx, screenHeightPx, imeBottomPx, bottomKeysOn
+                        ) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    gridDragX = 0f
+                                    gridDragY = 0f
+                                },
+                                onDragEnd = {
+                                    gridDock = resolveGridDockByEdge(gridDragX, gridDragY)
+                                    gridDragX = 0f
+                                    gridDragY = 0f
+                                },
+                                onDrag = { change, drag ->
+                                    change.consume()
+                                    gridDragX += drag.x
+                                    gridDragY += drag.y
+                                    gridOffset = clampGridOffset(gridOffset + drag)
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DragHandle,
+                        contentDescription = Str.get(R.string.gui_move_toolbar),
+                        tint = panelContent
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    UnifiedIconButton(
-                        icon = Icons.Default.Remove,
-                        onClick = {
-                            toolbar = false
-                        },
-                        contentDescription = Str.get(R.string.gui_minimize_toolbar),
-                        tint = panelContent
-                    )
-                    UnifiedIconButton(
-                        icon = Icons.Default.Close,
-                        onClick = onExit,
-                        contentDescription = Str.get(R.string.gui_close),
-                        tint = panelContent
-                    )
-                    // 关闭只退出页面，会话留在后台；这里才是真正结束会话
-                    UnifiedIconButton(
-                        icon = Icons.Default.PowerSettingsNew,
-                        onClick = { confirmStop = true },
-                        contentDescription = Str.get(R.string.gui_stop_session),
-                        tint = panelContent
-                    )
-                    UnifiedIconButton(
-                        icon = Icons.Default.Keyboard,
-                        onClick = {
-                            // c.txt 第 5 条：点键盘直接弹出系统输入法，同时展开底部
-                            // 特殊按键条（方向键 / 修饰键仍可用）。再点一次收起输入法，
-                            // 按键条保留，方便继续点方向键。
-                            val show = !keyboardOn
-                            setKeyboard(show)
-                            if (show) bottomKeysOn = true
-                        },
-                        contentDescription = Str.get(R.string.gui_keyboard),
-                        tint = if (keyboardOn) MaterialTheme.colorScheme.primary else panelContent
-                    )
-                    UnifiedIconButton(
-                        icon = Icons.Default.ScreenRotation,
-                        onClick = { toggleLandscape() },
-                        contentDescription = Str.get(R.string.gui_landscape),
-                        tint = if (landscapeLock) MaterialTheme.colorScheme.primary else panelContent
-                    )
-                    UnifiedIconButton(
-                        icon = Icons.Default.TouchApp,
-                        onClick = {
-                            rightClick = !rightClick
-                        },
-                        contentDescription = Str.get(R.string.gui_right_click),
-                        tint = if (rightClick) MaterialTheme.colorScheme.primary else panelContent
-                    )
-                    UnifiedIconButton(
-                        icon = Icons.Default.Apps,
-                        onClick = {
-                            showApps = true
-                        },
-                        contentDescription = Str.get(R.string.gui_open_program),
-                        tint = panelContent
-                    )
-                    UnifiedIconButton(
-                        icon = Icons.Default.ContentPaste,
-                        onClick = {
-                            val text = clipboard.getText()?.text.orEmpty()
-                            pasteCtrlV(text)
-                        },
-                        onLongClick = {
-                            // 终端里 Ctrl+V 不生效时，用「键入方式」粘贴
-                            val text = clipboard.getText()?.text.orEmpty()
-                            if (text.isNotEmpty()) {
-                                sendText(text)
-                                AppToast.show(context, Str.get(R.string.gui_clipboard_sent))
+            }
+            // 纵向栏只保留把手、输入方式档位和图标：标题在窄栏里显示不了几个字，
+            // 反而把面板撑宽。横向 / 网格布局仍显示标题。
+            val toolbarHeader: @Composable (Boolean) -> Unit = { vertical ->
+                if (vertical) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        gridDragHandle()
+                        FlowRow(
+                            modifier = Modifier.padding(top = 6.dp),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            // 两个档位在窄栏里会折成上下两行，行间距也拉开，
+                            // 不管横向还是纵向排列都不会贴在一起。
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            UnifiedKeyChip(
+                                label = Str.get(R.string.gui_input_touch),
+                                selected = !trackpad,
+                                contentPadding = PaddingValues(
+                                    horizontal = 6.dp,
+                                    vertical = 4.dp
+                                ),
+                                onClick = { trackpad = false }
+                            )
+                            UnifiedKeyChip(
+                                label = Str.get(R.string.gui_input_trackpad),
+                                selected = trackpad,
+                                contentPadding = PaddingValues(
+                                    horizontal = 6.dp,
+                                    vertical = 4.dp
+                                ),
+                                onClick = {
+                                    trackpad = true
+                                    if (!trackpadHintShown) {
+                                        trackpadHintShown = true
+                                        AppToast.showLong(
+                                            context,
+                                            Str.get(R.string.gui_trackpad_hint)
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        gridDragHandle()
+                        Text(
+                            session.title,
+                            color = panelContent,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        // 触屏 / 触摸板：带文字的显式分段入口，比图标好发现。
+                        UnifiedKeyChip(
+                            label = Str.get(R.string.gui_input_touch),
+                            selected = !trackpad,
+                            onClick = { trackpad = false }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        UnifiedKeyChip(
+                            label = Str.get(R.string.gui_input_trackpad),
+                            selected = trackpad,
+                            onClick = {
+                                trackpad = true
+                                if (!trackpadHintShown) {
+                                    trackpadHintShown = true
+                                    AppToast.showLong(context, Str.get(R.string.gui_trackpad_hint))
+                                }
                             }
-                        },
-                        contentDescription = Str.get(R.string.gui_paste),
-                        tint = panelContent
+                        )
+                    }
+                }
+            }
+
+            val horizontal = gridDock == ToolbarDock.TOP ||
+                gridDock == ToolbarDock.BOTTOM
+            val vertical = gridDock == ToolbarDock.LEFT ||
+                gridDock == ToolbarDock.RIGHT
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    // 位置由把手拖动；松手时贴到屏幕边缘就吸边，停在中间就是网格。
+                    .offset {
+                        IntOffset(
+                            gridOffset.x.roundToInt(),
+                            gridOffset.y.roundToInt()
+                        )
+                    }
+                    .then(
+                        when {
+                            horizontal -> Modifier
+                                // 先限制最大宽度再按比例填充，宽屏上才不会被
+                                // 0.96 倍屏宽拉成一条特别长的横条。
+                                .widthIn(max = 640.dp)
+                                .fillMaxWidth(0.96f)
+                                .heightIn(
+                                    max = (configuration.screenHeightDp * 0.6f).dp
+                                )
+                            vertical -> Modifier
+                                .widthIn(max = 96.dp)
+                                .heightIn(
+                                    max = (configuration.screenHeightDp * 0.86f).dp
+                                )
+                            else -> Modifier
+                                // 网格固定为同一宽度，横竖屏都排成一样的列数，
+                                // 不会在横屏被拉成一条长条；留下的左右行程
+                                // 也刚好够把面板拖到屏幕边缘。
+                                .widthIn(max = 272.dp)
+                                .heightIn(
+                                    max = (configuration.screenHeightDp * 0.78f).dp
+                                )
+                        }
                     )
-                    UnifiedIconButton(
-                        icon = Icons.Default.FitScreen,
-                        onClick = {
-                            viewport.resetToFit()
-                        },
-                        contentDescription = Str.get(R.string.gui_zoom_fit),
-                        tint = panelContent
+                    .onSizeChanged { gridSize = it }
+                    .background(
+                        panelColor.copy(alpha = 0.96f),
+                        RoundedCornerShape(18.dp)
                     )
-                    UnifiedIconButton(
-                        icon = Icons.Default.CropFree,
-                        onClick = {
-                            // 1:1 显示远端像素：不做缩放插值，字最清楚，可再用单指/双指平移。
-                            viewport.actualSize()
-                        },
-                        contentDescription = Str.get(R.string.gui_zoom_actual),
-                        tint = panelContent
-                    )
-                    UnifiedIconButton(
-                        icon = Icons.Default.ZoomIn,
-                        onClick = {
-                            viewport.zoomBy(1.25f)
-                        },
-                        contentDescription = Str.get(R.string.gui_zoom_in),
-                        tint = panelContent
-                    )
-                    UnifiedIconButton(
-                        icon = Icons.Default.ZoomOut,
-                        onClick = {
-                            viewport.zoomBy(0.8f)
-                        },
-                        contentDescription = Str.get(R.string.gui_zoom_out),
-                        tint = panelContent
-                    )
-                    Text(
-                        "${viewport.zoomPercent}%",
-                        color = panelContent,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    )
+                    // 纵向时内边距收窄到 4dp，面板宽度由内容（文字档位）决定，
+                    // 不再固定 96dp 撑出一圈空白。
+                    .padding(if (vertical) 4.dp else 10.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = if (vertical) {
+                    Alignment.CenterHorizontally
+                } else {
+                    Alignment.Start
+                }
+            ) {
+                toolbarHeader(vertical)
+                when {
+                    horizontal -> Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        toolbarActions()
+                    }
+                    vertical -> toolbarActions()
+                    else -> FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        toolbarActions()
+                    }
                 }
             }
         }
@@ -930,6 +1189,9 @@ fun GuiViewerScreen(
                                             .fillMaxWidth()
                                             .padding(vertical = 4.dp),
                                         onClick = {
+                                            GuiSessionManager.markRecentApp(
+                                                context, session.backend, app.key
+                                            )
                                             val ok = GuiSessionManager.launchInSession(
                                                 context,
                                                 app.exec,
@@ -1046,6 +1308,9 @@ private fun StatusCard(
         }
     }
 }
+
+/** 展开后的工具栏停靠方向：靠边时排成横向/纵向长条，停在屏幕中间时用网格。 */
+private enum class ToolbarDock { TOP, BOTTOM, LEFT, RIGHT, GRID }
 
 private fun Context.findActivity(): Activity? {
     var current: Context = this

@@ -89,6 +89,11 @@ class GuiSessionService : Service() {
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(
+                android.R.drawable.ic_menu_view,
+                Str.get(R.string.gui_notification_open),
+                openGuiIntent()
+            )
+            .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 Str.get(R.string.gui_notification_stop),
                 stopIntent

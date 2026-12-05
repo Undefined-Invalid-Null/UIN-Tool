@@ -1,7 +1,7 @@
 # UIN Tool
 
-![Version](https://img.shields.io/badge/version-8.0.0-blue)
-![Build](https://img.shields.io/badge/build-29-green)
+![Version](https://img.shields.io/badge/version-8.1.0-blue)
+![Build](https://img.shields.io/badge/build-30-green)
 ![Android](https://img.shields.io/badge/Android-6.0%2B-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-orange)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-purple)
@@ -23,7 +23,7 @@ UIN Tool is an Android plugin framework application rebuilt with Kotlin + Jetpac
 - **Graphical**: Built-in X11 desktop and single-app sessions, rendered by an in-app RFB viewer
 - **Persistent**: Plugin data independently stored, user data automatically preserved on updates
 - **Full file management**: dual-pane browsing, in-place archive extract and pack, image viewer, APK info, bookmarks and history, recursive search, deep links, side-by-side compare, type-coloured file icons
-- **Unified Open With**: one default opener per suffix; four candidate categories — built-in / plugins / suggested / all — with the plugins category using the top search box
+- **Unified Open With**: one default opener per suffix; five candidate categories — built-in / plugins / Linux apps / suggested / all — with the plugins and Linux apps categories using the top search box
 
 ---
 
@@ -63,7 +63,7 @@ UIN Tool supports two backend modes:
 
 ---
 
-## Graphical Desktop (v8.0.0)
+## Graphical Desktop (v8.1.0)
 
 The container can run a real X11 desktop, shown inside the app by an in-app RFB viewer.
 
@@ -77,6 +77,9 @@ The container can run a real X11 desktop, shown inside the app by an in-app RFB 
 | **Input** | Touch and trackpad modes: one-finger move and scroll, two-finger scroll, pinch zoom, long-press right click, pointer acceleration; the bottom key bar has Esc/Tab/Ctrl/Alt/Shift/Super/arrows/F1–F12 with long-press locking |
 | **CJK input** | Non-ASCII text is injected with `xdotool`, so Chinese input works on Xvfb |
 | **Lifecycle** | One session at a time; leaving the page keeps it running in the background with a notification, and stopping is explicit |
+| **Launcher 2.0** | All / Favorites / Recent filters with star toggles; favorites and recents stored per backend; replacing a preparing session asks first; the notification has an Open action; resolution presets are trimmed to common sizes and accept a custom size |
+| **Viewer** | Fit / 1:1 / zoom, with free panning at the fit scale; the toolbar docks to the screen edge by default (top horizontal in portrait, left vertical in landscape); drag the handle left of its title to move it, and it only snaps and switches between horizontal and vertical when it touches an edge, staying a grid in the middle; the vertical strip shrinks to its content |
+| **Open files with** | The Open With dialog adds a Linux apps section filtered by `.desktop` MimeType and `%f/%F/%u/%U`; plugins and Linux apps can be made the suffix default by long press |
 | **Plugin API** | `callHost('x11', ...)` with `open` / `attach` / `stop` / `list` / `install`, plus `exited` / `failed` / `stopped` events |
 | **Rootfs** | merged-usr layout, still xz compressed (24.1 MiB), extracted on first use |
 
@@ -94,7 +97,7 @@ The Files entry in the bottom bar is a built-in file manager: two panes browse i
 | **Selection and actions** | Long-press to enter selection mode; copy / move / rename / compress / extract / share / hide / add bookmark / properties / delete |
 | **Archives** | Browse zip / 7z / tar and gzip, bzip2, xz, zstd outer layers in place; writable archives support write-back and read-only ones are marked; zip AES-256 passwords and split volumes supported |
 | **Search** | Recursive search, regex, content matching, size filters; results expand to a full page with "Search in results" |
-| **Open With** | Four categories — built-in / plugins / suggested / all; built-in capabilities are a collapsible grid; one default opener per suffix; the plugins category uses the top search box and can hand a local file straight to a plugin |
+| **Open With** | Five categories — built-in / plugins / Linux apps / suggested / all; built-in capabilities are a collapsible grid; one default opener per suffix; the plugins and Linux apps categories use the top search box and can hand a local file straight to a plugin or graphical app |
 | **Viewers** | Image viewer (zoom, paging, GIF), APK info page (permissions, signature, install, share) |
 | **Compare** | Select two files or two folders to see differences side by side |
 | **Navigation** | Bookmarks and history, frequent-locations sidebar, `uin://files` deep links |
@@ -105,13 +108,13 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 ## Version Information
 
-### Current Version: v8.0.0 (Build 29)
+### Current Version: v8.1.0 (Build 30)
 
 | Item | Info |
 |------|------|
-| Version Name | 8.0.0 |
-| Version Code | 29 |
-| Update Date | December 4, 2026 |
+| Version Name | 8.1.0 |
+| Version Code | 30 |
+| Update Date | December 5, 2026 |
 | Minimum Android | 6.0 (API 23) |
 | Target Android | 9 (API 28) |
 | Compile SDK | 37 |
@@ -121,6 +124,7 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 | Version | Build | Date | Highlights |
 |---------|-------|------|------------|
+| v8.1.0 | 30 | 2026-12-05 | Graphical Desktop 2.0 (favorites / recents, session replacement confirmation, notification Open); Open With adds Linux apps, and plugins/graphical apps can be made default by long press |
 | v8.0.0 | 29 | 2026-12-04 | Built-in graphical desktop: Xvfb + x11vnc server with an in-app Kotlin RFB viewer, desktop and single-app sessions on three backends, new plugin x11 bridge; merged-usr rootfs (24.1 MiB, was 42.1 MiB) and a smaller APK |
 | v7.1.0 | 28 | 2026-11-27 | Plugin security focus (TPK JAR v1 signing, trust store, integrity checks and a private mirror; declarative permissions removed), native plugins unified on host UinViews controls; file picker rewritten as a single pane with file-manager swipe multi-select; app icon badges and random `data/app` folders in the file page; paused and resumed plugin downloads, unified onboarding and dialog interactions |
 | v7.0.0 | 27 | 2026-11-19 | Dual-pane file manager (in-place archive browse and write, image viewer, APK info, compress/extract, bookmarks/history/search, deep links, side-by-side compare), Open With merged into a single entry; full-text search reworked with nine new syntaxes; plugin permissions moved to a two-level page; per-style configuration isolation; toolchain raised to AGP 9.1.1 / Kotlin 2.4.21 / Gradle 9.3.1 / compileSdk 37 / Compose BOM 2026.09.00 / Coil 3.6.3 |
@@ -209,7 +213,7 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 | File manager | Image viewer | Done | Zoom, paging, GIF |
 | File manager | APK info | Done | Permissions, signature, install, share |
 | File manager | Side-by-side compare | Done | Two files or two folders |
-| File manager | Open With | Done | Built-in / plugins / suggested / all, per-suffix default |
+| File manager | Open With | Done | Built-in / plugins / Linux apps / suggested / all, per-suffix default |
 | File manager | Bookmarks and history | Done | Sheet and sidebar |
 | File manager | Deep links | Done | `uin://files` |
 | UI personalization | Colour configuration | Done | 38+ adjustable colours |
@@ -285,7 +289,7 @@ apt install nodejs
 1. Tap the "Files" tab at the bottom
 2. Browse with the two panes; drag the divider to adjust the ratio
 3. Long-press an item for selection mode, or use the long-press menu for copy / move / compress / open with and more
-4. Long-press a file → "Open with" to choose a built-in capability, a system app, or an installed plugin
+4. Long-press a file → "Open with" to choose a built-in capability, a system app, an installed plugin, or a Linux graphical app
 
 ### Install Plugins
 

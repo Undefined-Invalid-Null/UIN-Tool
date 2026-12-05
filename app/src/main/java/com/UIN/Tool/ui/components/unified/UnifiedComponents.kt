@@ -1080,6 +1080,8 @@ fun UnifiedKeyChip(
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     onLongClick: (() -> Unit)? = null,
+    /** 内容内边距；默认与原样式一致，窄栏里可传更小的值让文字标签放得下。 */
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
     onClick: () -> Unit,
 ) {
     val neu = UIConfig.isNeumorphismEnabled()
@@ -1122,7 +1124,7 @@ fun UnifiedKeyChip(
                 onLongClick = onLongClick
             )
             .defaultMinSize(minHeight = 32.dp)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {

@@ -12,6 +12,7 @@ import androidx.core.view.WindowCompat
 import com.UIN.Tool.gui.GuiBackendKind
 import com.UIN.Tool.gui.GuiLaunchRequest
 import com.UIN.Tool.gui.GuiMode
+import com.UIN.Tool.gui.GuiSessionManager
 import com.UIN.Tool.ui.theme.UINToolTheme
 
 /** GUI 桌面入口：启动器 + VNC 查看器都在这里。 */
@@ -107,13 +108,17 @@ class GuiActivity : AppCompatActivity() {
         val mode = if (intent.getStringExtra(EXTRA_MODE) == "desktop") GuiMode.DESKTOP else null
         val command = intent.getStringExtra(EXTRA_COMMAND).orEmpty()
         if (mode == null && command.isEmpty()) return null
+        // 外部入口没显式指定尺寸时，沿用启动器里记住的分辨率。
+        val saved = GuiSessionManager.savedResolution(this)
         return GuiLaunchRequest(
             mode = mode ?: GuiMode.APP,
             title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
                 .ifEmpty { getString(com.UIN.Tool.R.string.gui_desktop_title) },
             command = command,
-            width = intent.getIntExtra(EXTRA_WIDTH, 0).takeIf { it > 0 } ?: 1920,
-            height = intent.getIntExtra(EXTRA_HEIGHT, 0).takeIf { it > 0 } ?: 1080,
+            width = intent.getIntExtra(EXTRA_WIDTH, 0).takeIf { it > 0 }
+                ?: saved?.first ?: 1920,
+            height = intent.getIntExtra(EXTRA_HEIGHT, 0).takeIf { it > 0 }
+                ?: saved?.second ?: 1080,
             backend = parseBackend(intent),
         )
     }

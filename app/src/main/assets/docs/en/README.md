@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 8.0.0 |
-| Corresponding App Version | v8.0.0 (Build 29) |
-| Last Updated | December 4, 2026 |
+| Document Version | 8.1.0 |
+| Corresponding App Version | v8.1.0 (Build 30) |
+| Last Updated | December 5, 2026 |
 
 > **Signing key change (from 7.0.0)**: this release uses a new signing key. Installing over an older build will be rejected ("App not installed" or a signature mismatch); uninstall the old version first. Uninstalling clears app data, so back it up beforehand.
 
@@ -2650,7 +2650,7 @@ The file manager is a built-in file page opened from the File entry in the sideb
 - **Keystore**: view JKS, PKCS12, and BKS, and convert between formats.
 - **Hex**: page through and edit binary content.
 - **APK**: package name, version, SDK levels, permissions, signing certificate, and verification result. Extract installed packages from the sidebar.
-- **Open with**: long-press and choose Open with to use a built-in viewer, the built-in editor, locate in the file manager, or hand the file to a plugin. Open-with management adjusts candidates and defaults.
+- **Open with**: long-press and choose Open with to use a built-in viewer, the built-in editor, locate in the file manager, hand the file to a plugin, or pass it to a Linux graphical app in the container. Long-press a plugin or Linux app row to make it the suffix default; Open-with management adjusts candidates and defaults.
 
 ### 19.10 Settings
 
@@ -2790,9 +2790,9 @@ Document Information
 
 | Item | Info |
 |------|------|
-| Document Version | 8.0.0 |
-| Corresponding App Version | v8.0.0 (Build 29) |
-| Last Updated | December 4, 2026 |
+| Document Version | 8.1.0 |
+| Corresponding App Version | v8.1.0 (Build 30) |
+| Last Updated | December 5, 2026 |
 
 ---
 

@@ -10,7 +10,9 @@ import android.webkit.MimeTypeMap
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.OpenInNew
@@ -25,8 +27,10 @@ import androidx.core.graphics.drawable.toBitmap
 import com.UIN.Tool.R
 import com.UIN.Tool.constants.AppConstants as Constants
 import com.UIN.Tool.domain.model.PluginInfo
+import com.UIN.Tool.gui.GuiSessionManager
 import com.UIN.Tool.plugin.PluginBackendPaths
 import com.UIN.Tool.plugin.PluginHostActivity
+import com.UIN.Tool.plugin.PluginManager
 import com.UIN.Tool.ui.screen.dev.CodeEditorActivity
 import com.UIN.Tool.ui.screen.docs.DocViewerActivity
 import com.UIN.Tool.utils.AppLog
@@ -79,21 +83,29 @@ const val TARGET_MD = "builtin:markdown"
  */
 const val TARGET_KEYSTORE = "builtin:keystore"
 
+/** 8.1.0：已安装插件，存储串是 `plugin:<pluginId>`。 */
+const val TARGET_PLUGIN_PREFIX = "plugin:"
+
+/** 8.1.0：Linux 图形程序，存储串是 `gui:<desktop 路径>` 或 `gui:exec:<命令>`。 */
+const val TARGET_GUI_PREFIX = "gui:"
+
 // ==================== 数据形状 ====================
 
 /**
- * 「打开方式」网格三档列表的哪一档（弹窗左下角「类型」下拉切换）。
+ * 「打开方式」弹窗左下角「类型」下拉的哪一档。
  *
- * 顺序即下拉里的顺序：先给自家能接的，再给系统推荐的，最后才是全量。
+ * 顺序即下拉里的顺序：先给自家能接的，再给插件与容器里的图形程序，
+ * 最后才是系统推荐与全量。
  */
-enum class OpenWithMode { BUILT_IN, PLUGINS, SUGGESTED, ALL }
+enum class OpenWithMode { BUILT_IN, PLUGINS, GUI, SUGGESTED, ALL }
 
 /** [OpenWithMode] → 下拉项文案。 */
 fun modeLabel(mode: OpenWithMode): String = when (mode) {
     OpenWithMode.BUILT_IN -> Str.get(R.string.files_open_builtin)
-    // s.txt 第 1 条（用户）：插件不再挂在「内置」下方，而是和内置 / 系统建议 / 全部
-    // 并列的独立一档 —— 下拉里四项，各看各的，不互相挤占高度。
+    // s.txt 第 1 条（用户）：插件不再挂在「内置」下方，而是和内置 / Linux 应用 /
+    // 系统建议 / 全部并列的独立一档 —— 下拉里各看各的，不互相挤占高度。
     OpenWithMode.PLUGINS -> Str.get(R.string.files_open_plugins)
+    OpenWithMode.GUI -> Str.get(R.string.files_open_linux_apps)
     OpenWithMode.SUGGESTED -> Str.get(R.string.files_open_suggested)
     OpenWithMode.ALL -> Str.get(R.string.files_open_all)
 }
@@ -107,7 +119,8 @@ sealed interface OpenWithIcon {
 /**
  * 打开方式网格里的一格。
  *
- * [target] 是**存进管理页的那串描述**：`builtin:<id>` 或 `包名/类名`。
+ * [target] 是**存进管理页的那串描述**：`builtin:<id>`、`plugin:<id>`、
+ * `gui:<desktop 路径>` / `gui:exec:<命令>`，或 `包名/类名`。
  * [launch] 是点了以后真正起目标的那一下 —— 管理页只挑不启，会把它整个丢掉。
  */
 class OpenWithItem(
@@ -477,7 +490,8 @@ fun warmOpenWithChoices(context: Context) {
 /**
  * 按存储串起一个打开方式，返回是否真的起动了。
  *
- * 存储串有两种：`builtin:<id>` 与 `包名/类名`。认不出来 / 起失败一律返回 false，
+ * 存储串有四种：`builtin:<id>`、`plugin:<id>`、`gui:...` 与 `包名/类名`。
+ * 认不出来 / 起失败一律返回 false，
  * 让调用方退回原有分流 —— 这串是**跨版本持久化**的，将来内置能力改名、
  * 目标应用被卸载，都不能把打开文件这件事卡死。
  */
@@ -529,6 +543,21 @@ fun launchTarget(context: Context, target: String, file: File): Boolean = try {
             true
         }
 
+        // 8.1.0：插件 / Linux 图形程序也能被长按设为默认。
+        target.startsWith(TARGET_PLUGIN_PREFIX) -> {
+            val pluginId = target.removePrefix(TARGET_PLUGIN_PREFIX)
+            val plugin = PluginManager.getInstance(context).getPluginInfo(pluginId)
+            if (plugin == null) {
+                false
+            } else {
+                openFileWithPlugin(context, plugin, file)
+            }
+        }
+
+        target.startsWith(TARGET_GUI_PREFIX) -> {
+            GuiSessionManager.launchFileWithTarget(context, target, file)
+        }
+
         '/' in target -> {
             val uri = FileProvider.getUriForFile(
                 context, "${context.packageName}.fileprovider", file
@@ -561,6 +590,21 @@ fun launchTarget(context: Context, target: String, file: File): Boolean = try {
  * 让管理页把它标成失效比画一个问号更诚实。
  */
 fun openerOf(context: Context, target: String): Pair<String, OpenWithIcon>? {
+    if (target.startsWith(TARGET_PLUGIN_PREFIX)) {
+        val pluginId = target.removePrefix(TARGET_PLUGIN_PREFIX)
+        val plugin = PluginManager.getInstance(context).getPluginInfo(pluginId)
+        return (plugin?.name?.takeIf { it.isNotBlank() } ?: pluginId) to
+            OpenWithIcon.Vector(Icons.Default.Extension)
+    }
+    if (target.startsWith(TARGET_GUI_PREFIX)) {
+        val app = GuiSessionManager.cachedAppForTarget(context, target)
+        val raw = target.removePrefix(TARGET_GUI_PREFIX)
+        val label = app?.name
+            ?: raw.removePrefix("exec:").substringAfterLast('/')
+                .substringBeforeLast(".desktop")
+                .ifBlank { raw }
+        return label to OpenWithIcon.Vector(Icons.Default.Apps)
+    }
     if (target.startsWith("builtin:")) {
         // w.txt 第 4 条（用户）：管理页里「浏览压缩包」这一格原先不出现 ——
         // 候选是按 `sample.$suffix` 且没传 onBrowseArchive 拼的，归档格被跳过，

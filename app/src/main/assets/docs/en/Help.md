@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 8.0.0 |
-| Corresponding App Version | v8.0.0 (Build 29) |
-| Last Updated | December 4, 2026 |
+| Document Version | 8.1.0 |
+| Corresponding App Version | v8.1.0 (Build 30) |
+| Last Updated | December 5, 2026 |
 
 ---
 
@@ -189,7 +189,7 @@ UIN Tool is a lightweight plugin framework that lets you dynamically load and ru
 | Desktop Widgets | List widget (3x3) and 1x1 shortcut |
 | External Content | System share/open-with relay (openWith); the file manager's "Open with" can also hand a local file straight to a plugin |
 | File Manager | Dual-pane browsing, in-place archive browse/extract/compress, recursive search, bookmarks and history, image viewer, APK info, side-by-side compare, type-coloured file icons |
-| Open With | One default opener per suffix; built-in capabilities (collapsible grid) / plugins / system suggestions / all four tiers, with an independent plugin search |
+| Open With | One default opener per suffix; built-in capabilities (collapsible grid) / plugins / Linux apps / system suggestions / all five tiers, with independent plugin and Linux app search |
 | Multi-Instance | Multiple independent plugin instances simultaneously |
 
 ### 1.2 Plugin Type Comparison
@@ -425,13 +425,13 @@ The first launch installs Xvfb, x11vnc, xdotool, xterm, openbox and base fonts t
 | Mode | Description |
 |------|-------------|
 | Desktop | Starts a window manager (openbox by default) and a terminal; you can open more programs from there |
-| Single app | Runs only the selected program; the list comes from `.desktop` files in the container and always includes Debian Terminal (xterm), with search by name or command |
+| Single app | Runs only the selected program; the list comes from `.desktop` files in the container and always includes Debian Terminal (xterm), with search by name or command; filter by All / Favorites / Recent and tap the star on an app to favorite it |
 
-Pick a resolution and backend before starting. Resolutions range from 1024×768 to 2560×1600. The default is picked automatically as the preset closest to the device's physical resolution — on a 1080p phone that is usually 1920×1080, where the landscape height is exactly 1080, so the desktop can be shown 1:1 with the sharpest text. If it looks too small, tap 1:1 in the toolbar and zoom in, or choose a lower preset. DPI scales with the resolution height, so moving to a higher preset keeps windows and text at the same physical size and only makes them sharper. Higher resolutions make x11vnc send more pixels, so on slower devices 2560×1600 may feel less smooth than 1920×1080. Only one session is kept at a time, and starting a new one replaces the old one.
+Pick a resolution and backend before starting. A single-app session starts a placement-only openbox: a normal program window is centered at about 90% of the screen, keeps black margins around it, and can be moved freely by dragging its title bar; double-tap the title bar to maximize or restore it. It no longer sticks to the top-left corner of a mostly black screen, and it does not fill the whole screen so completely that it cannot be moved. Presets keep a few common sizes (1024 x 768, 1280 x 800, 1920 x 1080, 2560 x 1600); tap Custom to enter any width × height for another aspect ratio. **The resolution you pick is remembered** and reused the next time the launcher opens. Until you pick one, the default is the preset closest to the device's physical resolution — on a 1080p phone that is usually 1920×1080, where the landscape height is exactly 1080, so the desktop can be shown 1:1 with the sharpest text. If it looks too small, tap 1:1 in the toolbar and zoom in, or choose a lower preset. DPI scales with the resolution height, so moving to a higher preset keeps windows and text at the same physical size and only makes them sharper. Higher resolutions make x11vnc send more pixels, so on slower devices 2560×1600 may feel less smooth than 1920×1080. Only one session is kept at a time, and starting a new one replaces the old one; tapping another app while a session is preparing asks for confirmation instead of silently killing an in-progress install.
 
 ### 6.4 Viewer Toolbar
 
-The toolbar stays visible and never hides itself. Tap the minus button to collapse it; the small handle at the top-left can be dragged anywhere and tapped to bring the toolbar back.
+The toolbar stays visible and never hides itself. Tap the minus button to collapse it; the small handle can be dragged anywhere and tapped to bring the toolbar back. The expanded toolbar starts docked to the screen edge: a horizontal strip along the top in portrait, a vertical strip along the left in landscape. Drag the handle to the left of its title to move the panel; it only snaps when it actually reaches an edge — the top/bottom edge gives a horizontal strip, the left/right edge a vertical strip — and stays a floating grid in the middle; the grid has a fixed width so it keeps the same columns in portrait and landscape instead of stretching into one long strip. The vertical strip shrinks to its content (roughly 60–75dp), showing only the handle, the input-mode chips and the icons, so neither side is left with a wide blank strip; the Touch/Trackpad chips stack with a gap in the narrow column.
 
 | Button | Action |
 |--------|--------|
@@ -448,9 +448,9 @@ The toolbar stays visible and never hides itself. Tap the minus button to collap
 
 ### 6.5 Gestures and Keyboard
 
-**Touch mode**: a press only syncs the pointer and does not press a button, so a tap is never mistaken for a drag; once movement passes about 1.25× the system threshold the left button is held and dragging begins, and the press happens where the finger landed so dragging title bars and scrollbars starts at the right point; lifting after a tap is a left click, and the button is held for about one frame before release so remote games and custom-drawn windows no longer swallow fast taps. A long press of about 0.5 s gives haptic feedback: lift right away for a right click, or keep moving to drag with the left button held. A two-finger tap sends a right click and a three-finger tap sends a middle click; pinch zooms around the two-finger centre; two fingers scroll vertically and horizontally; three or two fingers pan the view. Zoom versus scroll is decided from cumulative movement since both fingers landed, so a slow pinch is not mistaken for a scroll by one noisy frame. Tapping the black border does not click, but moves the pointer to the nearest edge so auto-hide panels can be revealed.
+**Touch mode**: a press only syncs the pointer and does not press a button, so a tap is never mistaken for a drag; once movement passes about 1.25× the system threshold the left button is held and dragging begins, and the press happens where the finger landed so dragging title bars and scrollbars starts at the right point; lifting after a tap is a left click, and the button is held for about one frame before release so remote games and custom-drawn windows no longer swallow fast taps. A long press of about 0.5 s gives haptic feedback: lift right away for a right click, or keep moving to drag with the left button held. A two-finger tap sends a right click and a three-finger tap sends a middle click; pinch zooms around the two-finger centre; two fingers scroll vertically and horizontally; three or two fingers pan the view. At the fit scale, three fingers shift the whole picture within the surrounding black margin so a program stuck at an edge can be moved somewhere comfortable; zoomed in, a movement margin is still kept so panning does not suddenly lock right after passing the fit scale. Zoom versus scroll is decided from cumulative movement since both fingers landed, so a slow pinch is not mistaken for a scroll by one noisy frame. Tapping the black border does not click, but moves the pointer to the nearest edge so auto-hide panels can be revealed.
 
-**Trackpad mode**: moving a finger moves the pointer — normal speed stays 1:1, very slow movement is damped to about 0.32× so small targets are easy to hit, and fast flicks accelerate up to about 3.2×, with speed smoothed using pointer-event timestamps so batched events no longer make it jump; tap for left click; after a long press of about 0.5 s with haptics, lifting sends a right click and moving starts a left-button drag (window title bars and scrollbars drag 1:1 without acceleration); a second tap within 300 ms that moves without lifting also starts a left-button drag, with double-tap timing measured from the second press; a two-finger tap is a right click and a three-finger tap is a middle click; two fingers scroll vertically and horizontally; three fingers pan the view; pinch zooms; the view auto-pans when the pointer nears the visible edge, recalculated against the current viewport after rotation or split screen. When a two-finger gesture ends with one finger still down, that finger only moves the pointer and never adds a left click; if a gesture is interrupted by rotation or a mode switch the button is released so the remote never stays stuck in a drag.
+**Trackpad mode**: moving a finger moves the pointer — normal speed stays 1:1, very slow movement is damped to about 0.32× so small targets are easy to hit, and fast flicks accelerate up to about 3.2×, with speed smoothed using pointer-event timestamps so batched events no longer make it jump; tap for left click; after a long press of about 0.5 s with haptics, lifting sends a right click and moving starts a left-button drag (window title bars and scrollbars drag 1:1 without acceleration); a second tap within 300 ms that moves without lifting also starts a left-button drag, with double-tap timing measured from the second press; a two-finger tap is a right click and a three-finger tap is a middle click; two fingers scroll vertically and horizontally; three fingers pan the view (at the fit scale they shift the whole picture within the black margin too); pinch zooms; the view auto-pans when the pointer nears the visible edge, recalculated against the current viewport after rotation or split screen. When a two-finger gesture ends with one finger still down, that finger only moves the pointer and never adds a left click; if a gesture is interrupted by rotation or a mode switch the button is released so the remote never stays stuck in a drag.
 
 The bottom key bar contains arrows, Home/End/PgUp/PgDn, Del/Enter/Backspace, Esc/Tab, Ctrl/Alt/Shift/Super and F1–F12. Long-press Ctrl/Alt/Shift to lock them; a short tap applies them to the next key only.
 
@@ -830,7 +830,7 @@ window.UINPluginCallbacks['x11-1'] = function (json) {
 - Optional `backend`: `builtin` (built-in container, otherwise follows the global setting), `termux` (real Termux local environment) or `termux_proot` (a proot-distro container inside Termux). `list` and `install` accept the same field.
 - The two Termux backends require Termux installed and the `com.termux.permission.RUN_COMMAND` permission; `termux_proot` also needs a container created with `proot-distro`.
 - Graphical session output (Xvfb, x11vnc, apt or pkg) is written to the app log and can be checked on the log page. Termux backends additionally keep `/storage/emulated/0/UIN_Tool/.uin/logs/backend_<key>.log`.
-- Leaving the graphical page does not end the session: the first install and the desktop keep running in the background, with a Graphical desktop is running notification. Reopening connects to the same session. To end it, tap the power button in the viewer toolbar or Stop in the notification.
+- Leaving the graphical page does not end the session: the first install and the desktop keep running in the background, with a Graphical desktop is running notification. Tap the notification body or Open to return to the same session. To end it, tap the power button in the viewer toolbar or Stop in the notification.
 
 For end-user instructions (entry points, gestures, toolbar, full desktop install), see [VI. Graphical Desktop](#vi-graphical-desktop-xvfb--vnc).
 
@@ -1659,12 +1659,12 @@ The "File settings" row at the end of the root directory's list; changes take ef
 
 - Default sort and order, directories first and similar options belong to the **current pane** and live in the sort menu above the list
 - Compression format, level, password and split volumes are chosen in the "Compress" dialog; extraction target and overwrite policy are chosen in the "Extract" dialog
-- "Default open-with management" is the same page as "Manage defaults" in the "Open with" dialog (see 20.10)
+- "Default open-with management" is the same page as "Manage" in the "Open with" help dialog (see 20.10)
 - These settings are exported and imported together with the global UI configuration
 
 ### 20.10 Open With
 
-Long-press a file → "Open with" opens the unified dialog. The title sits on the left of the top bar, with search and help on the right; the bottom-left "Type" dropdown switches between **Built-in / Plugins / Suggested / All**, and "Close" is on the right. Each category shows only its own candidates, so they never squeeze each other out of the dialog.
+Long-press a file → "Open with" opens the unified dialog. The title sits on the left of the top bar, with search and help on the right; the bottom-left "Type" dropdown switches between **Built-in / Plugins / Linux apps / Suggested / All**, and "Close" is on the right. Each category shows only its own candidates, so they never squeeze each other out of the dialog.
 
 **Built-in capabilities**
 
@@ -1681,12 +1681,23 @@ Long-press a file → "Open with" opens the unified dialog. The title sits on th
 - In the Plugins category the top search box is the plugin search ("All" keeps a separate search box inside the plugin section), filtering by plugin display name / plugin ID / description / `openWith.label`
 - Tapping a row hands the current file to that plugin: `openData` carries `kind=file`, `uri`, `name`, `mime` and `filePath`; the file is **not** copied into `.incoming/`, and the plugin reads the original
 - With no matching plugin the section explains that; when plugins exist but the search has no hit it shows "No matching plugins"
+- Long-press a plugin row for details and to make that plugin the default opener for the suffix (`plugin:<plugin ID>`)
+
+**Linux apps**
+
+- Reads `.desktop` files from the current backend and keeps only programs whose `Exec` declares `%f/%F/%u/%U` — a program without a file placeholder still asks for a file after launch, so listing it would imply the file was handed over
+- Scanned locations: the user's `~/.local/share/applications`, `/usr/local/share/applications`, the backend's own applications directory, and the Flatpak / Snap export directories; duplicates are collapsed by file name
+- No restart needed after installing an app: the refresh button next to the section title re-reads the list (local containers also invalidate the cache by directory mtime)
+- `MimeType` must match the current file's MIME; an empty list is treated as a general file handler, and wildcards such as `text/*` match by major type
+- Tapping a row fills the real path (`%f/%F`) or `file://` URI (`%u/%U`) into the command: with an existing session it starts in the same X display, otherwise it creates a single-app session and opens the viewer
+- The Linux apps category uses the top search box; in the All category the section keeps its own search box, filtering by name / comment / command
+- Long-press a row for details and to make that graphical app the default opener for the suffix (`gui:<desktop path>` or `gui:exec:<command>`)
 
 **Suggested / All**
 
 - "Suggested" lists only the apps the system considers suitable for that MIME; "All" lists every app that can handle the file
 - The query runs on a background thread so the first opening does not stutter; the search box filters by app name
-- Each suffix can be bound to one default opener, used the next time the file is opened directly. Bind or remove it in the details dialog, or manage everything under "File settings → Default open with" (search by suffix, switch or remove)
+- Each suffix can be bound to one default opener, used the next time the file is opened directly. Bind or remove it in the details dialog, or review and remove bindings under "File settings → Default open with" (built-in and system apps can also be switched there; plugin and Linux app defaults are set by long press)
 
 ### 20.11 Side-by-Side Compare
 
@@ -1828,9 +1839,9 @@ A: From 7.0.0 on the app uses a new signing key, which differs from older builds
 
 | Item | Info |
 |---|---|
-| Document Version | 8.0.0 |
-| Last Updated | December 4, 2026 |
-| Corresponding App Version | v8.0.0 (Build 29) |
+| Document Version | 8.1.0 |
+| Last Updated | December 5, 2026 |
+| Corresponding App Version | v8.1.0 (Build 30) |
 
 ---
 
