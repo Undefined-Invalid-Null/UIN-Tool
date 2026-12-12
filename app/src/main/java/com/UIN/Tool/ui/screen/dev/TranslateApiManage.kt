@@ -1,5 +1,8 @@
 package com.UIN.Tool.ui.screen.dev
 
+import com.UIN.Tool.ui.components.unified.UnifiedTextButton
+import com.UIN.Tool.ui.components.unified.UnifiedSwitch
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,13 +13,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -179,7 +178,7 @@ fun TranslateApiManageDialog(onDismiss: () -> Unit) {
                     refresh++
                 }
                 Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
-                HorizontalDivider()
+                UnifiedDivider()
                 Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
                 ApiSwitchRow(
                     title = Str.get(R.string.editor_translate_google),
@@ -190,7 +189,7 @@ fun TranslateApiManageDialog(onDismiss: () -> Unit) {
                     refresh++
                 }
                 Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
-                HorizontalDivider()
+                UnifiedDivider()
                 Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
                 ApiSwitchRow(
                     title = Str.get(R.string.editor_translate_mymemory),
@@ -214,7 +213,7 @@ fun TranslateApiManageDialog(onDismiss: () -> Unit) {
                     customs.forEachIndexed { i, api ->
                         if (i > 0) {
                             Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
-                            HorizontalDivider()
+                            UnifiedDivider()
                             Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
                         }
                         Row(
@@ -233,7 +232,7 @@ fun TranslateApiManageDialog(onDismiss: () -> Unit) {
                                 )
                             }
                             // 就地连通测试（能否访问取决于用户填的实例地址）
-                            TextButton(onClick = {
+                            UnifiedTextButton(onClick = {
                                 scope.launch {
                                     runCatching {
                                         LibreTranslate.test(api.url, api.apiKey)
@@ -369,7 +368,7 @@ private fun AddCustomApiDialog(onSaved: () -> Unit, onDismiss: () -> Unit) {
                     )
                 }
                 Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
-                TextButton(
+                UnifiedTextButton(
                     enabled = !testing,
                     onClick = {
                         if (validate()) {
@@ -448,6 +447,6 @@ private fun ApiSwitchRow(
                 color = AppColors.textSecondary()
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        UnifiedSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

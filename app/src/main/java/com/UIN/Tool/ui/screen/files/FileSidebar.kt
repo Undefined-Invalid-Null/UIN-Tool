@@ -1,6 +1,8 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/FileSidebar.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedLinearProgressIndicator
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import android.os.Environment
 import android.os.StatFs
 import androidx.compose.foundation.background
@@ -28,9 +30,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -139,7 +139,7 @@ fun FileNavDrawer(
         )
 
         Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        UnifiedDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         Spacer(Modifier.height(6.dp))
 
         // ---- 组二：打开（另开一页的编辑器 / 终端 / 提取安装包）----
@@ -165,7 +165,7 @@ fun FileNavDrawer(
         )
         // ---- 组三：管理（任务、回收站、设置、远程）----
         Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        UnifiedDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         Spacer(Modifier.height(6.dp))
         DrawerGroupHeader(Str.get(R.string.files_drawer_group_manage))
 
@@ -336,8 +336,8 @@ private fun StorageCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(5.dp))
-            LinearProgressIndicator(
-                progress = { frac },
+            UnifiedLinearProgressIndicator(
+                progress = frac,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(3.dp))

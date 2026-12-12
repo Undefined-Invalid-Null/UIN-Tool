@@ -1,5 +1,8 @@
 package com.UIN.Tool.ui.screen.manage
 
+import com.UIN.Tool.ui.components.unified.UnifiedRadioButton
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
@@ -19,10 +22,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -162,13 +161,13 @@ fun UIConfigPreviewScreen(
         Triple("help", "?", "Help")
     )
 
-    ModalNavigationDrawer(
+    UnifiedModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             val surfaceColor = if (AppColors.glassEnabled()) AppColors.glassBackground() else MaterialTheme.colorScheme.background
             val textPrimary = if (UIConfig.shouldUseDarkTheme()) Color(0xFFD0D0D0) else Color(0xFF333333)
             val primaryLight = Color(0xFF1A3A4A)
-            ModalDrawerSheet(
+            UnifiedModalDrawerSheet(
                 modifier = Modifier.width(280.dp),
                 drawerContainerColor = surfaceColor
             ) {
@@ -187,7 +186,7 @@ fun UIConfigPreviewScreen(
                 Spacer(Modifier.height(8.dp))
                 drawerItems.forEachIndexed { index, (key, icon, label) ->
                     if (index == 3 || index == 6) {
-                        HorizontalDivider(
+                        UnifiedDivider(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                             color = if (UIConfig.shouldUseDarkTheme()) Color(0xFF444444) else Color(0xFFE0E0E0)
                         )
@@ -207,9 +206,9 @@ fun UIConfigPreviewScreen(
             }
         }
     ) {
-        Scaffold(
+        UnifiedScaffold(
             topBar = {
-                CenterAlignedTopAppBar(
+                UnifiedCenterAlignedTopAppBar(
                     title = { Text("新拟态预览", fontSize = 18.sp) },
                     navigationIcon = {
                         UnifiedIconButton(
@@ -542,7 +541,7 @@ fun UIConfigPreviewContent(
                     DropdownTrigger("排序 ▾", surfaceColor, textPrimary, isDark, neuIntensity) { expanded1 = true }
                     UnifiedDropdownMenu(expanded = expanded1, onDismissRequest = { expanded1 = false }) {
                         listOf("名称 (A-Z)", "名称 (Z-A)", "修改日期").forEach {
-                            DropdownMenuItem(text = { Text(it) }, onClick = { expanded1 = false })
+                            UnifiedDropdownMenuItem(text = { Text(it) }, onClick = { expanded1 = false })
                         }
                     }
                 }
@@ -552,14 +551,14 @@ fun UIConfigPreviewContent(
                     DropdownTrigger("操作 ▾", surfaceColor, textPrimary, isDark, neuIntensity) { expanded2 = true }
                     UnifiedDropdownMenu(expanded = expanded2, onDismissRequest = { expanded2 = false }) {
                         listOf("备份", "恢复", "清除数据", "全部删除").forEach {
-                            DropdownMenuItem(text = { Text(it) }, onClick = { expanded2 = false })
+                            UnifiedDropdownMenuItem(text = { Text(it) }, onClick = { expanded2 = false })
                         }
                     }
                 }
 
                 Box {
                     var badgeCount by remember { mutableIntStateOf(3) }
-                    BadgedBox(
+                    UnifiedBadgedBox(
                         badge = { Badge { Text("$badgeCount") } }
                     ) {
                         DropdownTrigger("通知", surfaceColor, textPrimary, isDark, neuIntensity) { }
@@ -903,7 +902,7 @@ fun UIConfigPreviewContent(
                 }
             }
             if (showBottomSheet) {
-                ModalBottomSheet(
+                UnifiedModalBottomSheet(
                     onDismissRequest = { showBottomSheet = false },
                     sheetState = sheetState,
                     containerColor = surfaceColor,
@@ -937,7 +936,7 @@ fun UIConfigPreviewContent(
                                 }
                                 Text("›", color = textTertiary, fontSize = 18.sp)
                             }
-                            HorizontalDivider(color = if (isDark) Color(0xFF333333) else Color(0xFFE8E8E8))
+                            UnifiedDivider(color = if (isDark) Color(0xFF333333) else Color(0xFFE8E8E8))
                         }
                         Spacer(Modifier.height(24.dp))
                     }
@@ -1429,7 +1428,7 @@ private fun SectionHeader(title: String, color: Color) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(title, color = color, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
-        HorizontalDivider(color = Color(0xFF1A3A4A), thickness = 2.dp)
+        UnifiedDivider(color = Color(0xFF1A3A4A), thickness = 2.dp)
     }
 }
 
@@ -1830,7 +1829,7 @@ private fun CheckboxRow(text: String, checked: Boolean, onCheckedChange: (Boolea
             }
             .clickable(interactionSource = interactionSource, indication = null) { onCheckedChange(!checked) }
     ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        UnifiedCheckbox(checked = checked, onCheckedChange = onCheckedChange)
         Spacer(Modifier.width(4.dp))
         Text(text, color = if (checked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
     }
@@ -1859,7 +1858,7 @@ private fun RadioButtonRow(text: String, selected: Boolean, onClick: () -> Unit)
             }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        UnifiedRadioButton(selected = selected, onClick = onClick)
         Spacer(Modifier.width(4.dp))
         Text(text, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
     }

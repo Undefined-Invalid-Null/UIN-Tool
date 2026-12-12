@@ -26,7 +26,7 @@ class OnboardingActivity : AppCompatActivity() {
             val uiConfig = com.UIN.Tool.utils.UIConfig.getInstance()
             val dark = uiConfig.shouldUseDarkTheme(uiConfig.isSystemDark())
             window.statusBarColor = uiConfig.getColorForMode("status_bar", dark)
-            window.navigationBarColor = uiConfig.getColorForMode("navigation_bar", dark)
+            window.navigationBarColor = uiConfig.getNavigationBarColorForMode(dark)
         }
 
         setContent {

@@ -964,7 +964,7 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
                 onDismissRequest = { copyProgress = null }
             )
         }
-        Scaffold(
+        UnifiedScaffold(
             containerColor = AppColors.pageBackground(),
             topBar = {
                 ManageTopAppBar(
@@ -1167,15 +1167,16 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             item {
-                OutlinedTextField(
+                UnifiedTextField(
                     value = query,
                     onValueChange = onQueryChange,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                    placeholder = { Text(Str.get(R.string.search_plugins)) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    singleLine = true
+                    placeholder = Str.get(R.string.search_plugins),
+                    leadingIcon = Icons.Default.Search,
+                    singleLine = true,
+                    autoFocus = false
                 )
             }
             item {

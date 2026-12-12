@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 8.1.0 |
-| Corresponding App Version | v8.1.0 (Build 30) |
-| Last Updated | December 5, 2026 |
+| Document Version | 8.2.0 |
+| Corresponding App Version | v8.2.0 (Build 31) |
+| Last Updated | December 12, 2026 |
 
 ---
 
@@ -123,7 +123,7 @@
 - [18.3 Shape Configuration](#183-shape-configuration)
 - [18.4 Size Configuration](#184-size-configuration)
 - [18.5 Font Configuration](#185-font-configuration)
-- [18.6 Effects Configuration](#186-effects-configuration)
+- [18.6 Effects and Skin Configuration](#186-effects-and-skin-configuration)
 - [18.7 Icon Tint Toggle](#187-icon-tint-toggle)
 - [18.8 Configuration Operations](#188-configuration-operations)
 
@@ -249,7 +249,7 @@ How to use:
 
 ### 3.1 Bottom Navigation Bar
 
-The bottom navigation has a **floating style**: style completely follows the card (opaque card background, rounded corners and shadow), covers content, scrolling cards show from surrounding transparent whitespace without clipping. Clicking has press-to-scale feedback, selected icon enlarges, no ripple.
+The bottom navigation is a **floating capsule**: it uses the theme `surfaceVariant` (light grey-blue in light mode, dark grey in dark mode), is never pure white in any style, and never lets scrolled content show through in glass mode. Non-neumorphic styles add a 1dp theme border and no shadow, while Neumorphism keeps its raised look. It covers content, and scrolling cards show from the surrounding transparent whitespace without clipping. Clicking has press-to-scale feedback, the selected icon enlarges, and there is no ripple.
 
 | Tab | Page | Function |
 |-----|------|----------|
@@ -1215,7 +1215,7 @@ The left side is a **navigation drawer** (open it via the top-bar menu button or
 
 | Group | Sub-items |
 |---|---|
-| Style | Default, Neumorphism (colors / shapes etc. keep separate configs and caches, switching never overwrites the other; the gradient background is global and does not follow the style) |
+| Style | Default (Material 3), Neumorphism and Miuix (experimental) are three peers (v8.2.0). Colours / shapes etc. keep separate configs and caches, switching never overwrites another style; Miuix replaces only the form and keeps the current palette and effects; the gradient background is global and does not follow the style |
 | Appearance | Colors; Shapes (corner radius / width-height / border thickness); Material (shadow / translucency); Background (gradient / solid / image) |
 | Content | Text (size / font / weight / language), image |
 | Interaction | Click effect, animation speed |
@@ -1279,15 +1279,25 @@ Click any color configuration item to open the color picker:
 - **Status Bar / Navigation Bar Color**: Set on the "Colors" page, **takes effect immediately on save**, no longer overridden by theme background color
 - **Dark Primary (primary_dark)**: Maps to secondary container text color (`onSecondaryContainer`), old defaults auto-migrated on upgrade
 
-### 18.6 Effects Configuration
+### 18.6 Effects and Skin Configuration
 
 | Option | Description |
 |---|---|
 | Gradient Background | Unified gradient background for all pages (new in v5.3.0); it is global and follows only the light/dark mode, not the selected style |
 | Glass Effect | Frosted glass texture UI components |
 | Neumorphism Style | Soft concave-convex light-shadow effect UI components (new in v5.6.0, mutually exclusive with glass effect) |
+| Miuix Skin | HyperOS form language: centred large-title top bar, capsule buttons, squircle cards / dialogs, larger type, press-to-sink and elastic overscroll (new in v8.2.0, experimental) |
 | Ripple Effect | Click ripple feedback |
 | Translucent Effect Transparency | Glass effect / Neumorphism effect alpha transparency adjustment (new in v5.6.0) |
+
+**Skin switching** (new in v8.2.0):
+
+- The entry is "UI Personalization" > "Style". Three style cards are shown side by side: Default (Material 3), Neumorphism and Miuix (experimental)
+- Selecting one switches the whole app and the three are mutually exclusive; the legacy "Neumorphism / Miuix" switches remain compatible, and turning one on is the same as selecting that style
+- Each style keeps its own colours, shapes, fonts and other settings, so switching never overwrites another style; language, tab order, widgets and gradient are global settings
+- **Miuix is a form skin, not a palette**: switching keeps the current theme colours, light/dark mode, glass / ripple / font and gradient, replacing only corner radii, sizes and type sizes, so cards never suddenly turn opaque white
+- Under Miuix text fields always show a visible border, pull-to-refresh uses the HyperOS indicator, long lists gain a draggable fast scrollbar on the right, and dialogs enter with a 0.92 → 1.0 spring scale
+- Existing miuix configurations migrate automatically to the new preset (preset version 4), while user-modified colours are preserved
 
 **Gradient Background** (new in v5.3.0):
 
@@ -1297,12 +1307,12 @@ Click any color configuration item to open the color picker:
   - **Multi-select (multi-color gradient)**: Gradient composed of 2-6 colors, can **add colors**, **edit** each color (click edit icon to open color picker), or **delete** (keep at least 1 color)
 - **Gradient Direction**: Can set "**Start Direction**" and "**End Direction**" separately (up/down/top-left/bottom-left/top-right/bottom-right, 6 directions), selected via **dropdown**, colors arranged along start → end direction
 - **Default single-color gradient (theme-adaptive)**: Light `#FFF9F9F9` / Dark `#FF4C4F51` (direction **bottom-right → top-left**), ready to use out of the box; old defaults (the multi-color three-color default, later `#FFC4D6DF`) auto-upgrade to the new default on next initialization, user custom colors untouched
-- The gradient background is a **global setting** that follows only the current light/dark mode; switching between Default and Neumorphism does not change it
+- The gradient background is a **global setting** that follows only the current light/dark mode; switching between Default, Neumorphism and Miuix does not change it
 - Gradient background covers **all pages** (main interface four tabs + various management/tools/help/documentation sub-pages), auto-adapts with light/dark theme
 - Gradient configuration participates in **save/reset/export/import**
 - All gradient configuration (toggle/mode/direction/colors) **merged into a single card**, more centralized configuration
 - Section navigation now lives in the **left drawer** (see the navigation table at the start of this chapter); the top bar only keeps the menu button and title, which also follow the background color (transparent when the gradient is on, no bottom border)
-- Main interface **bottom navigation** is floating style: style completely follows card (opaque card background, rounded corners and shadow); navigation **covers content**, scrolling cards show from surrounding transparent whitespace without clipping; clicking has press-to-scale feedback, selected icon enlarges, no ripple
+- Main interface **bottom navigation** is a floating capsule: it uses the theme `surfaceVariant`, is never pure white in any style, and never lets scrolled content show through in glass mode; non-neumorphic styles add a 1dp theme border and no shadow, while Neumorphism keeps its raised look. It covers content, and scrolling cards show from the surrounding transparent whitespace without clipping; clicking has press-to-scale feedback, the selected icon enlarges, and there is no ripple
 - Development wizard bottom "Next" action bar is **floating pure transparent**: covers content without clipping cards, **background completely transparent, no card background color or shadow**, only the "Previous / Next" buttons provide height, tight to buttons, no extra white background
 - Code editor **file list background follows main background** (transparent when gradient is enabled, showing global gradient)
 - Plugin management page **checkboxes only show in selection mode** (top bar list icon enters/exits selection mode); batch delete supports **deleting all selected plugins at once** (with quantity confirmation dialog)
@@ -1811,7 +1821,7 @@ Q32: Why is there no permission prompt when opening a plugin now?
 A: Since 7.1.0 declarative plugin permissions are removed, so no permission prompt appears when opening a plugin. If the plugin is not signed with the official certificate, the first run of a plugin with a backend still shows a risk notice.
 
 Q33: What is the neumorphism style?
-A: Neumorphism is a UI design style that makes interface elements appear to emerge from or sink into the background through soft concave-convex light-shadow effects. Enable it in "Manage" > "UI Personalization" > "Effects" page; mutually exclusive with glass effect (only one can be enabled at a time).
+A: Neumorphism is a UI design style that makes interface elements appear to emerge from or sink into the background through soft concave-convex light-shadow effects. Select "Neumorphism" in "Manage" > "UI Personalization" > "Style" to switch the whole app; it is mutually exclusive with Default and Miuix. The legacy switch on the "Effects" page remains compatible — turning it on is the same as selecting this style.
 
 Q34: How to switch the app language?
 A: In "Manage" > "UI Personalization" > "Language" page, you can directly switch the app display language (Chinese/English, etc.) without changing the system language; switching takes effect immediately.
@@ -1821,6 +1831,9 @@ A: In "Manage" > "UI Personalization" > "Effects" page, after enabling glass eff
 
 Q36: Installing a new version fails with "App not installed" or a signature mismatch?
 A: From 7.0.0 on the app uses a new signing key, which differs from older builds, so the system refuses to install over them. Uninstall the old version first; uninstalling clears app data, so back it up beforehand.
+
+Q37: What is the Miuix skin, and why does the theme colour stay the same after switching?
+A: Miuix is the experimental third skin added in 8.2.0, with a HyperOS-like form: a centred large-title top bar, capsule buttons, squircle cards and dialogs, larger type, press-to-sink feedback and elastic overscroll. It is a **form skin**, not a new palette: switching keeps the current theme colours, light/dark mode, glass / ripple / font and gradient, replacing only corner radii, sizes and type sizes, so the colours do not change. To change colours, use "UI Personalization" > "Colors" as before.
 
 ---
 
@@ -1839,9 +1852,9 @@ A: From 7.0.0 on the app uses a new signing key, which differs from older builds
 
 | Item | Info |
 |---|---|
-| Document Version | 8.1.0 |
-| Last Updated | December 5, 2026 |
-| Corresponding App Version | v8.1.0 (Build 30) |
+| Document Version | 8.2.0 |
+| Last Updated | December 12, 2026 |
+| Corresponding App Version | v8.2.0 (Build 31) |
 
 ---
 

@@ -361,6 +361,26 @@ object UIConfig {
     fun getColorForMode(key: String, dark: Boolean): Int {
         return if (dark) getColorDark(key) else getColor(key)
     }
+
+    /**
+     * 系统导航栏颜色：默认跟随页面背景，避免浅色主题下露出一整条纯白底栏。
+     *
+     * 出厂配置里的 `navigation_bar` 一直是纯白（浅色 #FFFFFFFF / 深色 #FF2A2A2A），
+     * 而它紧贴页面背景 —— 浅色主题下就是一条突兀的白带，和用户要求的「同背景色」
+     * 完全相反。这里做归一化：
+     *  - 仍是出厂纯白 → 直接返回当前主题的 `background`（浅色浅灰蓝 / 深色深灰）；
+     *  - 用户显式改过颜色 → 尊重自定义值，不覆盖。
+     * 不依赖一次性迁移标记，老配置升级后也会立刻生效。
+     */
+    fun getNavigationBarColorForMode(dark: Boolean): Int {
+        val stored = getColorStringForMode("navigation_bar", dark)
+        val legacyDefault = if (dark) "#FF2A2A2A" else "#FFFFFFFF"
+        return if (stored.equals(legacyDefault, ignoreCase = true)) {
+            getColorForMode("background", dark)
+        } else {
+            getColorForMode("navigation_bar", dark)
+        }
+    }
     
     fun getColorDark(key: String): Int {
         return try {
@@ -446,12 +466,13 @@ object UIConfig {
     
     fun updateBoolean(key: String, value: Boolean) {
         try {
+            // 旧实现要求 experimental 段已存在，否则整段静默跳过 ——
+            // 表现为「开关点了没反应」。缺失时补一个空段再写。
             val exp = config.optJSONObject("experimental")
-            if (exp != null) {
-                exp.put(key, value)
-                saveConfig()
-                Logger.d(TAG, Str.get(R.string.updated_boolean_key_value, key, value))
-            }
+                ?: JSONObject().also { config.put("experimental", it) }
+            exp.put(key, value)
+            saveConfig()
+            Logger.d(TAG, Str.get(R.string.updated_boolean_key_value, key, value))
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.failed_to_update_boolean), e)
         }
@@ -609,6 +630,22 @@ object UIConfig {
     }
 
     /**
+     * 只重写某个风格的配置槽，**不动当前正在使用的配置与风格**。
+     *
+     * 用于「预设升级迁移」：某个风格的预设改了（例如 miuix 从 HyperOS 蓝改成
+     * 与默认一致的调色板），但老用户本地已经把这个风格首次进入时的旧预设存进了
+     * 自己的槽位，单纯改预设不会生效。这里先把槽位按新预设重铺，再让
+     * [com.UIN.Tool.ui.common.StyleManager.switchStyle] 照常载入。
+     */
+    fun seedStyleSlot(style: String, seed: JSONObject) {
+        val next = JSONObject(seed.toString())
+        carryGlobalSections(next, config)
+        ensureDefaultSections(next)
+        styleConfigs.put(style, JSONObject(next.toString()))
+        saveConfig()
+    }
+
+    /**
      * 语言 / 导航 / 小部件 / 渐变属于**全局**设置，不属于任何风格系统 ——
      * 切风格载入另一份配置时要把它们带过去，否则切一次风格就换一次语言或渐变。
      *
@@ -701,6 +738,17 @@ object UIConfig {
 
     fun isNeumorphismEnabled(): Boolean = getBoolean("enableNeumorphism", false)
     fun setNeumorphismEnabled(enabled: Boolean) = updateBoolean("enableNeumorphism", enabled)
+
+    /**
+     * 第三套皮肤：miuix（实验）。
+     *
+     * miuix 与默认 / 新拟态是**并列的三套风格**：真正决定用哪套皮肤的是
+     * [com.UIN.Tool.ui.common.StyleManager] 的当前风格（`miuix`）。
+     * 这个开关仅用于兼容旧配置与设置页同步 —— 选任一套风格时会把三个开关
+     * 互斥地同步好，[com.UIN.Tool.ui.theme.rememberUiSkin] 以风格名优先判定。
+     */
+    fun isMiuixEnabled(): Boolean = getBoolean("enableMiuix", false)
+    fun setMiuixEnabled(enabled: Boolean) = updateBoolean("enableMiuix", enabled)
 
     fun getNeumorphismIntensity(): String {
         val exp = config.optJSONObject("experimental")

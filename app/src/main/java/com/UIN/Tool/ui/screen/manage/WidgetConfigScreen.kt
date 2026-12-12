@@ -123,7 +123,7 @@ fun WidgetConfigScreen(
     val context = LocalContext.current
     var autoRefresh by remember { mutableStateOf(UIConfig.isWidgetAutoRefreshEnabled()) }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(

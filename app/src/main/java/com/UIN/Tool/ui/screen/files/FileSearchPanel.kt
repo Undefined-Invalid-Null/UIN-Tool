@@ -1,6 +1,9 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/FileSearchPanel.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenuItem
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenu
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -23,15 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,7 +52,7 @@ import com.UIN.Tool.ui.components.unified.ManageTopAppBar
 import com.UIN.Tool.ui.components.unified.UnifiedButton
 import com.UIN.Tool.ui.components.unified.UnifiedIconButton
 import com.UIN.Tool.ui.components.unified.UnifiedTextField
-import com.UIN.Tool.ui.components.unified.dialogAutoFocus
+import com.UIN.Tool.ui.components.unified.UnifiedLinearProgressIndicator
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.Str
 import kotlinx.coroutines.Dispatchers
@@ -132,12 +128,12 @@ fun FileSearchPanel(
             // 包一层 Box 是为了给下拉一个**锚点**：DropdownMenu 挂在输入框所在的盒子上，
             // 才会从输入框下方展开；直接放在 Row 里会锚到整个行。
             Box(modifier = Modifier.weight(1f)) {
-                OutlinedTextField(
+                UnifiedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text(Str.get(R.string.files_search_hint)) },
+                    placeholder = Str.get(R.string.files_search_hint),
                     singleLine = true,
-                    trailingIcon = {
+                    trailingContent = {
                         // 历史的**显式开关**，不用「聚焦即展开」—— 那样用户每点一下输入框
                         // 都会被下拉糊脸，想收起还得先把焦点移走。
                         UnifiedIconButton(
@@ -146,7 +142,7 @@ fun FileSearchPanel(
                             contentDescription = Str.get(R.string.files_search_history),
                         )
                     },
-                    modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                    modifier = Modifier.fillMaxWidth()
                 )
                 UnifiedDropdownMenu(
                     // 历史为空时不展开：一个点不开的空菜单比没有菜单更让人困惑
@@ -154,7 +150,7 @@ fun FileSearchPanel(
                     onDismissRequest = { showHistory = false }
                 ) {
                     searchHistory.forEach { item ->
-                        DropdownMenuItem(
+                        UnifiedDropdownMenuItem(
                             text = {
                                 Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
@@ -232,26 +228,28 @@ fun FileSearchPanel(
                 AdvancedToggle(Str.get(R.string.files_search_regex), regex) { regex = it }
                 AdvancedToggle(Str.get(R.string.files_search_content), contentMatch) { contentMatch = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
+                    UnifiedTextField(
                         value = minSize,
                         onValueChange = { minSize = it },
-                        label = { Text(Str.get(R.string.files_search_min_size)) },
+                        label = Str.get(R.string.files_search_min_size),
                         singleLine = true,
+                        autoFocus = false,
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.padding(horizontal = 4.dp))
-                    OutlinedTextField(
+                    UnifiedTextField(
                         value = maxSize,
                         onValueChange = { maxSize = it },
-                        label = { Text(Str.get(R.string.files_search_max_size)) },
+                        label = Str.get(R.string.files_search_max_size),
                         singleLine = true,
+                        autoFocus = false,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        if (showInput) HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        if (showInput) UnifiedDivider(modifier = Modifier.padding(vertical = 4.dp))
 
         // ---- 状态行 ----
         when (val s = state) {
@@ -405,7 +403,7 @@ private fun AdvancedToggle(label: String, checked: Boolean, onChange: (Boolean) 
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
+        UnifiedCheckbox(checked = checked, onCheckedChange = onChange)
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
@@ -639,7 +637,9 @@ fun FileSearchResultsPage(
             }
         }
         if (filtering) {
-            LinearProgressIndicator(
+            UnifiedLinearProgressIndicator(
+                progress = 0f,
+                indeterminate = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 2.dp)

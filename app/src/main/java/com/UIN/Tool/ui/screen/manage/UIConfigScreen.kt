@@ -278,6 +278,7 @@ fun UIConfigScreen(
                     uiConfig.updateBoolean("enableGlassEffect", experimental.optBoolean("enableGlassEffect", true))
                     uiConfig.updateBoolean("enableRipple", experimental.optBoolean("enableRipple", true))
                     uiConfig.updateBoolean("enableNeumorphism", experimental.optBoolean("enableNeumorphism", false))
+                    uiConfig.updateBoolean("enableMiuix", experimental.optBoolean("enableMiuix", false))
                     uiConfig.updateBoolean("enableNeumorphismInset", experimental.optBoolean("enableNeumorphismInset", true))
                     uiConfig.updateBoolean("enableNeumorphismGlow", experimental.optBoolean("enableNeumorphismGlow", true))
                     uiConfig.setNeumorphismIntensity(experimental.optString("neumorphismIntensity", "light"))
@@ -428,39 +429,72 @@ fun UIConfigScreen(
                     }
                 }
 
-                "appearance_style", "style_default", "style_neumorphism" -> {
+                "appearance_style", "style_default", "style_neumorphism", "style_miuix" -> {
                     item {
-                        val isCurrentDefault = StyleManager.getCurrentStyleName() == "default"
-                        val isCurrentNeumorphism = StyleManager.getCurrentStyleName() == "neumorphism"
+                        val currentStyleName = StyleManager.getCurrentStyleName()
+                        val isCurrentDefault = currentStyleName == "default"
+                        val isCurrentNeumorphism = currentStyleName == "neumorphism"
+                        val isCurrentMiuix = currentStyleName == "miuix"
+
+                        // 三套皮肤完全并列：选中哪个就整套切到哪个。切换逻辑
+                        // （先落盘当前编辑、再铺目标预设、最后重读状态）完全复用
+                        // StyleManager.switchStyle，与「默认 / 新拟态」的切法一模一样。
+                        // 旧开关 enableMiuix / enableNeumorphism 仅作兼容同步，三套互斥。
+                        fun selectStyle(style: String) {
+                            val uiConfig = UIConfig.getInstance()
+                            // 预设升级迁移：老用户本地 miuix 槽位可能还是旧配色/旧形状，
+                            // 选择 miuix 时先按当前预设重铺一次（有版本标记时不会重复）。
+                            val migrated = style == "miuix" && StyleManager.ensureMiuixPreset()
+                            if (migrated && style == StyleManager.getCurrentStyleName()) {
+                                // 已经停在 miuix：使用中的配置刚被重铺，重读即可，
+                                // 不能再把内存里的旧 configState 写回槽位。
+                                configState = loadConfigFromUIConfig()
+                                styleVersion++
+                                return
+                            }
+                            val targetMiuix = style == "miuix"
+                            val targetNeu = style == "neumorphism"
+                            uiConfig.setMiuixEnabled(targetMiuix)
+                            uiConfig.setNeumorphismEnabled(targetNeu)
+                            // 把同步后的开关一起交给 switchStyle，让「切出的旧风格」槽位
+                            // 也记下正确的开关值，切回来时不会被过期值误判成别的皮肤。
+                            val prepared = configState.copy(
+                                enableMiuix = targetMiuix,
+                                enableNeumorphism = targetNeu
+                            )
+                            val next = StyleManager.switchStyle(prepared, style)
+                                .copy(enableMiuix = targetMiuix, enableNeumorphism = targetNeu)
+                            configState = next
+                            saveConfigToUIConfig(next)
+                            uiConfig.setCurrentStyle(style)
+                            configState = loadConfigFromUIConfig()
+                            styleVersion++
+                        }
+
                         Column {
                             StyleCard(
                                 title = Str.get(R.string.style_default_title),
                                 subtitle = Str.get(R.string.style_default_subtitle),
                                 selected = isCurrentDefault,
-                                onClick = {
-                                    configState = StyleManager.switchStyle(configState, "default")
-                                    saveConfigToUIConfig(configState)
-                                    UIConfig.getInstance().setCurrentStyle("default")
-                                    configState = loadConfigFromUIConfig()
-                                    styleVersion++
-                                }
+                                onClick = { selectStyle("default") }
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             StyleCard(
                                 title = Str.get(R.string.style_neumorphism_title),
                                 subtitle = Str.get(R.string.style_neumorphism_subtitle),
                                 selected = isCurrentNeumorphism,
-                                onClick = {
-                                    configState = StyleManager.switchStyle(configState, "neumorphism")
-                                    saveConfigToUIConfig(configState)
-                                    UIConfig.getInstance().setCurrentStyle("neumorphism")
-                                    configState = loadConfigFromUIConfig()
-                                    styleVersion++
-                                }
+                                onClick = { selectStyle("neumorphism") }
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            StyleCard(
+                                title = Str.get(R.string.style_miuix_title),
+                                subtitle = Str.get(R.string.style_miuix_subtitle),
+                                selected = isCurrentMiuix,
+                                onClick = { selectStyle("miuix") }
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             UnifiedCaptionText(
-                                text = Str.get(R.string.current_style, StyleManager.getCurrentStyleName()),
+                                text = Str.get(R.string.current_style, currentStyleName),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -703,8 +737,21 @@ fun UIConfigScreen(
                             label = Str.get(R.string.enable_neumorphism),
                             value = configState.enableNeumorphism,
                             onValueChange = {
-                                configState = configState.copy(enableNeumorphism = it)
-                                UIConfig.getInstance().setNeumorphismEnabled(it)
+                                // 不再只是「开一个皮肤开关」：与样式卡走同一套切换，
+                                // 打开=切到新拟态风格、关闭=切回默认风格，并清掉 miuix。
+                                val target = if (it) "neumorphism" else "default"
+                                val uiConfig = UIConfig.getInstance()
+                                uiConfig.setNeumorphismEnabled(it)
+                                uiConfig.setMiuixEnabled(false)
+                                val next = StyleManager.switchStyle(
+                                    configState.copy(enableNeumorphism = it, enableMiuix = false),
+                                    target
+                                ).copy(enableNeumorphism = it, enableMiuix = false)
+                                configState = next
+                                saveConfigToUIConfig(next)
+                                uiConfig.setCurrentStyle(target)
+                                configState = loadConfigFromUIConfig()
+                                styleVersion++
                             }
                         )
                     }

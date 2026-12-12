@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.UIN.Tool.R
+import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenuItem
 import com.UIN.Tool.ui.components.unified.ButtonSize
 import com.UIN.Tool.ui.components.unified.ButtonVariant
 import com.UIN.Tool.ui.components.unified.ManageTopAppBar
@@ -617,7 +617,7 @@ private fun PickerRoot(
                                 "date" to R.string.files_sort_date
                             )
                             options.forEach { (key, labelRes) ->
-                                DropdownMenuItem(
+                                UnifiedDropdownMenuItem(
                                     text = { Text(Str.get(labelRes)) },
                                     leadingIcon = {
                                         if (sortKey == key) {
@@ -636,7 +636,7 @@ private fun PickerRoot(
                                     }
                                 )
                             }
-                            DropdownMenuItem(
+                            UnifiedDropdownMenuItem(
                                 text = {
                                     Text(
                                         Str.get(

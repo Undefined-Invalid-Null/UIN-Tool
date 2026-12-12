@@ -12,8 +12,9 @@ buildscript {
         // 硬约束（developer.android.com「Minimum versions of tools for Android API level」）：
         //       compileSdk 37 → 最低 AGP **9.1.1**（且最低 Android Studio Panda 3）
         //       AGP 9.1     → 最低 Gradle **9.3.1**
-        //       KGP 2.3.x   → 只支持到 AGP **9.0.0**，够不着 9.1.1；2.4.20–2.4.21 支持 AGP 8.5.2–9.3.1
-        // 约束核对：KGP 2.4.21 要求 Gradle 7.6.3–9.7.0 / AGP 8.5.2–9.3.1 —— 三项全在区间内。
+        //       KGP 2.3.x   → 只支持到 AGP **9.0.0**，够不着 9.1.1；2.4.20–2.4.21 支持 AGP 8.5.2–9.3.1，
+        //                     2.5.0 继续覆盖 AGP 9.x
+        // 约束核对：KGP 2.5.0 与 AGP 9.1.1 / Gradle 9.3.1 兼容（miuix 0.9.5-rc04 要求 Kotlin 2.5.0）。
         // 顺带解决 A-16 遗留：AGP 8.9.1（配 Gradle 8.11.1+）与 wrapper 9.0.0 本就不匹配，现在两侧对齐。
         // 三版本号均已对 maven-metadata / services.gradle.org 逐一核实存在（不是猜的）。
         // **targetSdk 28 / minSdk 23 不动**（用户指令：除 targetSdk 外只升不降）。
@@ -22,8 +23,10 @@ buildscript {
         // 编的（metadata 2.3.0），低版本编译器读不到，35 条 e: 全是「incompatible version of Kotlin」。
         // 本次 2.3.10 → 2.4.21 纯粹是为了配 AGP 9.1.x：**新编译器读旧 metadata 向前兼容**，
         // sora-editor（metadata 2.3.0）不受影响；而 2.4.21 也不会把语言默认版本抬高到破坏现有源码。
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21"
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin-api:2.4.21"
+        // 8.2.0（2026-12-06）：2.4.21 → 2.5.0 —— miuix-ui 0.9.5-rc04 的 AAR 是 Kotlin 2.5.0
+        // 编的（metadata 2.5.0），2.4 编译器读不到；KGP 2.5.0 仍兼容 AGP 9.1.1 / Gradle 9.3.1。
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0"
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin-api:2.5.0"
     }
 }
 

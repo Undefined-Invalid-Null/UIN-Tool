@@ -1,6 +1,9 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/dev/EditorSelectionActions.kt
 package com.UIN.Tool.ui.screen.dev
 
+import com.UIN.Tool.ui.components.unified.UnifiedSurface
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
@@ -24,11 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -462,7 +462,7 @@ private fun TranslateProviderDialog(
                 channels.forEachIndexed { i, channel ->
                     if (i > 0) {
                         Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
-                        HorizontalDivider()
+                        UnifiedDivider()
                         Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
                     }
                     ProviderRow(
@@ -472,7 +472,7 @@ private fun TranslateProviderDialog(
                 }
                 if (channels.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
-                    HorizontalDivider()
+                    UnifiedDivider()
                     Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
                 }
                 Text(
@@ -589,7 +589,7 @@ private fun OnlineTranslateDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AppDimens.spacingSmall)
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                        UnifiedCircularProgressIndicator(modifier = Modifier.size(18.dp))
                         Text(
                             text = Str.get(R.string.editor_translate_running),
                             style = MaterialTheme.typography.bodyMedium,
@@ -677,7 +677,7 @@ private fun ProviderRow(title: String, subtitle: String? = null, onClick: () -> 
 /** 目标语言选择 chip。 */
 @Composable
 private fun LangChip(name: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
+    UnifiedSurface(
         shape = RoundedCornerShape(percent = 50),
         // k.txt 第 3 条：选中态不再铺实心主色 —— 用淡主色底 + 主色文字，
         // 不再出现反白的白字。

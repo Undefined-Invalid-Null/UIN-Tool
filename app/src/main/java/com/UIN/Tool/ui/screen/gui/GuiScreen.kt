@@ -1,6 +1,8 @@
 // ui/screen/gui/GuiScreen.kt
 package com.UIN.Tool.ui.screen.gui
 
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,10 +24,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -325,7 +325,7 @@ private fun GuiLauncherScreen(
         }
     }
 
-    Scaffold(
+    UnifiedScaffold(
         topBar = {
             com.UIN.Tool.ui.components.unified.ManageTopAppBar(
                 titleText = Str.get(R.string.gui_desktop_title),
@@ -347,7 +347,7 @@ private fun GuiLauncherScreen(
                 item {
                     UnifiedCard(modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(modifier = Modifier.padding(end = 16.dp))
+                            UnifiedCircularProgressIndicator(modifier = Modifier.padding(end = 16.dp))
                             Column {
                                 Text(
                                     (state as GuiSessionState.Preparing).message,
@@ -506,7 +506,7 @@ private fun GuiLauncherScreen(
                             modifier = Modifier.padding(top = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CircularProgressIndicator(
+                            UnifiedCircularProgressIndicator(
                                 modifier = Modifier
                                     .padding(end = 8.dp)
                                     .size(16.dp)
@@ -672,7 +672,7 @@ private fun GuiLauncherScreen(
                                 modifier = Modifier.padding(top = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
+                                UnifiedCircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
                                 Text(
                                     Str.get(
                                         R.string.gui_desktop_installing,
@@ -713,7 +713,7 @@ private fun GuiLauncherScreen(
                         modifier = Modifier.weight(1f)
                     )
                     if (loadingApps) {
-                        CircularProgressIndicator(
+                        UnifiedCircularProgressIndicator(
                             modifier = Modifier
                                 .padding(end = 8.dp)
                                 .size(18.dp)

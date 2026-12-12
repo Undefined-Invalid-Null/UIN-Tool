@@ -1,6 +1,7 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/repo/RepoScreen.kt
 package com.UIN.Tool.ui.screen.repo
 
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.R
 import com.UIN.Tool.utils.Str
@@ -19,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -94,7 +94,7 @@ fun RepoScreen() {
     var showDetailDialog by remember { mutableStateOf<RepoPluginInfo?>(null) }
     var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    PullToRefreshBox(
+    UnifiedPullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = {
             scope.launch {
@@ -118,7 +118,7 @@ fun RepoScreen() {
     val repoListState = rememberLazyListState()
     LazyColumn(
         state = repoListState,
-        modifier = Modifier.fillMaxSize().elasticOverscroll(repoListState),
+        modifier = Modifier.fillMaxSize().elasticOverscroll(repoListState).unifiedVerticalScrollBar(repoListState),
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(AppDimens.cardSpacing)
     ) {
@@ -144,38 +144,33 @@ fun RepoScreen() {
                     expanded = sourceDropdownExpanded,
                     onExpandedChange = { sourceDropdownExpanded = it }
                 ) {
-                    OutlinedTextField(
+                    UnifiedTextField(
                         value = sources.find { it.sourceId == selectedSourceId }?.getDisplayName() ?: Str.get(R.string.all_sources),
                         onValueChange = {},
                         readOnly = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .menuAnchor()
+                            // material3 1.5.0：menuAnchor() 无参重载已删除，必须显式传锚点类型；
+                            // 这里是「只读输入框 + 下拉」的组合框，对应 PrimaryNotEditable。
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                             .padding(vertical = 4.dp),
-                        trailingIcon = {
+                        trailingContent = {
                             ExposedDropdownMenuDefaults.TrailingIcon(expanded = sourceDropdownExpanded)
                         },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                            focusedContainerColor = MaterialTheme.colorScheme.background,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                            cursorColor = MaterialTheme.colorScheme.primary
-                        ),
                         shape = RoundedCornerShape(12.dp),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface
                         ),
-                        leadingIcon = {
-                            Icon(Icons.Default.FilterList, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        leadingIcon = Icons.Default.FilterList,
+                        containerColor = MaterialTheme.colorScheme.background,
+                        autoFocus = false
                     )
                     ExposedDropdownMenu(
                         expanded = sourceDropdownExpanded,
                         onDismissRequest = { sourceDropdownExpanded = false },
                         containerColor = MaterialTheme.colorScheme.background
                     ) {
-                        DropdownMenuItem(
+                        UnifiedDropdownMenuItem(
                             text = { Text(Str.get(R.string.all_sources), color = MaterialTheme.colorScheme.onSurface) },
                             onClick = {
                                 repoViewModel.selectSource(null)
@@ -186,7 +181,7 @@ fun RepoScreen() {
                             }
                         )
                         sources.forEach { source ->
-                            DropdownMenuItem(
+                            UnifiedDropdownMenuItem(
                                 text = {
                                     Column {
                                         Text(source.getDisplayName(), color = MaterialTheme.colorScheme.onSurface)
@@ -695,7 +690,7 @@ fun RepoPluginCard(
 @Composable
 private fun DownloadProgressBadge(progress: Int) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(
+        UnifiedCircularProgressIndicator(
             modifier = Modifier.size(14.dp),
             strokeWidth = 2.dp,
             color = MaterialTheme.colorScheme.primary
@@ -708,7 +703,7 @@ private fun DownloadProgressBadge(progress: Int) {
 @Composable
 private fun InstallingBadge() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(
+        UnifiedCircularProgressIndicator(
             modifier = Modifier.size(14.dp),
             strokeWidth = 2.dp,
             color = MaterialTheme.colorScheme.primary

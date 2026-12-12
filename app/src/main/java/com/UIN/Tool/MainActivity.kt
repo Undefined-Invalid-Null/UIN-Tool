@@ -445,7 +445,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             window.statusBarColor = uiConfig.getColorForMode("status_bar", dark)
-            window.navigationBarColor = uiConfig.getColorForMode("navigation_bar", dark)
+            window.navigationBarColor = uiConfig.getNavigationBarColorForMode(dark)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -671,7 +671,7 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 val dark = uiConfig.shouldUseDarkTheme(uiConfig.isSystemDark())
                 window.statusBarColor = uiConfig.getColorForMode("status_bar", dark)
-                window.navigationBarColor = uiConfig.getColorForMode("navigation_bar", dark)
+                window.navigationBarColor = uiConfig.getNavigationBarColorForMode(dark)
             }
         }
 
@@ -877,8 +877,8 @@ fun MainContent(
             title = { Text(Str.get(R.string.downloading_update)) },
             text = {
                 Column {
-                    LinearProgressIndicator(
-                        progress = { updateState.progressPct / 100f },
+                    UnifiedLinearProgressIndicator(
+                        progress = updateState.progressPct / 100f,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -929,7 +929,7 @@ fun MainContent(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
+        UnifiedScaffold(
             containerColor = AppColors.pageBackground()
         ) { paddingValues ->
             Box(
@@ -971,11 +971,31 @@ fun MainContent(
         // o.txt 第 2 条去掉了原先底部那颗主色小圆点 —— 与高亮胶囊表达的是同一件事，
         // 叠在一起只会让底栏显得脏。按下时整项轻微收缩，松手用弹簧回位。
         val selectedColor = dynamicColor("nav_selected", MaterialTheme.colorScheme.primary)
-        val unselectedColor = dynamicColor("nav_unselected", MaterialTheme.colorScheme.onSurfaceVariant)
+        val storedUnselected = dynamicColor("nav_unselected", MaterialTheme.colorScheme.onSurfaceVariant)
+        // 用户反馈：未选中的图标 / 文字默认是烟灰色，整条底栏看起来发灰；
+        // 上一版的混合色又太亮。这里判断「仍是出厂灰」时，未选中项直接用主题导航色：
+        //  - 跟随当前软件调色板，不是写死的灰；
+        //  - 选中 / 未选中靠胶囊底、字重和图标放大区分，不再靠颜色拉开；
+        //  - 用户自己改过的未选中色不受影响。
+        val navDark = UIConfig.shouldUseDarkTheme()
+        val factoryUnselected = if (navDark) {
+            setOf(Color(0xFF7A7A7A))
+        } else {
+            setOf(Color(0xFF9AA6B2), Color(0xFF9A9A9A))
+        }
+        val unselectedColor = if (storedUnselected in factoryUnselected) {
+            selectedColor
+        } else {
+            storedUnselected
+        }
         // p.txt 第 1 条（用户）：底栏**发灰、透明度高**。根因是玻璃模式给它铺了半透明底，
-        // 底下滚动的列表透上来就成了灰雾。这里固定用不透明的主题 surface —— 底栏是
+        // 底下滚动的列表透上来就成了灰雾。这里固定用不透明的主题色 —— 底栏是
         // 常驻控件，不是浮在内容上的卡片，本来就不该跟着玻璃开关走。
-        val navSurface = MaterialTheme.colorScheme.surface
+        //
+        // 用户反馈：底栏不论默认 / 新拟态 / miuix，都**不要纯白**。surface 在浅色主题里
+        // 就是 #FFFFFF，所以改用 surface_variant（浅色浅灰蓝、深色深灰）—— 跟软件
+        // 调色板同源，也和页面背景区分得开。
+        val navSurface = MaterialTheme.colorScheme.surfaceVariant
         // 胶囊形（高度的一半）比卡片圆角更像「独立的一条」，也是这次重写的主要形状变化。
         val navHeight = 68.dp
         val navShape = RoundedCornerShape(navHeight / 2)
@@ -987,10 +1007,10 @@ fun MainContent(
         // p.txt 第 1 条：**不使用 Material 阴影** —— 底栏只靠不透明底色与内容分层。
         // q.txt 第 1 条（用户）：新拟态开关打开时，底栏**仍要有新拟态的凸起** ——
         // 上一版为了去掉「发灰的半透明」把阴影一并砍了，结果新拟态模式下底栏像一块
-        // 贴死的色板。现在按开关分流：新拟态走 neuRaised（表面用 neuSurfaceFill，
-        // 与页面同材质），普通模式维持不透明 surface + 零阴影。
+        // 贴死的色板。现在按开关分流：新拟态走 neuRaised，普通模式维持不透明底 + 零阴影。
+        // 两种分支都用 navSurface（surface_variant），不再落回纯白。
         val neuNav = UIConfig.isNeumorphismEnabled()
-        val navFill = if (neuNav) neuSurfaceFill() else navSurface
+        val navFill = navSurface
         if (!filesActive) Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1009,6 +1029,17 @@ fun MainContent(
                 )
                 .clip(navShape)
                 .background(if (neuNav) Color.Transparent else navSurface, navShape)
+                // 用户反馈：加投影后显得脏，所以只保留 1dp 细描边 ——
+                // 不画任何 Material 阴影，靠主题 divider 色勾出胶囊边界。
+                // 新拟态本身已有 neuRaised 的高光/暗边，不再叠，避免边缘发脏。
+                .then(
+                    if (neuNav) Modifier
+                    else Modifier.border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = navShape
+                    )
+                )
                 .semantics { selectableGroup() }
                 .height(navHeight)
         ) {

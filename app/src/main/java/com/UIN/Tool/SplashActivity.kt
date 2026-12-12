@@ -1,6 +1,8 @@
 // app/src/main/java/com/UIN/Tool/SplashActivity.kt
 package com.UIN.Tool
 
+import com.UIN.Tool.ui.components.unified.UnifiedContainerCard
+import com.UIN.Tool.ui.components.unified.UnifiedLinearProgressIndicator
 import com.UIN.Tool.utils.Str
 import android.Manifest
 import android.content.Intent
@@ -647,7 +649,7 @@ fun PermissionExplainDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        Card(
+        UnifiedContainerCard(
             modifier = Modifier
                 // e22：统一到内容型弹窗的宽度口径（0.92 + 上限），三个权限/下载框不再各宽一档
                 // e30：这张框**整卡写死**（四条权限 + 两段说明 + 按钮），横屏或小屏上会整体
@@ -819,7 +821,7 @@ fun PermissionDeniedDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        Card(
+        UnifiedContainerCard(
             modifier = Modifier
                 // e22：宽度口径同上；e30：高度一并封顶，超了正文自己滚，按钮不被顶出屏幕
                 .widthIn(max = AppDimens.dialogMaxWidth)
@@ -1010,7 +1012,7 @@ fun DownloadProgressDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        Card(
+        UnifiedContainerCard(
             modifier = Modifier
                 .widthIn(max = AppDimens.dialogMaxWidth)
                 .fillMaxWidth(AppDimens.dialogWidthFraction)
@@ -1049,8 +1051,8 @@ fun DownloadProgressDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                LinearProgressIndicator(
-                    progress = { progress / 100f },
+                UnifiedLinearProgressIndicator(
+                    progress = progress / 100f,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)

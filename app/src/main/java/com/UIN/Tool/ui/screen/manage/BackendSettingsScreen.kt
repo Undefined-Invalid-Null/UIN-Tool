@@ -77,7 +77,7 @@ fun BackendSettingsScreen(
         }
     }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -401,7 +401,7 @@ fun BackendSettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
+                    UnifiedSurface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         shape = MaterialTheme.shapes.medium
                     ) {

@@ -1,6 +1,8 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/manage/PluginTrustScreen.kt
 package com.UIN.Tool.ui.screen.manage
 
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -34,11 +36,9 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -228,7 +228,7 @@ fun PluginTrustScreen(onBack: () -> Unit) {
         }
     }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -811,7 +811,7 @@ private fun TrustGroupCard(
                 count = count
             )
             Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(
+            UnifiedDivider(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -822,7 +822,7 @@ private fun TrustGroupCard(
 
 @Composable
 private fun TrustRowDivider() {
-    HorizontalDivider(
+    UnifiedDivider(
         modifier = Modifier.padding(vertical = 10.dp),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     )

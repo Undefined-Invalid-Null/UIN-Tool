@@ -104,6 +104,8 @@ data class ConfigState(
     val neumorphismIntensity: String,
     val enableNeumorphismInset: Boolean,
     val enableNeumorphismGlow: Boolean,
+    /** 第三套皮肤：miuix（实验），与新拟态互斥。 */
+    val enableMiuix: Boolean = false,
     val animationSpeed: String,
     val fontFamily: String = "sans-serif",
     val language: String = "system"
@@ -198,6 +200,7 @@ fun loadConfigFromUIConfig(): ConfigState {
         neumorphismIntensity = uiConfig.getNeumorphismIntensity(),
         enableNeumorphismInset = uiConfig.isNeumorphismInsetEnabled(),
         enableNeumorphismGlow = uiConfig.isNeumorphismGlowEnabled(),
+        enableMiuix = uiConfig.isMiuixEnabled(),
         animationSpeed = uiConfig.getAnimationSpeed(),
         fontFamily = uiConfig.getFontFamily(),
         language = uiConfig.getLanguage()
@@ -360,6 +363,7 @@ fun buildUiConfigJson(
     experimental.put("enableNeumorphism", config.enableNeumorphism)
     experimental.put("enableNeumorphismInset", config.enableNeumorphismInset)
     experimental.put("enableNeumorphismGlow", config.enableNeumorphismGlow)
+    experimental.put("enableMiuix", config.enableMiuix)
     experimental.put("neumorphismIntensity", config.neumorphismIntensity)
     experimental.put("animationSpeed", config.animationSpeed)
     full.put("experimental", experimental)

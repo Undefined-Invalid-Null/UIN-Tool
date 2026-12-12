@@ -1,11 +1,11 @@
 # UIN Tool
 
-![Version](https://img.shields.io/badge/version-8.1.0-blue)
-![Build](https://img.shields.io/badge/build-30-green)
-![Android](https://img.shields.io/badge/Android-6.0%2B-brightgreen)
+![Version](https://img.shields.io/badge/version-8.2.0-blue)
+![Build](https://img.shields.io/badge/build-31-green)
+![Android](https://img.shields.io/badge/Android-7.0%2B-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-orange)
-![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-purple)
-![Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.09.00-blue)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-purple)
+![Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.12.00-blue)
 
 ## App Introduction
 
@@ -18,7 +18,8 @@ UIN Tool is an Android plugin framework application rebuilt with Kotlin + Jetpac
 - **Efficient**: Native performance, Web plugins support hot updates without recompilation
 - **Easy to use**: Visual development wizard, create plugins without complex configuration
 - **Flexible**: Supports grid/list view switching, supports category management
-- **Modern**: Built on Jetpack Compose, Material 3 design language
+- **Modern**: Built on Jetpack Compose with a unified UI framework behind every component
+- **Skinnable**: Default (Material 3), Neumorphism and Miuix (experimental) are three peer skins with instant whole-app switching
 - **Powerful**: Built-in PRoot Linux environment, supports Python/Node.js/PHP backends
 - **Graphical**: Built-in X11 desktop and single-app sessions, rendered by an in-app RFB viewer
 - **Persistent**: Plugin data independently stored, user data automatically preserved on updates
@@ -108,14 +109,14 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 ## Version Information
 
-### Current Version: v8.1.0 (Build 30)
+### Current Version: v8.2.0 (Build 31)
 
 | Item | Info |
 |------|------|
-| Version Name | 8.1.0 |
-| Version Code | 30 |
-| Update Date | December 5, 2026 |
-| Minimum Android | 6.0 (API 23) |
+| Version Name | 8.2.0 |
+| Version Code | 31 |
+| Update Date | December 12, 2026 |
+| Minimum Android | 7.0 (API 24) |
 | Target Android | 9 (API 28) |
 | Compile SDK | 37 |
 | Architecture | arm64-v8a |
@@ -124,6 +125,7 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 | Version | Build | Date | Highlights |
 |---------|-------|------|------------|
+| v8.2.0 | 31 | 2026-12-12 | Unified UI framework: Default / Neumorphism / Miuix (experimental) become three peer skins with instant switching; pull-to-refresh, fast scrollbar, dialogs, bottom navigation and system bars unified; Kotlin 2.5.0 / Compose BOM 2026.12.00 / Material 3 1.5.0, minimum Android 7.0 |
 | v8.1.0 | 30 | 2026-12-05 | Graphical Desktop 2.0 (favorites / recents, session replacement confirmation, notification Open); Open With adds Linux apps, and plugins/graphical apps can be made default by long press |
 | v8.0.0 | 29 | 2026-12-04 | Built-in graphical desktop: Xvfb + x11vnc server with an in-app Kotlin RFB viewer, desktop and single-app sessions on three backends, new plugin x11 bridge; merged-usr rootfs (24.1 MiB, was 42.1 MiB) and a smaller APK |
 | v7.1.0 | 28 | 2026-11-27 | Plugin security focus (TPK JAR v1 signing, trust store, integrity checks and a private mirror; declarative permissions removed), native plugins unified on host UinViews controls; file picker rewritten as a single pane with file-manager swipe multi-select; app icon badges and random `data/app` folders in the file page; paused and resumed plugin downloads, unified onboarding and dialog interactions |
@@ -222,6 +224,7 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 | UI personalization | Corner radius | Done | 7 options |
 | UI personalization | Size configuration | Done | Buttons/spacing/icons |
 | UI personalization | Font configuration | Done | Size/weight |
+| UI personalization | Skin framework | Done | Default / Neumorphism / Miuix peers (v8.2.0) |
 | UI personalization | Import/export | Done | Configuration backup |
 | Desktop widgets | 3x3 widget | Done | Shows 9 plugins |
 | Desktop widgets | 1x1 shortcut | Done | Single plugin shortcut |
@@ -232,9 +235,10 @@ File icons are coloured by type (images, video, audio, documents, code, archives
 
 | Technology | Version | Purpose |
 |------------|---------|---------|
-| Kotlin | 2.4.21 | Main development language |
-| Jetpack Compose | BOM 2026.09.00 | Declarative UI (foundation / ui / animation 1.12.1) |
-| Compose Material 3 | 1.4.0 | Material 3 components |
+| Kotlin | 2.5.0 | Main development language |
+| Jetpack Compose | BOM 2026.12.00 | Declarative UI (foundation / ui / animation 1.13.1) |
+| Compose Material 3 | 1.5.0 | Material 3 components |
+| miuix | 0.9.5-rc04 | Experimental third UI skin |
 | Android SDK | API 37 | Android framework |
 | OkHttp | 4.12.0 | HTTP client |
 | Sora Editor | 0.24.7 | Code editor |
@@ -369,7 +373,7 @@ Q: How do I develop my own plugin?
 A: Tap "Dev" → "Create Plugin" at the bottom and follow the wizard.
 
 Q: How do I customize UI colours and corner radius?
-A: Go to "Manage" → "UI Personalization" to adjust 38+ colours and 7 corner radius options.
+A: Go to "Manage" → "UI Personalization" to adjust 38+ colours and 7 corner radius options; the "Style" page also switches between Default / Neumorphism / Miuix skins.
 
 Q: How do I hand a file from the file manager to a plugin?
 A: Long-press the file → "Open with" → search and pick the plugin in the plugin section. The file is not copied into `.incoming/`; the plugin reads the original through `openData.filePath`.

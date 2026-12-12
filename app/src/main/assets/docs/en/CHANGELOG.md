@@ -12,6 +12,53 @@ This document records all important version updates and feature changes of UIN T
 
 ---
 
+## [8.2.0] - 2026-12-12
+
+> The unified UI framework lands: Default, Neumorphism and Miuix (experimental) become three peer skins with instant switching, while pull-to-refresh, scrollbars, dialogs, bottom navigation and system bars are brought onto the same components.
+
+### Three peer skins
+
+- "Manage" > "UI Personalization" > "Style" now shows three style cards: **Default (Material 3)**, **Neumorphism** and **Miuix (experimental)**. Selecting one switches the whole app to it; the three are mutually exclusive
+- The legacy `enableMiuix` / `enableNeumorphism` switches remain compatible: turning a switch on is the same as selecting that style, so the switch and the style cards can no longer disagree
+- Miuix is a **form skin, not a new palette**: switching keeps the current theme colours, light/dark mode, glass / ripple / font and gradient, and replaces only corner radii, sizes and type sizes. Cards and dropdowns no longer turn opaque white after switching
+- Miuix form language: centred large-title top bar collapsing to 52dp, capsule buttons, squircle cards and dialogs, 44dp button height, 24 / 16 / 13 / 20sp type, press-to-sink feedback, elastic overscroll and large-radius overlay hints
+- Default and Neumorphism now use the same unified component layer: shadows, dialogs, text fields, dropdowns and bottom navigation share one structure across all three skins
+- Existing miuix configurations migrate automatically (preset version 4): the old preset that forced the glass effect off and left the old palette behind is repaired, while user-modified colours are preserved
+- Style configurations are still stored per style and never overwrite each other; language, tab order, widgets and gradient remain global settings and do not change with the style
+
+### Unified components and interactions
+
+- New unified container layer: `Scaffold` / `Surface` / `Card` / top bar / drawer / bottom sheet / buttons / Badge are all wrapped by Unified components, giving page visuals a single entry point
+- Unified pull-to-refresh: plugin management, repository, logs, permissions, backup, file lists, APK extraction and the GitHub mirror share `UnifiedPullToRefreshBox`; Miuix uses the HyperOS indicator with "Pull down to refresh / Release to refresh / Refreshing… / Refreshed" hints
+- Miuix long lists gain a draggable fast scrollbar that works together with the collapsing large title
+- Text fields are unified as `UnifiedTextField`: Miuix always draws a visible border and follows the theme colour when focused; the plugin input-request dialog also uses the unified field
+- Dialogs / bottom sheets / toasts are unified: Miuix uses squircle dialogs with a 0.92 → 1.0 spring entrance and 22dp rounded overlay hints; Default / Neumorphism keep their previous look
+- Dropdown menus lose the white inner layer and grey glass ring; selected items now use the unified checkbox
+- The plugin page, plugin management, repository and code editor move onto the unified component layer, so buttons, cards, dividers, search fields and progress bars no longer have separate implementations per style
+
+### Navigation and system bars
+
+- The main bottom navigation becomes an opaque `surfaceVariant` capsule: it is no longer pure white and does not let scrolled content show through in glass mode; non-neumorphic styles add a 1dp `outlineVariant` border with no shadow, while Neumorphism keeps its raised look
+- Unselected navigation items use the theme navigation colour while they are still the factory grey; custom unselected colours are respected
+- The system navigation bar now follows the page background across the main screen, theme, onboarding, plugin host and XML launch themes, fixing the white strip in light mode
+- The file manager bottom bar and file-page dropdown menus now use `surfaceVariant`, matching the main bottom navigation
+
+### Fixes
+
+- Fixed `updateBoolean` silently doing nothing when the configuration had no `experimental` section, which made some switches unresponsive
+- Fixed plugin list cards under Miuix clipping their version / category line because of the fixed 72dp height
+- Fixed double locking in the disk cache `memPut`
+- Fixed the bottom navigation showing scrolled content through it and looking grey in glass mode
+
+### Build and compatibility
+
+- Kotlin 2.5.0, Compose BOM 2026.12.00 (foundation / ui / animation 1.13.1), Material 3 1.5.0, Lifecycle 2.10.0
+- Added `top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc04` as the experimental third skin, excluding the Android-unneeded `kotlin-dom-api-compat`
+- Removed the unused `io.github.sridhar-sp:neumorphic`
+- Minimum Android version 6.0 → 7.0 (API 23 → 24); targetSdk remains 28; compileSdk 37 (minor 2)
+- CI adds a Material 3 import boundary check so new code cannot bypass the Unified layer
+- Version 8.2.0 / versionCode 31
+
 ## [8.1.0] - 2026-12-05
 
 > Graphical Desktop 2.0 and an expanded Open With: the launcher gains favorites/recent, and plugins plus Linux graphical apps can be made the default opener by long press.
@@ -1366,9 +1413,9 @@ v4.0.0 is a major refactoring, please note before upgrading:
 
 | Item | Info |
 |------|------|
-| Document Version | 8.1.0 |
-| Last Updated | December 5, 2026 |
-| Corresponding App Version | v8.1.0 (Build 30) |
+| Document Version | 8.2.0 |
+| Last Updated | December 12, 2026 |
+| Corresponding App Version | v8.2.0 (Build 31) |
 
 ---
 

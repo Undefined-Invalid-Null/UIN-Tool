@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.UIN.Tool.ui.components.unified.UnifiedContainerCard
 import com.UIN.Tool.ui.components.unified.UnifiedDialogTextButton
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.dialogBackgroundOf
@@ -124,7 +125,7 @@ fun UpdateDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        Card(
+        UnifiedContainerCard(
             modifier = Modifier
                 // e22：更新说明能拖到几十行 —— 宽、高一起封顶，正文区自己滚，
                 // 底下那排「下载 / 手动下载 / 忽略」按钮才不会被顶出屏幕。

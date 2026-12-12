@@ -20,7 +20,7 @@
     "glass_background": "#B3FFFFFF",
     "disabled": "#FFBDBDBD",
     "status_bar": "#FF0F2838",
-    "navigation_bar": "#FFFFFFFF",
+    "navigation_bar": "#FFF5F7FA",
     "nav_selected": "#FF1A3A4A",
     "nav_unselected": "#FF9AA6B2"
   },

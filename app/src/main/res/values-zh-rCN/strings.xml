@@ -1623,6 +1623,7 @@
     <string name="github_mirror_list_n_format_name_url"># GitHub 镜像站列表\n# 格式: 名称|URL|备注\n\n</string>
     <string name="glass_background_color">半透明背景色</string>
     <string name="glass_effect">半透明效果</string>
+    <string name="enable_miuix">Miuix 皮肤（实验）</string>
     <string name="enable_neumorphism">启用新拟态</string>
     <string name="neumorphism_intensity">阴影强度</string>
     <string name="intensity_light">轻</string>
@@ -2683,6 +2684,8 @@
     <string name="style_default_subtitle">标准配色方案</string>
     <string name="style_neumorphism_title">新拟态</string>
     <string name="style_neumorphism_subtitle">柔和阴影与浮雕效果</string>
+    <string name="style_miuix_title">Miuix</string>
+    <string name="style_miuix_subtitle">HyperOS 风格：居中顶栏、胶囊按钮、squircle 卡片、更大字号与弹性回弹</string>
     <string name="current_style">当前风格: %1$s</string>
     <string name="border_settings">边框粗细设置</string>
     <string name="border_settings_coming_soon">边框粗细设置即将推出</string>
@@ -3075,4 +3078,8 @@
     <string name="gui_program_starting">正在启动 %1$s…</string>
     <string name="gui_program_launch_failed_detail">启动失败：%1$s</string>
     <string name="gui_stop_confirm">会话里的程序会全部结束。只是暂时离开请用「关闭」。</string>
+    <string name="pull_to_refresh_hint">下拉刷新</string>
+    <string name="release_to_refresh_hint">松开刷新</string>
+    <string name="refreshing_hint">正在刷新\u2026</string>
+    <string name="refresh_done_hint">刷新完成</string>
 </resources>

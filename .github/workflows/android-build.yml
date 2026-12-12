@@ -57,6 +57,11 @@ jobs:
       - name: Check strings.xml parity
         run: python3 scripts/check_strings_parity.py
 
+      # 8.2.0：皮肤层迁移期守卫。ui/components/unified/ 与 ui/theme/ 之外
+      # 不允许新增 Material3 视觉组件 import，白名单只减不增。
+      - name: Check Material3 import boundary
+        run: python3 scripts/check_material3_imports.py
+
       # 7.1.0：host-sdk.jar 两份副本必须逐字节一致，否则插件作者拿到的 API
       # 与 App 实际编译的 API 会悄悄分叉（历史上已经踩过一次）。
       - name: Verify host-sdk.jar copies match
@@ -83,7 +88,7 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
 
-      # compileSdk 37 是硬约束（zstd-jni AAR 元数据 minCompileSdk=37，Compose foundation 1.12.1 同样要求）。
+      # compileSdk 37 是硬约束（zstd-jni AAR 元数据 minCompileSdk=37，Compose foundation 1.13 同样要求）。
       # AGP 在 license 已接受时会自动下载缺的平台，但显式装一次有两个好处：
       # 装不上立刻看到明确报错，而不是拖到 :app:checkDebugAarMetadata 才炸。
       - name: Install compileSdk platform (best effort)
@@ -178,7 +183,7 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
 
-      # compileSdk 37 是硬约束（zstd-jni AAR 元数据 minCompileSdk=37，Compose foundation 1.12.1 同样要求）。
+      # compileSdk 37 是硬约束（zstd-jni AAR 元数据 minCompileSdk=37，Compose foundation 1.13 同样要求）。
       # AGP 在 license 已接受时会自动下载缺的平台，但显式装一次有两个好处：
       # 装不上立刻看到明确报错，而不是拖到 :app:checkDebugAarMetadata 才炸。
       - name: Install compileSdk platform (best effort)

@@ -28,16 +28,18 @@ object DiskCache {
 
     private fun memGet(hash: String): ByteArray? = synchronized(memoryLock) { memoryCache[hash] }
 
-    private fun memPut(hash: String, data: ByteArray) = synchronized(memoryLock) {
-        if (data.size > MEMORY_CACHE_MAX_BYTES) return
-        memoryCache[hash]?.let { memoryBytes -= it.size }
-        memoryCache[hash] = data
-        memoryBytes += data.size
-        val it = memoryCache.entries.iterator()
-        while (memoryBytes > MEMORY_CACHE_MAX_BYTES && it.hasNext()) {
-            val eldest = it.next()
-            memoryBytes -= eldest.value.size
-            it.remove()
+    private fun memPut(hash: String, data: ByteArray) {
+        synchronized(memoryLock) {
+            if (data.size > MEMORY_CACHE_MAX_BYTES) return
+            memoryCache[hash]?.let { memoryBytes -= it.size }
+            memoryCache[hash] = data
+            memoryBytes += data.size
+            val it = memoryCache.entries.iterator()
+            while (memoryBytes > MEMORY_CACHE_MAX_BYTES && it.hasNext()) {
+                val eldest = it.next()
+                memoryBytes -= eldest.value.size
+                it.remove()
+            }
         }
     }
 

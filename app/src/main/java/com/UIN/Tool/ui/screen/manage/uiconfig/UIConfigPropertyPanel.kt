@@ -1,5 +1,6 @@
 package com.UIN.Tool.ui.screen.manage.uiconfig
 
+import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenuItem
 import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -217,7 +218,7 @@ fun DropdownPropertyRow(
                     .clip(RoundedCornerShape(AppDimens.inputCornerRadius))
             ) {
                 options.forEach { (optionValue, optionName) ->
-                    DropdownMenuItem(
+                    UnifiedDropdownMenuItem(
                         text = {
                             Text(
                                 text = optionName,

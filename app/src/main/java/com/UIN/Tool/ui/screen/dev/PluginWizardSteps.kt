@@ -1,6 +1,7 @@
 // ui/screen/dev/PluginWizardSteps.kt
 package com.UIN.Tool.ui.screen.dev
 
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import com.UIN.Tool.R
 import com.UIN.Tool.utils.Str
 import android.graphics.Bitmap
@@ -804,7 +805,7 @@ fun PackageStep(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     if (isCompiling) {
-                        CircularProgressIndicator(
+                        UnifiedCircularProgressIndicator(
                             modifier = Modifier.size(48.dp),
                             color = MaterialTheme.colorScheme.primary
                         )

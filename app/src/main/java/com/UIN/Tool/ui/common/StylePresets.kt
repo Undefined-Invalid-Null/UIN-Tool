@@ -115,7 +115,7 @@ object StylePresets {
         glassBackgroundColor = "#B3FFFFFF",
         disabledColor = "#FFBDBDBD",
         statusBarColor = "#FF0F2838",
-        navigationBarColor = "#FFFFFFFF",
+        navigationBarColor = "#FFF5F7FA",
         navSelectedColor = "#FF1A3A4A",
         navUnselectedColor = "#FF9AA6B2",
         // 深色配色模仿新拟态深色（用户拍板）：primary/accent/背景对齐 NEUMORPHISM；
@@ -140,7 +140,7 @@ object StylePresets {
         glassBackgroundColorDark = "#B3343B44",
         disabledColorDark = "#FF666666",
         statusBarColorDark = "#FF1F1F1F",
-        navigationBarColorDark = "#FF2A2A2A",
+        navigationBarColorDark = "#FF2A2E34",
         navSelectedColorDark = "#FF8B949E",
         navUnselectedColorDark = "#FF7A7A7A",
         cornerRadiusSmall = 8f,
@@ -209,7 +209,7 @@ object StylePresets {
         glassBackgroundColor = "#B3FFFFFF",
         disabledColor = "#FFBDBDBD",
         statusBarColor = "#FF374151",
-        navigationBarColor = "#FFFFFFFF",
+        navigationBarColor = "#FFECECEC",
         navSelectedColor = "#FF4A5568",
         navUnselectedColor = "#FF9A9A9A",
         primaryColorDark = "#FF7A8490",
@@ -231,7 +231,7 @@ object StylePresets {
         glassBackgroundColorDark = "#B32A2A2A",
         disabledColorDark = "#FF666666",
         statusBarColorDark = "#FF1F1F1F",
-        navigationBarColorDark = "#FF2A2A2A",
+        navigationBarColorDark = "#FF2B2B2B",
         navSelectedColorDark = "#FF8B949E",
         navUnselectedColorDark = "#FF7A7A7A",
         cornerRadiusSmall = 10f,
@@ -274,9 +274,118 @@ object StylePresets {
         gradientColors = listOf("#FFE4E4E4", "#FFEFEFEF", "#FFF9F9F9")
     )
 
+    /**
+     * 第三套皮肤：miuix。
+     *
+     * 与「默认 / 新拟态」完全同级：它有自己的形状/尺寸预设，切到它时
+     * [StyleManager.switchStyle] 会像前两者一样整份换成这套值，再由
+     * [com.UIN.Tool.ui.theme.MiuixSkin] 把 Unified 组件渲染成 miuix 组件。
+     *
+     * 配色与默认风格保持一致（用户要求不改调色板），差异全部放在形态上：
+     * 更大更圆的 squircle 圆角、无拟物阴影、无渐变背景；
+     * 再叠加 miuix 组件的浮动 label 输入框、胶囊开关、勾选与按压反馈。
+     *
+     * 注意：切到 miuix 时配色 / 玻璃 / 字体并不会取这里的值，而是由
+     * StyleManager.miuixSeed 从 App 当前主题原样带入（miuix 只是形态皮肤，
+     * 不应该把用户选的调色板换成出厂白底）。这里的颜色字段仅作占位兜底。
+     */
+    val MIUIX = StylePreset(
+        name = "miuix",
+        displayName = "Miuix",
+        themeMode = "system",
+        primaryColor = "#FF1A3A4A",
+        primaryDarkColor = "#FF0F2838",
+        primaryLightColor = "#FF2D5A70",
+        accentColor = "#FF4A8A9E",
+        successColor = "#FF4CAF50",
+        warningColor = "#FFFF9800",
+        errorColor = "#FFF44336",
+        infoColor = "#FF2196F3",
+        textPrimaryColor = "#FF212121",
+        textSecondaryColor = "#FF757575",
+        textHintColor = "#FFBDBDBD",
+        textPrimaryInverseColor = "#FFFFFFFF",
+        backgroundColor = "#FFF5F7FA",
+        surfaceColor = "#FFFFFFFF",
+        surfaceVariantColor = "#FFF5F7FA",
+        dividerColor = "#FFE0E4E8",
+        glassBackgroundColor = "#B3FFFFFF",
+        disabledColor = "#FFBDBDBD",
+        statusBarColor = "#FF0F2838",
+        navigationBarColor = "#FFF5F7FA",
+        navSelectedColor = "#FF1A3A4A",
+        navUnselectedColor = "#FF9AA6B2",
+        primaryColorDark = "#FF9AA5B1",
+        primaryDarkColorDark = "#FFD0D0D0",
+        primaryLightColorDark = "#FFE6E6E6",
+        accentColorDark = "#FF9AA5B1",
+        successColorDark = "#FF66BB6A",
+        warningColorDark = "#FFFFB74D",
+        errorColorDark = "#FFFF6E6E",
+        infoColorDark = "#FF26C6DA",
+        textPrimaryColorDark = "#FFE8E8E8",
+        textSecondaryColorDark = "#FFA8A8A8",
+        textHintColorDark = "#FF6E6E6E",
+        textPrimaryInverseColorDark = "#FF1A1A1A",
+        backgroundColorDark = "#FF2A2E34",
+        surfaceColorDark = "#FF343B44",
+        surfaceVariantColorDark = "#FF2E343B",
+        dividerColorDark = "#FF484848",
+        glassBackgroundColorDark = "#B3343B44",
+        disabledColorDark = "#FF666666",
+        statusBarColorDark = "#FF1F1F1F",
+        navigationBarColorDark = "#FF2A2E34",
+        navSelectedColorDark = "#FF8B949E",
+        navUnselectedColorDark = "#FF7A7A7A",
+        cornerRadiusSmall = 12f,
+        cornerRadiusMedium = 18f,
+        cornerRadiusLarge = 24f,
+        cornerRadiusExtraLarge = 32f,
+        // 22 ≈ 44dp 按钮高度的一半：HyperOS 的胶囊按钮。
+        buttonCornerRadius = 22f,
+        cardCornerRadius = 24f,
+        dialogCornerRadius = 32f,
+        inputCornerRadius = 20f,
+        buttonHeight = 44f,
+        buttonMinWidth = 80f,
+        buttonElevation = 0f,
+        cardElevation = 0f,
+        cardPadding = 16f,
+        spacingSmall = 4f,
+        spacingMedium = 8f,
+        spacingLarge = 16f,
+        iconSizeSmall = 16f,
+        iconSizeMedium = 20f,
+        iconSizeLarge = 24f,
+        progressHeight = 4f,
+        // miuix 的正文是 17sp、脚注 13sp、标题 20sp。这里取略保守的一档
+        // （16/13/20/24），既能把 App 里 400+ 处 typography 调用整体放大，
+        // 又不至于把紧凑列表撑破。显式写死 fontSize 的地方不受这里影响。
+        titleTextSize = 24f,
+        bodyTextSize = 16f,
+        captionTextSize = 13f,
+        sectionTitleTextSize = 20f,
+        // 颜色/效果不再由预设决定（见 StyleManager.miuixSeed），这里取出厂兜底值。
+        enableGlassEffect = true,
+        enableRipple = true,
+        enableBold = true,
+        enableGradientBackground = false,
+        enableNeumorphism = false,
+        neumorphismIntensity = "light",
+        enableNeumorphismInset = true,
+        enableNeumorphismGlow = true,
+        animationSpeed = "medium",
+        gradientMode = "single",
+        gradientColor = "#FFF9F9F9",
+        gradientFrom = "bottom_right",
+        gradientTo = "top_left",
+        gradientColors = listOf("#FFC4D6DF", "#FFD6E8F2", "#FFEAF4FA")
+    )
+
     private val presets = mapOf(
         DEFAULT.name to DEFAULT,
-        NEUMORPHISM.name to NEUMORPHISM
+        NEUMORPHISM.name to NEUMORPHISM,
+        MIUIX.name to MIUIX
     )
 
     fun getDefaults(styleName: String): StylePreset {

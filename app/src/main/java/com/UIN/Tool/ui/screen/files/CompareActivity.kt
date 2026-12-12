@@ -1,6 +1,9 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/CompareActivity.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
+import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenuItem
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenu
 import android.content.Context
 import android.content.Intent
@@ -48,6 +51,7 @@ import com.UIN.Tool.R
 import com.UIN.Tool.ui.components.unified.ManageTopAppBar
 import com.UIN.Tool.ui.components.unified.UnifiedCaptionText
 import com.UIN.Tool.ui.components.unified.UnifiedIconButton
+import com.UIN.Tool.ui.components.unified.UnifiedLinearProgressIndicator
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.theme.UINToolTheme
 import com.UIN.Tool.utils.Str
@@ -923,7 +927,7 @@ private fun CompareRoot(leftPath: String, rightPath: String, onExit: () -> Unit)
         recomputing = false
     }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -992,7 +996,7 @@ private fun CompareNote(text: String, padding: PaddingValues, loading: Boolean =
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (loading) {
-                CircularProgressIndicator(modifier = Modifier.size(44.dp))
+                UnifiedCircularProgressIndicator(modifier = Modifier.size(44.dp))
                 Spacer(modifier = Modifier.height(12.dp))
             }
             UnifiedCaptionText(text = text, textAlign = TextAlign.Center)
@@ -1069,12 +1073,12 @@ private fun CompareMenu(
     // 每条都**内联**写：DropdownMenuItem 的接收者类型随 material3 版本在
     // 「顶层函数 / DropdownMenuScope 成员」之间变过，抽成 helper 反而可能拿不到接收者。
     UnifiedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-        DropdownMenuItem(
+        UnifiedDropdownMenuItem(
             text = { Text(Str.get(R.string.cmp_view_mode), color = hintColor) },
             enabled = false,
             onClick = {}
         )
-        DropdownMenuItem(
+        UnifiedDropdownMenuItem(
             text = { Text(Str.get(R.string.cmp_view_side)) },
             leadingIcon = {
                 if (!unified) Icon(Icons.Default.Check, null, tint = tick)
@@ -1085,7 +1089,7 @@ private fun CompareMenu(
                 open = false
             }
         )
-        DropdownMenuItem(
+        UnifiedDropdownMenuItem(
             text = { Text(Str.get(R.string.cmp_view_unified)) },
             leadingIcon = {
                 if (unified) Icon(Icons.Default.Check, null, tint = tick)
@@ -1099,13 +1103,13 @@ private fun CompareMenu(
 
         // 对比深度：归档 / 文件夹才有档可选（文本与单文件不摆，见 modeOptionsFor）
         if (modeOptions.isNotEmpty()) {
-            DropdownMenuItem(
+            UnifiedDropdownMenuItem(
                 text = { Text(Str.get(R.string.cmp_mode_title), color = hintColor) },
                 enabled = false,
                 onClick = {}
             )
             modeOptions.forEach { opt ->
-                DropdownMenuItem(
+                UnifiedDropdownMenuItem(
                     text = { Text(Str.get(modeLabelRes(opt))) },
                     leadingIcon = {
                         if (mode == opt) Icon(Icons.Default.Check, null, tint = tick)
@@ -1118,7 +1122,7 @@ private fun CompareMenu(
                 )
             }
             // 档位是干什么的，得有人说明 —— 收进菜单里也得看得见
-            DropdownMenuItem(
+            UnifiedDropdownMenuItem(
                 text = {
                     UnifiedCaptionText(
                         text = Str.get(modeHintRes(mode)),
@@ -1133,12 +1137,12 @@ private fun CompareMenu(
         // 文本口径：只有文本对比有意义（e15 P2-14）—— 归档/文件夹那边
         // 「只看差异」本来就是默认，「忽略大小写 / 空白」比的是文本行
         if (kind == CompareKind.TEXT) {
-            DropdownMenuItem(
+            UnifiedDropdownMenuItem(
                 text = { Text(Str.get(R.string.cmp_options_title), color = hintColor) },
                 enabled = false,
                 onClick = {}
             )
-            DropdownMenuItem(
+            UnifiedDropdownMenuItem(
                 text = { Text(Str.get(R.string.cmp_only_diff)) },
                 leadingIcon = {
                     if (onlyDiff) Icon(Icons.Default.Check, null, tint = tick)
@@ -1146,7 +1150,7 @@ private fun CompareMenu(
                 },
                 onClick = { onOnlyDiffChange(!onlyDiff) }
             )
-            DropdownMenuItem(
+            UnifiedDropdownMenuItem(
                 text = { Text(Str.get(R.string.cmp_ignore_case)) },
                 leadingIcon = {
                     if (ignoreCase) Icon(Icons.Default.Check, null, tint = tick)
@@ -1154,7 +1158,7 @@ private fun CompareMenu(
                 },
                 onClick = { onIgnoreCaseChange(!ignoreCase) }
             )
-            DropdownMenuItem(
+            UnifiedDropdownMenuItem(
                 text = { Text(Str.get(R.string.cmp_ignore_space)) },
                 leadingIcon = {
                     if (ignoreSpace) Icon(Icons.Default.Check, null, tint = tick)
@@ -1294,7 +1298,9 @@ private fun CompareBody(
         // 口径重算期间不换页（见 CompareRoot）：旧结果留着，只压一条细进度条。
         // 没有它的话，开关拨完列表纹丝不动，用户同样会当成「点了没反应」。
         if (recomputing) {
-            LinearProgressIndicator(
+            UnifiedLinearProgressIndicator(
+                progress = 0f,
+                indeterminate = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 2.dp),

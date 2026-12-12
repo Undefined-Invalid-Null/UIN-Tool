@@ -25,6 +25,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.UIN.Tool.ui.components.unified.UnifiedCenterAlignedTopAppBar
+import com.UIN.Tool.ui.components.unified.UnifiedModalDrawerSheet
+import com.UIN.Tool.ui.components.unified.UnifiedModalNavigationDrawer
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
 import com.UIN.Tool.ui.components.unified.UnifiedIconButton
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.theme.AppDimens
@@ -109,10 +113,10 @@ fun UIConfigSidebar(
     val textSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val primaryLight = MaterialTheme.colorScheme.primary
 
-    ModalNavigationDrawer(
+    UnifiedModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(
+            UnifiedModalDrawerSheet(
                 modifier = Modifier.width(280.dp).then(
                     if (UIConfig.isNeumorphismEnabled()) Modifier.neuRaised(RoundedCornerShape(topEnd = 16.dp), UIConfig.shouldUseDarkTheme(), NeuDefaults.Intensity.LIGHT, cornerRadius = 16.dp, backgroundColor = Color.Transparent)
                     else Modifier
@@ -205,9 +209,9 @@ fun UIConfigSidebar(
             }
         }
     ) {
-        Scaffold(
+        UnifiedScaffold(
             topBar = {
-                CenterAlignedTopAppBar(
+                UnifiedCenterAlignedTopAppBar(
                     title = { Text(Str.get(R.string.ui_personalization), fontSize = 18.sp) },
                     navigationIcon = {
                         UnifiedIconButton(

@@ -1,6 +1,7 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/permission/PermissionManagerScreen.kt
 package com.UIN.Tool.ui.screen.permission
 
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
 import com.UIN.Tool.R
 import com.UIN.Tool.utils.Str
 import android.Manifest
@@ -18,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -199,7 +199,7 @@ fun PermissionManagerScreen() {
             }
     }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -208,7 +208,7 @@ fun PermissionManagerScreen() {
             )
         }
     ) { paddingValues ->
-        PullToRefreshBox(
+        UnifiedPullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
                 scope.launch {
@@ -334,18 +334,13 @@ fun PermissionManagerScreen() {
                             )
                         }
 
-                        Checkbox(
+                        UnifiedCheckbox(
                             checked = granted,
                             onCheckedChange = {
                                 if (!granted) {
                                     requestPermission(item.permission)
                                 }
-                            },
-                            colors = CheckboxDefaults.colors(
-                                checkmarkColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedColor = MaterialTheme.colorScheme.primary,
-                                uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            }
                         )
                     }
                 }

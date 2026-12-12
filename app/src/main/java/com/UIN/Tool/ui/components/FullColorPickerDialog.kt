@@ -38,8 +38,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.dialogBackgroundOf
+import com.UIN.Tool.ui.components.unified.UnifiedSurface
 import com.UIN.Tool.ui.components.unified.UnifiedDialogTextButton
 import com.UIN.Tool.ui.components.unified.UnifiedSlider
+import com.UIN.Tool.ui.components.unified.UnifiedTextField
 import kotlin.math.roundToInt
 
 /**
@@ -133,7 +135,7 @@ fun FullColorPickerDialog(
         // 与 UnifiedDialog 同一套前提（decorFitsSystemWindows=false，IME 的 inset 才到得了这里）
         properties = DialogProperties(decorFitsSystemWindows = false)
     ) {
-        Surface(
+        UnifiedSurface(
             // 同 e6：`imePadding` 放最外层，免得背景一路铺到键盘底下
             modifier = Modifier
                 .imePadding()
@@ -176,7 +178,7 @@ fun FullColorPickerDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // 十六进制颜色值输入
-                OutlinedTextField(
+                UnifiedTextField(
                     value = hexInput,
                     onValueChange = {
                         val cleaned = it.trim().removePrefix("#").uppercase()
@@ -192,13 +194,10 @@ fun FullColorPickerDialog(
                         fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.background,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                        cursorColor = MaterialTheme.colorScheme.primary
-                    ),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                    shape = RoundedCornerShape(AppDimens.radiusSmall)
+                    shape = RoundedCornerShape(AppDimens.radiusSmall),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    autoFocus = false
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))

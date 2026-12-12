@@ -1,6 +1,11 @@
 package com.UIN.Tool.ui.components.unified
 
 import android.graphics.BlurMaskFilter
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Shader as AndroidShader
+import android.graphics.LinearGradient as AndroidLinearGradient
+import android.graphics.Shader.TileMode as AndroidTileMode
+import android.graphics.Path as AndroidPath
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateFloatAsState
@@ -21,7 +26,6 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -154,13 +158,11 @@ fun Modifier.neuRaised(
 ): Modifier = then(object : DrawModifier {
     override fun ContentDrawScope.draw() {
         val effectiveOffset = offset * intensity.factor
-        val paintShadowLight = Paint().also { paint ->
-            paint.asFrameworkPaint().also { nativePaint ->
-                nativePaint.isAntiAlias = true
-                nativePaint.isDither = true
-                nativePaint.color = shadowColorLight.toArgb()
-                if (effectiveOffset > 0) nativePaint.maskFilter = BlurMaskFilter(blurRadius * intensity.factor, BlurMaskFilter.Blur.NORMAL)
-            }
+        val paintShadowLight = AndroidPaint().also { nativePaint ->
+            nativePaint.isAntiAlias = true
+            nativePaint.isDither = true
+            nativePaint.color = shadowColorLight.toArgb()
+            if (effectiveOffset > 0) nativePaint.maskFilter = BlurMaskFilter(blurRadius * intensity.factor, BlurMaskFilter.Blur.NORMAL)
         }
         val lightOffset = when (lightSource) {
             NeuLightSource.LEFT_TOP -> Offset(-effectiveOffset, -effectiveOffset)
@@ -169,13 +171,11 @@ fun Modifier.neuRaised(
             NeuLightSource.RIGHT_BOTTOM -> Offset(effectiveOffset, effectiveOffset)
             else -> Offset(0f, 0f)
         }
-        val paintShadowDark = Paint().also { paint ->
-            paint.asFrameworkPaint().also { nativePaint ->
-                nativePaint.isAntiAlias = true
-                nativePaint.isDither = true
-                nativePaint.color = shadowColorDark.toArgb()
-                if (effectiveOffset > 0) nativePaint.maskFilter = BlurMaskFilter(blurRadius * intensity.factor, BlurMaskFilter.Blur.NORMAL)
-            }
+        val paintShadowDark = AndroidPaint().also { nativePaint ->
+            nativePaint.isAntiAlias = true
+            nativePaint.isDither = true
+            nativePaint.color = shadowColorDark.toArgb()
+            if (effectiveOffset > 0) nativePaint.maskFilter = BlurMaskFilter(blurRadius * intensity.factor, BlurMaskFilter.Blur.NORMAL)
         }
         val darkOffset = when (NeuLightSource.opposite(lightSource)) {
             NeuLightSource.LEFT_TOP -> Offset(-effectiveOffset, -effectiveOffset)
@@ -184,44 +184,52 @@ fun Modifier.neuRaised(
             NeuLightSource.RIGHT_BOTTOM -> Offset(effectiveOffset, effectiveOffset)
             else -> Offset(0f, 0f)
         }
-        drawIntoCanvas {
+        // 用 nativeCanvas 直接用 Android Paint 画阴影（避开 Compose Paint 类型不匹配）
+        drawIntoCanvas { canvas ->
+            val nativeCanvas = canvas.nativeCanvas!!
+            nativeCanvas.save()
             if (punchInterior) {
                 // 批次61：把「内容圆角矩形」从裁剪区挖掉（ClipOp.Difference），影子只落在
                 // 外圈 —— 内部不落任何影色，页面渐变/玻璃原样透出（等价挖空底板中心，
                 // 且无需离屏图层）。save/restore 包住裁剪，不影响后续 fillShape/drawContent。
                 val r = cornerRadius.toPx()
-                val interior = Path().apply {
-                    addRoundRect(RoundRect(0f, 0f, size.width, size.height, r, r))
+                val interior = AndroidPath().apply {
+                    addRoundRect(0f, 0f, size.width, size.height, r, r, android.graphics.Path.Direction.CW)
                 }
-                it.save()
-                it.clipPath(interior, ClipOp.Difference)
-                it.drawRoundRect(
-                    lightOffset.x, lightOffset.y,
-                    this.size.width + lightOffset.x, this.size.height + lightOffset.y,
-                    r, r,
-                    paintShadowLight
+                nativeCanvas.save()
+                nativeCanvas.clipPath(interior, android.graphics.Region.Op.DIFFERENCE)
+                nativeCanvas.drawRoundRect(
+                    android.graphics.RectF(
+                        lightOffset.x, lightOffset.y,
+                        size.width + lightOffset.x, size.height + lightOffset.y
+                    ),
+                    r, r, paintShadowLight
                 )
-                it.drawRoundRect(
-                    darkOffset.x, darkOffset.y,
-                    this.size.width + darkOffset.x, this.size.height + darkOffset.y,
-                    r, r,
-                    paintShadowDark
+                nativeCanvas.drawRoundRect(
+                    android.graphics.RectF(
+                        darkOffset.x, darkOffset.y,
+                        size.width + darkOffset.x, size.height + darkOffset.y
+                    ),
+                    r, r, paintShadowDark
                 )
-                it.restore()
+                nativeCanvas.restore()
             } else {
-                it.drawRoundRect(
-                    lightOffset.x, lightOffset.y,
-                    this.size.width + lightOffset.x, this.size.height + lightOffset.y,
-                    cornerRadius.toPx(), cornerRadius.toPx(),
-                    paintShadowLight
+                nativeCanvas.drawRoundRect(
+                    android.graphics.RectF(
+                        lightOffset.x, lightOffset.y,
+                        size.width + lightOffset.x, size.height + lightOffset.y
+                    ),
+                    cornerRadius.toPx(), cornerRadius.toPx(), paintShadowLight
                 )
-                it.drawRoundRect(
-                    darkOffset.x, darkOffset.y,
-                    this.size.width + darkOffset.x, this.size.height + darkOffset.y,
-                    cornerRadius.toPx(), cornerRadius.toPx(),
-                    paintShadowDark
+                nativeCanvas.drawRoundRect(
+                    android.graphics.RectF(
+                        darkOffset.x, darkOffset.y,
+                        size.width + darkOffset.x, size.height + darkOffset.y
+                    ),
+                    cornerRadius.toPx(), cornerRadius.toPx(), paintShadowDark
                 )
             }
+            nativeCanvas.restore()
         }
         // 批次60 收敛：补上 backgroundColor 语义 —— 按 shape 的轮廓在**影与内容之间**
         // 铺一层底色；默认透明 = 不铺底（与历史渲染一致），仅显式传色的调用点生效。
@@ -258,27 +266,23 @@ fun Modifier.neuInset(
         val effectiveBlur = blurRadius * intensity.factor
         val radius = cornerRadius.toPx()
 
-        val paintShadowLight = Paint().also { paint ->
-            paint.asFrameworkPaint().also { nativePaint ->
-                nativePaint.isAntiAlias = true
-                nativePaint.isDither = true
-                nativePaint.color = shadowColorLight.toArgb()
-                nativePaint.style = android.graphics.Paint.Style.STROKE
-                nativePaint.strokeWidth = effectiveOffset
-                if (effectiveOffset > 0) nativePaint.maskFilter =
-                    BlurMaskFilter(effectiveBlur, BlurMaskFilter.Blur.NORMAL)
-            }
+        val paintShadowLight = AndroidPaint().also { nativePaint ->
+            nativePaint.isAntiAlias = true
+            nativePaint.isDither = true
+            nativePaint.color = shadowColorLight.toArgb()
+            nativePaint.style = AndroidPaint.Style.STROKE
+            nativePaint.strokeWidth = effectiveOffset
+            if (effectiveOffset > 0) nativePaint.maskFilter =
+                BlurMaskFilter(effectiveBlur, BlurMaskFilter.Blur.NORMAL)
         }
-        val paintShadowDark = Paint().also { paint ->
-            paint.asFrameworkPaint().also { nativePaint ->
-                nativePaint.isAntiAlias = true
-                nativePaint.isDither = true
-                nativePaint.color = shadowColorDark.toArgb()
-                nativePaint.style = android.graphics.Paint.Style.STROKE
-                nativePaint.strokeWidth = effectiveOffset
-                if (effectiveOffset > 0) nativePaint.maskFilter =
-                    BlurMaskFilter(effectiveBlur, BlurMaskFilter.Blur.NORMAL)
-            }
+        val paintShadowDark = AndroidPaint().also { nativePaint ->
+            nativePaint.isAntiAlias = true
+            nativePaint.isDither = true
+            nativePaint.color = shadowColorDark.toArgb()
+            nativePaint.style = AndroidPaint.Style.STROKE
+            nativePaint.strokeWidth = effectiveOffset
+            if (effectiveOffset > 0) nativePaint.maskFilter =
+                BlurMaskFilter(effectiveBlur, BlurMaskFilter.Blur.NORMAL)
         }
 
         // v.txt 第 9 条：描边不再按偏移平移（那会把线推进边框内侧）。
@@ -300,7 +304,7 @@ fun Modifier.neuInset(
         val span = if (size.height > 0f) size.height else 1f
         val startY = if (topIsLight) 0f else span
         val endY = if (topIsLight) span else 0f
-        fun ringShader(argb: Int, lightSide: Boolean): android.graphics.Shader {
+        fun ringShader(argb: Int, lightSide: Boolean): AndroidShader {
             val solid = argb and 0x00FFFFFF
             fun a(alpha: Float) = solid or ((alpha.coerceIn(0f, 1f) * 255).toInt() shl 24)
             val colors = if (lightSide) {
@@ -308,14 +312,14 @@ fun Modifier.neuInset(
             } else {
                 intArrayOf(a(0f), a(0.5f), a(1f))
             }
-            return android.graphics.LinearGradient(
+            return AndroidLinearGradient(
                 0f, startY, 0f, endY,
                 colors, floatArrayOf(0f, 0.5f, 1f),
-                android.graphics.Shader.TileMode.CLAMP
+                AndroidTileMode.CLAMP
             )
         }
-        paintShadowLight.asFrameworkPaint().shader = ringShader(lightArgb, lightSide = true)
-        paintShadowDark.asFrameworkPaint().shader = ringShader(darkArgb, lightSide = false)
+        paintShadowLight.shader = ringShader(lightArgb, lightSide = true)
+        paintShadowDark.shader = ringShader(darkArgb, lightSide = false)
 
         // 批次60 收敛：补上 backgroundColor 语义 —— 铺底必须在内容**之前**（内凹描边画在
         // 内容之上，铺底若放在其后会盖住描边与内容）；默认透明 = 不铺底，历史渲染不变。
@@ -324,25 +328,23 @@ fun Modifier.neuInset(
         }
         drawContent()
 
-        drawIntoCanvas {
-            val shapePath = Path().also { p ->
-                p.addRoundRect(RoundRect(0f, 0f, size.width, size.height, radius, radius))
+        // 用 nativeCanvas 直接用 Android Paint 画描边
+        drawIntoCanvas { canvas ->
+            val nativeCanvas = canvas.nativeCanvas!!
+            nativeCanvas.save()
+            val shapePath = AndroidPath().also { p ->
+                p.addRoundRect(0f, 0f, size.width, size.height, radius, radius, android.graphics.Path.Direction.CW)
             }
-            it.save()
-            it.clipPath(shapePath)
-            it.drawRoundRect(
-                0f, 0f,
-                size.width, size.height,
-                radius, radius,
-                paintShadowDark
+            nativeCanvas.clipPath(shapePath)
+            nativeCanvas.drawRoundRect(
+                android.graphics.RectF(0f, 0f, size.width, size.height),
+                radius, radius, paintShadowDark
             )
-            it.drawRoundRect(
-                0f, 0f,
-                size.width, size.height,
-                radius, radius,
-                paintShadowLight
+            nativeCanvas.drawRoundRect(
+                android.graphics.RectF(0f, 0f, size.width, size.height),
+                radius, radius, paintShadowLight
             )
-            it.restore()
+            nativeCanvas.restore()
         }
     }
 })

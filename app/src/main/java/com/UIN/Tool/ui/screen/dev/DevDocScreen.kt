@@ -43,7 +43,7 @@ fun DevDocScreen() {
         DevDocItem(Icons.Default.People, Str.get(R.string.contributors), Str.get(R.string.list_of_contributors), "contributors")
     )
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(

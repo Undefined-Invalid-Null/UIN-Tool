@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,7 +24,7 @@ import com.UIN.Tool.ui.components.unified.ButtonSize
 import com.UIN.Tool.ui.components.unified.ButtonVariant
 import com.UIN.Tool.ui.components.unified.UnifiedButton
 import com.UIN.Tool.ui.components.unified.UnifiedDialog
-import com.UIN.Tool.ui.components.unified.dialogAutoFocus
+import com.UIN.Tool.ui.components.unified.UnifiedTextField
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.utils.Str
 import java.io.File
@@ -293,19 +292,20 @@ fun FileBatchRenameDialog(
 
                 if (replaceMode) {
                     Row(horizontalArrangement = Arrangement.spacedBy(AppDimens.spacingSmall)) {
-                        OutlinedTextField(
+                        UnifiedTextField(
                             value = findText,
                             onValueChange = { findText = it },
-                            label = { Text(Str.get(R.string.batch_rename_find)) },
+                            label = Str.get(R.string.batch_rename_find),
                             singleLine = true,
                             // j.txt 第 4 条：本模式下这格是最上面的输入框 —— 自动聚焦。
-                            modifier = Modifier.weight(1f).dialogAutoFocus()
+                            modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
+                        UnifiedTextField(
                             value = replaceText,
                             onValueChange = { replaceText = it },
-                            label = { Text(Str.get(R.string.batch_rename_replace)) },
+                            label = Str.get(R.string.batch_rename_replace),
                             singleLine = true,
+                            autoFocus = false,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -321,13 +321,13 @@ fun FileBatchRenameDialog(
                         )
                     }
                 } else {
-                    OutlinedTextField(
+                    UnifiedTextField(
                         value = template,
                         onValueChange = { template = it },
-                        label = { Text(Str.get(R.string.batch_rename_template)) },
+                        label = Str.get(R.string.batch_rename_template),
                         singleLine = true,
                         // j.txt 第 4 条：模板模式下这格是最上面的输入框 —— 自动聚焦。
-                        modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Text(
                         text = Str.get(R.string.batch_rename_template_hint),
@@ -335,18 +335,20 @@ fun FileBatchRenameDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(AppDimens.spacingSmall)) {
-                        OutlinedTextField(
+                        UnifiedTextField(
                             value = startText,
                             onValueChange = { startText = it },
-                            label = { Text(Str.get(R.string.batch_rename_start)) },
+                            label = Str.get(R.string.batch_rename_start),
                             singleLine = true,
+                            autoFocus = false,
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
+                        UnifiedTextField(
                             value = widthText,
                             onValueChange = { widthText = it },
-                            label = { Text(Str.get(R.string.batch_rename_width)) },
+                            label = Str.get(R.string.batch_rename_width),
                             singleLine = true,
+                            autoFocus = false,
                             modifier = Modifier.weight(1f)
                         )
                     }

@@ -12,7 +12,9 @@
         <item name="android:windowLightStatusBar">false</item>
         
         <!-- ===== 导航栏 ===== -->
-        <item name="android:navigationBarColor">@color/surface</item>
+        <!-- 用户要求：系统导航栏与页面背景同色，不要纯白。启动阶段（Compose 尚未接管时）
+             也走背景色，避免冷启动瞬间闪出一条白带。 -->
+        <item name="android:navigationBarColor">@color/background</item>
         <item name="android:windowLightNavigationBar">true</item>
         
         <!-- ===== 窗口背景 ===== -->

@@ -1,5 +1,7 @@
 package com.UIN.Tool.ui.screen.dev
 
+import com.UIN.Tool.ui.components.unified.UnifiedTextButton
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -13,12 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,7 +106,7 @@ fun AssetsManageDialog(onDismiss: () -> Unit) {
                     selected = tab == 1
                 ) { tab = 1 }
             }
-            HorizontalDivider()
+            UnifiedDivider()
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -234,7 +233,7 @@ fun AssetsManageDialog(onDismiss: () -> Unit) {
 /** 分页小按钮：选中态加粗 + 主色，未选中为次要色。 */
 @Composable
 private fun AssetTab(label: String, selected: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
+    UnifiedTextButton(onClick = onClick) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,

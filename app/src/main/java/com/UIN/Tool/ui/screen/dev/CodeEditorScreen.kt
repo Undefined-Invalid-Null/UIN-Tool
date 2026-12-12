@@ -5,6 +5,15 @@
 
 package com.UIN.Tool.ui.screen.dev
 
+import com.UIN.Tool.ui.components.unified.UnifiedModalDrawerSheet
+import com.UIN.Tool.ui.components.unified.UnifiedModalNavigationDrawer
+import com.UIN.Tool.ui.components.unified.UnifiedTopAppBar
+import com.UIN.Tool.ui.components.unified.UnifiedTextButton
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
+import com.UIN.Tool.ui.components.unified.UnifiedSurface
+import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenuItem
+import com.UIN.Tool.ui.components.unified.UnifiedSwitch
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenu
 import android.content.Context
 import android.graphics.Color as AndroidColor
@@ -66,21 +75,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.rememberDrawerState
@@ -1664,7 +1662,7 @@ fun ThemeSelectionDialog(
     Dialog(onDismissRequest = onDismiss) {
         // 6.2.0 批次17：与新建/重命名/删除弹窗统一 —— 改用与主应用同款渐变背景
         // （dialogBackgroundOf），原先 UnifiedCard(solid) 是纯色、风格割裂。
-        Surface(
+        UnifiedSurface(
             modifier = Modifier
                 // e22：`widthIn` 必须排在 `fillMaxWidth` **外面** —— 排反了是先按整屏
                 // 定宽、上限再套，等于白设（这三个选择器框在手机上一直铺满整屏，
@@ -1696,7 +1694,7 @@ fun ThemeSelectionDialog(
                         contentDescription = Str.get(R.string.cancel)
                     )
                 }
-                HorizontalDivider()
+                UnifiedDivider()
                 // 批次66追加：搜索框 —— 主题 51 个、语法 100+，靠肉眼翻太慢。
                 UnifiedTextField(
                     value = query,
@@ -1713,7 +1711,7 @@ fun ThemeSelectionDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
                 )
-                HorizontalDivider()
+                UnifiedDivider()
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(AppDimens.spacingSmall)
@@ -1806,7 +1804,7 @@ fun EncodingSelectionDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        Surface(
+        UnifiedSurface(
             modifier = Modifier
                 .widthIn(max = 480.dp)
                 .fillMaxWidth(AppDimens.dialogWidthFraction)
@@ -1845,7 +1843,7 @@ fun EncodingSelectionDialog(
                         vertical = AppDimens.spacingSmall
                     )
                 )
-                HorizontalDivider()
+                UnifiedDivider()
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(AppDimens.spacingSmall)
@@ -1908,7 +1906,7 @@ fun SyntaxSelectionDialog(
     }
     Dialog(onDismissRequest = onDismiss) {
         // 6.2.0 批次17：与主题选择器/新建/重命名等弹窗统一 —— 同款渐变背景。
-        Surface(
+        UnifiedSurface(
             modifier = Modifier
                 // e22：`widthIn` 必须排在 `fillMaxWidth` **外面** —— 排反了是先按整屏
                 // 定宽、上限再套，等于白设（这三个选择器框在手机上一直铺满整屏，
@@ -1940,7 +1938,7 @@ fun SyntaxSelectionDialog(
                         contentDescription = Str.get(R.string.cancel)
                     )
                 }
-                HorizontalDivider()
+                UnifiedDivider()
                 // 批次66追加：搜索框 —— 语法 100+，按名字先过滤再点。
                 UnifiedTextField(
                     value = query,
@@ -1957,7 +1955,7 @@ fun SyntaxSelectionDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
                 )
-                HorizontalDivider()
+                UnifiedDivider()
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(AppDimens.spacingSmall)
@@ -2093,7 +2091,7 @@ fun FileTreePanel(
                 )
             }
         }
-        HorizontalDivider()
+        UnifiedDivider()
         if (root == null) {
             UnifiedEmptyState(
                 title = Str.get(R.string.editor_no_project),
@@ -2412,11 +2410,11 @@ private fun FileNodeMenu(
             .width(170.dp)
             .background(AppColors.dialogBackground())
     ) {
-        DropdownMenuItem(
+        UnifiedDropdownMenuItem(
             text = { Text(Str.get(R.string.rename), style = MaterialTheme.typography.bodyMedium) },
             onClick = onRename
         )
-        DropdownMenuItem(
+        UnifiedDropdownMenuItem(
             text = {
                 Text(
                     Str.get(R.string.editor_delete),
@@ -2427,7 +2425,7 @@ private fun FileNodeMenu(
             onClick = onDelete
         )
         // 6.2.0：查看属性（名称/路径/类型/大小/修改时间）——非破坏性，只读信息。
-        DropdownMenuItem(
+        UnifiedDropdownMenuItem(
             text = { Text(Str.get(R.string.editor_properties), style = MaterialTheme.typography.bodyMedium) },
             onClick = onProperties
         )
@@ -2608,7 +2606,7 @@ private fun EditorTabRow(
             }
         }
     }
-    HorizontalDivider()
+    UnifiedDivider()
 }
 
 // ============================================================
@@ -2668,7 +2666,7 @@ private fun EditorInfoBar(
             )
         }
     }
-    HorizontalDivider()
+    UnifiedDivider()
 }
 
 // ============================================================
@@ -2691,7 +2689,7 @@ private fun EditorStatusBar(
     savePercent: Int? = null,
     onOpenSettings: () -> Unit
 ) {
-    HorizontalDivider()
+    UnifiedDivider()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2735,7 +2733,7 @@ private fun EditorStatusBar(
                     color = MaterialTheme.colorScheme.error
                 )
             }
-            TextButton(
+            UnifiedTextButton(
                 onClick = onPickCharset,
                 contentPadding = PaddingValues(
                     horizontal = AppDimens.spacingSmall,
@@ -2823,7 +2821,7 @@ private fun PageSwitcher(
                     keyboardActions = KeyboardActions(onDone = { jump() }),
                     modifier = Modifier.fillMaxWidth()
                 )
-                HorizontalDivider()
+                UnifiedDivider()
                 // 批次44 修「点分页即崩」：弹层用**固有尺寸(intrinsics)**测量内容，LazyColumn 是
                 // SubcomposeLayout、不提供 intrinsics → IllegalStateException（改普通 Column + 限高滚动）。
                 // 批次50 修「点分页卡死」：GB 级文件 totalPages 上万（24.txt = 16858 页），
@@ -2854,7 +2852,7 @@ private fun PageSwitcher(
                         )
                     }
                     for (p in start..end) {
-                        DropdownMenuItem(
+                        UnifiedDropdownMenuItem(
                             text = { Text(Str.get(R.string.editor_page_item, p)) },
                             onClick = {
                                 onJumpPage(p)
@@ -3113,7 +3111,7 @@ private fun SearchPanel(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = onCancelWhole) {
+                UnifiedTextButton(onClick = onCancelWhole) {
                     Text(
                         text = Str.get(R.string.cancel),
                         style = MaterialTheme.typography.labelSmall
@@ -3159,7 +3157,7 @@ private fun SearchPanel(
                 // 批次56（用户指定）：重搜/「全部结果」并入状态行右侧 —— 不再单占一行
                 //（面板更矮）；面板内结果列表已移除，「全部结果」是浏览与选择匹配的唯一入口。
                 if (canRefresh) {
-                    TextButton(onClick = {
+                    UnifiedTextButton(onClick = {
                         matchIdx = -1
                         onWholeSearch(query, caseSensitive, wholeWord, useRegex)
                     }) {
@@ -3171,7 +3169,7 @@ private fun SearchPanel(
                 }
                 if (hasResults) {
                     // l.txt 第 13 条：一步到整页 —— 中间那层弹窗去掉。
-                    TextButton(onClick = { showFullPage = true }) {
+                    UnifiedTextButton(onClick = { showFullPage = true }) {
                         Text(
                             text = Str.get(R.string.editor_search_full_btn),
                             style = MaterialTheme.typography.labelSmall
@@ -3248,7 +3246,7 @@ private fun SearchPanel(
             // i.txt 第 10 条：Dialog 窗口后面没有主页面渐变，必须自己铺一层；
             // 无渐变时退回不透明底色。
             val brush = pageGradientBrush()
-            Surface(
+            UnifiedSurface(
                 modifier = Modifier
                     .fillMaxSize()
                     .systemBarsPadding(),
@@ -3405,8 +3403,8 @@ private fun EditorFullResultsContent(
         val rows = if (filterText.isEmpty()) indexedRows else (activeFilter?.hits ?: emptyList())
         val scanned = if (filterText.isEmpty()) 0 else (activeFilter?.scanned ?: 0)
         if (filterText.isNotEmpty() && scanned < allRows.size) {
-            LinearProgressIndicator(
-                progress = { scanned.toFloat() / allRows.size.coerceAtLeast(1) },
+            UnifiedLinearProgressIndicator(
+                progress = scanned.toFloat() / allRows.size.coerceAtLeast(1),
                 modifier = Modifier.fillMaxWidth()
             )
             Text(
@@ -3704,7 +3702,7 @@ private fun EditorActionMenu(
         // 局部函数也必须标 @Composable，否则无法在其中调用 DropdownMenuItem / Icon 等组合函数。
         @Composable
         fun item(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
-            DropdownMenuItem(
+            UnifiedDropdownMenuItem(
                 text = { Text(label) },
                 leadingIcon = { Icon(icon, contentDescription = null) },
                 enabled = enabled && !readOnly,
@@ -3714,7 +3712,7 @@ private fun EditorActionMenu(
 
         item(Icons.Default.Undo, Str.get(R.string.editor_undo), enabled = e?.canUndo() == true) { e?.undo() }
         item(Icons.Default.Redo, Str.get(R.string.editor_redo), enabled = e?.canRedo() == true) { e?.redo() }
-        HorizontalDivider()
+        UnifiedDivider()
         item(Icons.Default.ContentCut, Str.get(R.string.editor_cut)) { e?.cutText() }
         item(Icons.Default.ContentCopy, Str.get(R.string.editor_copy)) { e?.copyText() }
         item(Icons.Default.ContentPaste, Str.get(R.string.editor_paste)) { e?.pasteText() }
@@ -3730,7 +3728,7 @@ private fun EditorActionMenu(
         // 批次63 追加要求：选区里没识别到链接就**不显示**这一项（与选中弹窗按钮同一口径，
         // 免得出现点了只会 toast「没识别到」的死入口）；翻译只要有选区就留着。
         if (!selText.isNullOrBlank() && findLinks(selText).isNotEmpty()) {
-            DropdownMenuItem(
+            UnifiedDropdownMenuItem(
                 text = { Text(Str.get(R.string.editor_open_link)) },
                 leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
                 onClick = {
@@ -3740,7 +3738,7 @@ private fun EditorActionMenu(
                 }
             )
         }
-        DropdownMenuItem(
+        UnifiedDropdownMenuItem(
             text = { Text(Str.get(R.string.editor_translate)) },
             leadingIcon = { Icon(Icons.Default.Translate, contentDescription = null) },
             enabled = !selText.isNullOrBlank(),
@@ -3750,7 +3748,7 @@ private fun EditorActionMenu(
                 if (t != null) onTranslate(t)
             }
         )
-        HorizontalDivider()
+        UnifiedDivider()
         // 6.2.0 批次39（SE 审计 T2-13）：整行类操作补齐 —— 此前只有「重复行」，
         // 剪切整行 / 选中当前行都没有入口（软键盘长按只能选词）。
         // 注：不加「复制整行」——`copyText()` 无参版内部就是 `copyText(true)`
@@ -3778,7 +3776,7 @@ private fun EditorActionMenu(
         ) {
             onFormat()
         }
-        HorizontalDivider()
+        UnifiedDivider()
         // 6.2.0 批次39（SE 审计 T2-13）：长配置文件里快速跳到文首/文末。
         item(Icons.Default.VerticalAlignTop, Str.get(R.string.editor_goto_doc_start), enabled = e != null) {
             e?.moveSelection(SelectionMovement.TEXT_START)
@@ -3787,7 +3785,7 @@ private fun EditorActionMenu(
             e?.moveSelection(SelectionMovement.TEXT_END)
         }
         // 跳转到行只读也能用（只是移动光标）。
-        DropdownMenuItem(
+        UnifiedDropdownMenuItem(
             text = { Text(Str.get(R.string.editor_goto_line)) },
             leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null) },
             enabled = e != null,
@@ -3897,7 +3895,7 @@ private fun SettingsSheet(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            HorizontalDivider()
+            UnifiedDivider()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -3918,7 +3916,7 @@ private fun SettingsSheet(
             // 默认（浅 light-plus / 深 github-dark-dimmed）——按钮显示当前生效主题，
             // 用户没选过时跟随软件深浅变化，选过的以所选为准。
             SettingRow(Str.get(R.string.editor_theme)) {
-                TextButton(onClick = onOpenThemePicker) {
+                UnifiedTextButton(onClick = onOpenThemePicker) {
                     Text(text = resolvedEditorTheme(settings))
                 }
             }
@@ -4060,13 +4058,13 @@ private fun SettingsSheet(
             SettingsGroupDivider()
             // 语法 / 主题文件管理：SAF 批量导入 + 删除用户文件（内置只读）
             SettingRow(Str.get(R.string.editor_assets_title), onClick = onOpenAssetsManage) {
-                TextButton(onClick = onOpenAssetsManage) {
+                UnifiedTextButton(onClick = onOpenAssetsManage) {
                     Text(Str.get(R.string.manage))
                 }
             }
             // 翻译接口管理：启停内置通道 + 自定义 LibreTranslate 兼容接口
             SettingRow(Str.get(R.string.editor_translate_api_manage), onClick = onOpenTranslateManage) {
-                TextButton(onClick = onOpenTranslateManage) {
+                UnifiedTextButton(onClick = onOpenTranslateManage) {
                     Text(Str.get(R.string.manage))
                 }
             }
@@ -4101,13 +4099,13 @@ private fun SettingRow(label: String, onClick: (() -> Unit)? = null, content: @C
 
 /**
  * 批次66追加（用户「按照类别用横线划分」）：设置页的组间横线 —— 与
- * 「语法 / 主题文件管理」入口上方那条完全同款（上留白 + 一条 [HorizontalDivider]，
+ * 「语法 / 主题文件管理」入口上方那条完全同款（上留白 + 一条 [UnifiedDivider]，
  * 下方由行自身的上下内边距补出对称留白）。
  */
 @Composable
 private fun SettingsGroupDivider() {
     Spacer(modifier = Modifier.height(AppDimens.spacingSmall))
-    HorizontalDivider()
+    UnifiedDivider()
 }
 
 @Composable
@@ -4151,7 +4149,7 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onChange)
+        UnifiedSwitch(checked = checked, onCheckedChange = onChange)
     }
 }
 
@@ -4195,7 +4193,7 @@ private fun SegmentedRow(
                 .horizontalScroll(rememberScrollState())
         ) {
             options.forEach { (text, value) ->
-                TextButton(onClick = { onSelect(value) }) {
+                UnifiedTextButton(onClick = { onSelect(value) }) {
                     Text(
                         text = text,
                         color = if (selected == value) MaterialTheme.colorScheme.primary
@@ -4516,7 +4514,7 @@ fun CodeEditorScreen(
     // 只包一层不改布局：ModalNavigationDrawer 仍是唯一那块铺满的子节点，
     // 文件设置 / 打开方式管理两页按「后画的压上面」盖在编辑器之上。
     Box(modifier = Modifier.fillMaxSize()) {
-        ModalNavigationDrawer(
+        UnifiedModalNavigationDrawer(
             drawerState = drawerState,
             // e20 ③：抽屉里现在是**单窗口文件管理器**（不再依赖是否打开过目录），
             // 所以「没目录就不给拉」这条已经作废 —— 没开过文件夹也照样能拉出文件栏。
@@ -4527,7 +4525,7 @@ fun CodeEditorScreen(
             //  - 抽屉打开后启用内置手势 → 抽屉上任意位置左滑即可关闭。
             gesturesEnabled = drawerState.isOpen,
             drawerContent = {
-                ModalDrawerSheet(
+                UnifiedModalDrawerSheet(
                     modifier = Modifier
                         .width(280.dp)
                         .then(
@@ -4606,7 +4604,7 @@ fun CodeEditorScreen(
                                         .padding(horizontal = 10.dp, vertical = 8.dp)
                                 )
                             }
-                            HorizontalDivider(
+                            UnifiedDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             )
                             PaneBox(
@@ -4715,9 +4713,9 @@ fun CodeEditorScreen(
                 }
             }
         ) {
-            Scaffold(
+            UnifiedScaffold(
                 topBar = {
-                    TopAppBar(
+                    UnifiedTopAppBar(
                         // 批次58（用户）：新拟态下顶栏整条凸起（透明底，渐变/玻璃透出）。
                         modifier = Modifier.neuChrome(),
                         title = {
@@ -4798,7 +4796,7 @@ fun CodeEditorScreen(
                                     expanded = allMenu,
                                     onDismissRequest = { allMenu = false }
                                 ) {
-                                    DropdownMenuItem(
+                                    UnifiedDropdownMenuItem(
                                         text = { Text(Str.get(R.string.editor_save_all)) },
                                         leadingIcon = { Icon(Icons.Default.Save, null) },
                                         onClick = {
@@ -4806,7 +4804,7 @@ fun CodeEditorScreen(
                                             viewModel.saveAllDirty()
                                         }
                                     )
-                                    DropdownMenuItem(
+                                    UnifiedDropdownMenuItem(
                                         text = { Text(Str.get(R.string.editor_close_all)) },
                                         leadingIcon = { Icon(Icons.Default.Close, null) },
                                         onClick = {
@@ -5664,7 +5662,7 @@ private val COMMON_SYMBOLS = listOf(
 @Composable
 private fun SymbolBar(onInsert: (String) -> Unit) {
     val scroll = rememberScrollState()
-    HorizontalDivider()
+    UnifiedDivider()
     Row(
         modifier = Modifier
             .fillMaxWidth()

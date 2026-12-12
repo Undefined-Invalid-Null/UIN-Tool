@@ -15,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -191,7 +190,7 @@ fun LogViewerScreen(
         if (uri != null) { exportLogs(uri) }
     }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -231,7 +230,7 @@ fun LogViewerScreen(
             )
         }
     ) { paddingValues ->
-        PullToRefreshBox(
+        UnifiedPullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
                 scope.launch {

@@ -1,6 +1,12 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/ApkExtractActivity.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedPullToRefreshBox
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
+import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenuItem
+import com.UIN.Tool.ui.components.unified.UnifiedRadioButton
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenu
 import android.app.PendingIntent
 import android.content.Context
@@ -45,19 +51,10 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -892,7 +889,7 @@ private fun ApkExtractRoot(onBack: () -> Unit) {
 
     BackHandler(onBack = onBack)
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -915,7 +912,7 @@ private fun ApkExtractRoot(onBack: () -> Unit) {
                             R.string.apk_extract_sort_update
                         )
                         modes.forEachIndexed { i, res ->
-                            DropdownMenuItem(
+                            UnifiedDropdownMenuItem(
                                 text = {
                                     Text(
                                         text = Str.get(res),
@@ -952,7 +949,7 @@ private fun ApkExtractRoot(onBack: () -> Unit) {
                         contentDescription = Str.get(R.string.more),
                     )
                     UnifiedDropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
-                        DropdownMenuItem(
+                        UnifiedDropdownMenuItem(
                             text = { Text(Str.get(R.string.apk_extract_settings)) },
                             leadingIcon = {
                                 Icon(Icons.Default.Settings, contentDescription = null)
@@ -978,7 +975,7 @@ private fun ApkExtractRoot(onBack: () -> Unit) {
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator()
+                    UnifiedCircularProgressIndicator()
                 }
                 return@Column
             }
@@ -1065,7 +1062,7 @@ private fun ApkExtractRoot(onBack: () -> Unit) {
 
             // 下拉刷新：装机清单会随装卸应用变化，给一个不进菜单的刷新入口。
             // 指示器只罩住列表这一块，不盖到上面的搜索框。
-            PullToRefreshBox(
+            UnifiedPullToRefreshBox(
                 isRefreshing = refreshing,
                 onRefresh = { scope.launch { loadList(showIndicator = true) } },
                 state = pullState,
@@ -1303,7 +1300,7 @@ private fun ApkExtractRoot(onBack: () -> Unit) {
 
                 // g5：中间一条分隔线把两种提取方式分开；选「提取部件」时弹窗向下
                 // 拉伸，露出六类部件的复选框（默认全选），再给一颗独立的提取键。
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                UnifiedDivider(modifier = Modifier.padding(vertical = 10.dp))
                 RadioModeRow(
                     selected = mode == ExtractMode.PARTS,
                     label = Str.get(R.string.apk_extract_mode_parts)
@@ -1509,7 +1506,7 @@ private fun ApkExtractRoot(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                UnifiedDivider(modifier = Modifier.padding(vertical = 10.dp))
                 RadioModeRow(
                     selected = batchMode == ExtractMode.PARTS,
                     label = Str.get(R.string.apk_extract_mode_parts)
@@ -1795,7 +1792,7 @@ private fun RadioModeRow(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = onSelect)
+        UnifiedRadioButton(selected = selected, onClick = onSelect)
         Spacer(modifier = Modifier.width(4.dp))
         Text(text = label, style = MaterialTheme.typography.bodyMedium)
     }

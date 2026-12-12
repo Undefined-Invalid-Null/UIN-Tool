@@ -1,6 +1,11 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/FilesScreen.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedSurface
+import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenuItem
+import com.UIN.Tool.ui.components.unified.UnifiedRadioButton
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenu
 import android.content.Context
 import android.content.Intent
@@ -50,16 +55,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -123,7 +120,6 @@ import com.UIN.Tool.ui.components.unified.UnifiedCaptionText
 import com.UIN.Tool.ui.components.unified.UnifiedProgressDialog
 import com.UIN.Tool.ui.components.unified.UnifiedProgressState
 import com.UIN.Tool.ui.components.unified.UnifiedTextField
-import com.UIN.Tool.ui.components.unified.dialogAutoFocus
 import com.UIN.Tool.ui.screen.dev.CodeEditorActivity
 import com.UIN.Tool.ui.screen.dev.editor.FileAccess
 import com.UIN.Tool.ui.screen.docs.DocViewerActivity
@@ -633,13 +629,13 @@ fun FilesScreen(
                 // 设为首页 / 交换窗口 / 设置 / 退出」九项。原来的两个隐藏开关与
                 // 「同步到另一窗格」被拿掉 —— 前者挪进设置，后者底栏已有同功能按键。
                 UnifiedDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
+                    UnifiedDropdownMenuItem(
                         text = { Text(Str.get(R.string.files_menu_refresh)) },
                         onClick = { menuOpen = false; vm.refresh(state.active) }
                     )
                     // 搜索（§4.8）与「过滤」是两回事：过滤只看当前目录、输入即过滤；
                     // 搜索要亲自递归走盘、可选读内容、结果落常驻面板。
-                    DropdownMenuItem(
+                    UnifiedDropdownMenuItem(
                         text = { Text(Str.get(R.string.files_search)) },
                         onClick = {
                             menuOpen = false
@@ -650,16 +646,16 @@ fun FilesScreen(
                             searchOpen = true
                         }
                     )
-                    DropdownMenuItem(
+                    UnifiedDropdownMenuItem(
                         text = { Text(Str.get(R.string.files_menu_filter)) },
                         onClick = { menuOpen = false; vm.toggleFilterBar() }
                     )
-                    DropdownMenuItem(
+                    UnifiedDropdownMenuItem(
                         text = { Text(Str.get(R.string.files_sort_by)) },
                         onClick = { menuOpen = false; sortDialogOpen = true }
                     )
-                    HorizontalDivider()
-                    DropdownMenuItem(
+                    UnifiedDivider()
+                    UnifiedDropdownMenuItem(
                         text = {
                             Text(
                                 // 已收藏就写「取消书签」，让菜单自己说明当前状态
@@ -688,7 +684,7 @@ fun FilesScreen(
                             }
                         }
                     )
-                    DropdownMenuItem(
+                    UnifiedDropdownMenuItem(
                         text = { Text(Str.get(R.string.files_set_home)) },
                         onClick = {
                             menuOpen = false
@@ -696,17 +692,17 @@ fun FilesScreen(
                             AppToast.success(context, Str.get(R.string.files_home_set))
                         }
                     )
-                    HorizontalDivider()
-                    DropdownMenuItem(
+                    UnifiedDivider()
+                    UnifiedDropdownMenuItem(
                         text = { Text(Str.get(R.string.files_swap)) },
                         onClick = { menuOpen = false; vm.swapPanes() }
                     )
-                    DropdownMenuItem(
+                    UnifiedDropdownMenuItem(
                         text = { Text(Str.get(R.string.files_settings)) },
                         onClick = { menuOpen = false; showSettings = true }
                     )
-                    HorizontalDivider()
-                    DropdownMenuItem(
+                    UnifiedDivider()
+                    UnifiedDropdownMenuItem(
                         text = { Text(Str.get(R.string.files_exit_manager)) },
                         onClick = { menuOpen = false; onExit() }
                     )
@@ -909,7 +905,7 @@ fun FilesScreen(
                 // 靠身后的渐变兜底），但 Dialog 窗口后面没有渐变 —— 于是整页能直接透到
                 // 文件列表上去。这里自己铺一层同款渐变（无渐变时用不透明底色）。
                 val brush = pageGradientBrush()
-                Surface(
+                UnifiedSurface(
                     modifier = Modifier
                         .fillMaxSize()
                         .systemBarsPadding(),
@@ -1282,21 +1278,16 @@ fun FilesScreen(
             onDismissRequest = { jumpOpen = false },
             title = Str.get(R.string.files_jump_title),
             content = {
-                OutlinedTextField(
+                UnifiedTextField(
                     value = pathText,
                     onValueChange = {
                         pathText = it
                         jumpError = false
                     },
                     singleLine = true,
-                    label = { Text(Str.get(R.string.files_jump_hint)) },
-                    isError = jumpError,
-                    supportingText = if (jumpError) {
-                        { Text(Str.get(R.string.files_jump_invalid)) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                    label = Str.get(R.string.files_jump_hint),
+                    error = if (jumpError) Str.get(R.string.files_jump_invalid) else null,
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
@@ -1354,7 +1345,7 @@ fun FilesScreen(
                                         }
                                         .padding(vertical = 4.dp)
                                 ) {
-                                    RadioButton(
+                                    UnifiedRadioButton(
                                         selected = activePane.sort.key == key,
                                         onClick = {
                                             vm.setSort(state.active, key, onlyThisFolder)
@@ -1370,7 +1361,7 @@ fun FilesScreen(
                         }
                     }
 
-                    HorizontalDivider()
+                    UnifiedDivider()
 
                     // 复选：目录优先 / 仅用于此文件夹 / 逆向排序
                     DialogCheckRow(
@@ -1623,7 +1614,7 @@ internal fun OpenWithDialog(
 
             if (searchOpen) {
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
+                UnifiedTextField(
                     // s.txt 第 1 条：插件档的搜索就是插件搜索 —— 顶栏一个输入框，
                     // 不再上下摆两个各管一半。8.1.0 的 Linux 应用档同理。
                     value = when (currentMode) {
@@ -1639,18 +1630,14 @@ internal fun OpenWithDialog(
                         }
                     },
                     singleLine = true,
-                    placeholder = {
-                        Text(
-                            Str.get(
-                                when (currentMode) {
-                                    OpenWithMode.PLUGINS -> R.string.files_open_plugin_search
-                                    OpenWithMode.GUI -> R.string.files_open_linux_search
-                                    else -> R.string.files_search_hint
-                                }
-                            )
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                    placeholder = Str.get(
+                        when (currentMode) {
+                            OpenWithMode.PLUGINS -> R.string.files_open_plugin_search
+                            OpenWithMode.GUI -> R.string.files_open_linux_search
+                            else -> R.string.files_search_hint
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
@@ -1748,7 +1735,7 @@ internal fun OpenWithDialog(
 
             if (showBuiltInGrid || showSystemGrid) {
                 Spacer(modifier = Modifier.height(8.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                UnifiedDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
@@ -1958,7 +1945,7 @@ internal fun OpenWithDialog(
                     }
                     UnifiedDropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }) {
                         OpenWithMode.entries.forEach { m ->
-                            DropdownMenuItem(
+                            UnifiedDropdownMenuItem(
                                 text = { Text(modeLabel(m), maxLines = 1) },
                                 leadingIcon = {
                                     if (m == currentMode) {
@@ -2705,7 +2692,9 @@ internal fun NormalBar(
             // l.txt 第 15 条：底栏在新拟态下整条浮起（透明底 + 双侧柔影），
             // 下面的页面渐变照常透出；关闭新拟态时这一层什么都不画。
             .neuChrome()
-            .background(MaterialTheme.colorScheme.surface)
+            // 用户反馈：底栏不要纯白。用主题的 surface_variant（浅灰蓝/深灰），
+            // 与主界面底部导航保持同一套底色，并跟随软件调色板。
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             // 用户反馈①：文件页全屏后这条底栏下面**没有**底部导航了，系统手势条会直接压上来
             .navigationBarsPadding()
             // §4.9「在底栏上滑打开底部抽屉」。用 detectVerticalDragGestures 而不是
@@ -2759,7 +2748,8 @@ internal fun MultiSelectBar(
             // l.txt 第 15 条：与常态底栏同一套新拟态；同时补上导航栏内边距，
             // 免得全屏时手势条直接压在多选按钮上。
             .neuChrome()
-            .background(MaterialTheme.colorScheme.surface)
+            // 与常态底栏一致：不用纯白，跟着软件主题的 surface_variant 走。
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .navigationBarsPadding(),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2807,7 +2797,7 @@ internal fun MultiSelectBar(
 /**
  * 排序弹窗里的复选行（用户反馈⑩）。
  *
- * 用 [Checkbox] 而不是「打勾图标」：下拉菜单那种给每项末尾补一个对勾的写法，
+ * 用 [UnifiedCheckbox] 而不是「打勾图标」：下拉菜单那种给每项末尾补一个对勾的写法，
  * 放进对话框里读不出「这是个可勾选项」，勾选语义交给标准控件。
  *
  * 文件级 `private` 放开：压缩框与解压框（`FileOpsDialogs.kt`）也用同一行 ——
@@ -2822,7 +2812,7 @@ fun DialogCheckRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 2.dp)
     ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        UnifiedCheckbox(checked = checked, onCheckedChange = onCheckedChange)
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = label,

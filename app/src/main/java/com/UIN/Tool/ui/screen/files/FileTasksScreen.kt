@@ -1,6 +1,7 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/FileTasksScreen.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedLinearProgressIndicator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,8 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -144,16 +143,16 @@ private fun TaskCard(
 
             // 总数未知（-1 / 0）时用不定长进度条 —— 与进度框口径一致
             if (p.totalCount > 0) {
-                LinearProgressIndicator(
-                    progress = {
-                        (p.doneCount.toFloat() / p.totalCount.toFloat()).coerceIn(0f, 1f)
-                    },
+                UnifiedLinearProgressIndicator(
+                    progress = (p.doneCount.toFloat() / p.totalCount.toFloat()).coerceIn(0f, 1f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
                 )
             } else {
-                LinearProgressIndicator(
+                UnifiedLinearProgressIndicator(
+                    progress = 0f,
+                    indeterminate = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)

@@ -1,5 +1,7 @@
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,10 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -351,7 +350,7 @@ private fun OpenWithCard(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (multiSelect) {
-            Checkbox(checked = checked, onCheckedChange = { onToggle() })
+            UnifiedCheckbox(checked = checked, onCheckedChange = { onToggle() })
             Spacer(modifier = Modifier.width(6.dp))
         }
 
@@ -523,7 +522,7 @@ private fun OpenerPickerDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    CircularProgressIndicator()
+                    UnifiedCircularProgressIndicator()
                 }
             } else if (all.isEmpty()) {
                 Text(
@@ -552,7 +551,7 @@ private fun OpenerPickerDialog(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CircularProgressIndicator(
+                            UnifiedCircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp
                             )

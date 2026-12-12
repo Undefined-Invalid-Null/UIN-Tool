@@ -421,7 +421,7 @@ fun UINToolTheme(
                     UIConfig.getInstance().getColorForMode("status_bar", resolvedDark)
                 } else barColor
                 val navColor = if (UIConfig.isInitialized()) {
-                    UIConfig.getInstance().getColorForMode("navigation_bar", resolvedDark)
+                    UIConfig.getInstance().getNavigationBarColorForMode(resolvedDark)
                 } else barColor
                 it.statusBarColor = statusColor
                 it.navigationBarColor = navColor
@@ -447,6 +447,21 @@ fun UINToolTheme(
             typography = typography,
             shapes = shapes,
             content = {
+                // 8.2.0 UI 完整框架：Token / Style 只在这里计算一次。
+                // 必须在 MaterialTheme 内容里算，AppColors 的部分 getter 会读
+                // MaterialTheme.colorScheme；在外面算会拿到外层主题。
+                val uiTokens = rememberUiTokens(colorScheme, typography, shapes, resolvedDark)
+                val uiStyle = rememberUiStyle(uiTokens)
+                val uiSkin = rememberUiSkin()
+                CompositionLocalProvider(
+                    LocalUiSkin provides uiSkin,
+                    LocalUiTokens provides uiTokens,
+                    LocalUiStyle provides uiStyle,
+                ) {
+                // miuix 风格：在根级提供 miuix 的按压反馈 / 弹性回弹，
+                // 让页面里所有 clickable / 滚动容器都带上 HyperOS 手感。
+                // 默认 / 新拟态不进入该分支，观感完全不受影响。
+                MiuixGestureTheme(uiSkin) {
                 // 根级内容色基准：各页 Scaffold 用 pageBackground()（渐变开启时为 Transparent），
                 // m3 contentColorFor(Transparent) 无匹配会回落到 LocalContentColor——其根默认是
                 // Color.Black，导致深色下所有未显式着色的 Text（如插件名）渲染成黑色。
@@ -506,6 +521,8 @@ fun UINToolTheme(
                     } // key(isDark)
                 }
                 } // CompositionLocalProvider(LocalContentColor)
+                } // MiuixGestureTheme
+                } // LocalUiTokens / LocalUiStyle
             }
         )
     }

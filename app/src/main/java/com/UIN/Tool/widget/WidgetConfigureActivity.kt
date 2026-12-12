@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -167,7 +166,7 @@ class WidgetConfigureActivity : AppCompatActivity() {
                     // ============================================================
                     if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
                         // 📌 提示卡片 - 如何添加小部件
-                        Card(
+                        UnifiedContainerCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 8.dp),
@@ -238,7 +237,8 @@ class WidgetConfigureActivity : AppCompatActivity() {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
+                            UnifiedButton(
+                                text = Str.get(R.string.add_shortcut),
                                 onClick = {
                                     Logger.i(TAG, Str.get(R.string.tap_to_add_shortcut))
                                     pin1x1Widget()
@@ -247,15 +247,11 @@ class WidgetConfigureActivity : AppCompatActivity() {
                                     .weight(1f)
                                     .height(48.dp),
                                 enabled = !isPinning,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.Transparent,
-                                    contentColor = Color(0xFF1A3A4A)
-                                ),
-                                border = BorderStroke(1.dp, Color(0xFFB0C4D0)),
-                                shape = RoundedCornerShape(AppDimens.buttonCornerRadius)
-                            ) {
-                                Text(Str.get(R.string.add_shortcut))
-                            }
+                                variant = ButtonVariant.Outlined,
+                                containerColor = Color.Transparent,
+                                contentColor = Color(0xFF1A3A4A),
+                                borderColor = Color(0xFFB0C4D0)
+                            )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -558,7 +554,7 @@ private fun WidgetPluginMultiSelect(
             )
             Spacer(modifier = Modifier.weight(1f))
             if (selectedIds.isNotEmpty()) {
-                TextButton(onClick = onClear) {
+                UnifiedTextButton(onClick = onClear) {
                     Text(Str.get(R.string.widget_plugin_clear))
                 }
             }

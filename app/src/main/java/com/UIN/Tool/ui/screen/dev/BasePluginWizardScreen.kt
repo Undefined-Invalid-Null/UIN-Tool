@@ -554,10 +554,10 @@ fun BasePluginWizardScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
+        UnifiedScaffold(
             containerColor = AppColors.pageBackground(),
             topBar = {
-                TopAppBar(
+                UnifiedTopAppBar(
                     title = {
                         Text(
                             when {
@@ -906,24 +906,21 @@ fun BasePluginWizardScreen(
             title = { Text(Str.get(R.string.edit_plugin_json)) },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
+                    UnifiedTextField(
                         value = jsonDraft,
                         onValueChange = { jsonDraft = it },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(420.dp)
-                            // j.txt 第 4 条：打开 JSON 编辑框即聚焦并弹键盘。
-                            .dialogAutoFocus(),
+                            .height(420.dp),
+                        // j.txt 第 4 条：打开 JSON 编辑框即聚焦并弹键盘。
+                        autoFocus = true,
                         visualTransformation = highlighter,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.background,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                            cursorColor = MaterialTheme.colorScheme.primary
-                        ),
                         textStyle = androidx.compose.ui.text.TextStyle(
                             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                             fontSize = AppDimens.bodyTextSize.sp
-                        )
+                        ),
+                        singleLine = false,
+                        containerColor = MaterialTheme.colorScheme.background
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(

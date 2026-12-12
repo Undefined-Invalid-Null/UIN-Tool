@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +53,7 @@ import com.UIN.Tool.core.crypto.JksFormatException
 import com.UIN.Tool.core.crypto.JksKeyStore
 import com.UIN.Tool.core.crypto.JksOutputEntry
 import com.UIN.Tool.core.crypto.JksPasswordException
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
 import com.UIN.Tool.ui.components.unified.ButtonSize
 import com.UIN.Tool.ui.components.unified.ButtonVariant
 import com.UIN.Tool.ui.components.unified.ManageTopAppBar
@@ -604,7 +604,7 @@ private fun KeystoreRoot(path: String, onExit: () -> Unit) {
         }
     }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(

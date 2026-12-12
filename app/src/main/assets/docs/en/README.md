@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 8.1.0 |
-| Corresponding App Version | v8.1.0 (Build 30) |
-| Last Updated | December 5, 2026 |
+| Document Version | 8.2.0 |
+| Corresponding App Version | v8.2.0 (Build 31) |
+| Last Updated | December 12, 2026 |
 
 > **Signing key change (from 7.0.0)**: this release uses a new signing key. Installing over an older build will be rejected ("App not installed" or a signature mismatch); uninstall the old version first. Uninstalling clears app data, so back it up beforehand.
 
@@ -120,7 +120,7 @@
 - [15.1 Color System](#151-color-system)
 - [15.2 Color Configuration Items](#152-color-configuration-items)
 - [15.3 Shape Configuration](#153-shape-configuration)
-- [15.4 Effects Configuration (Updated in v5.6.0)](#154-effects-configuration-updated-in-v560)
+- [15.4 Effects and Skin Configuration](#154-effects-and-skin-configuration-updated-in-v820)
 - [15.5 Multilingual Support (New in v5.6.0)](#155-multilingual-support-new-in-v560)
 
 ### XVI. Debugging Tips
@@ -2415,15 +2415,25 @@ uiConfig.updateShape("cardCornerRadius", 16)
 uiConfig.updateShape("buttonCornerRadius", 12)
 ```
 
-### 15.4 Effects Configuration (Updated in v5.6.0)
+### 15.4 Effects and Skin Configuration (Updated in v8.2.0)
 
 | Effect | Description |
 |--------|-------------|
+| Skin | Default (Material 3), Neumorphism and Miuix (experimental) are three peers; selecting one switches the whole app. Miuix changes only the form and keeps the current palette and effects (new in v8.2.0) |
 | Gradient Background | Global gradient background, supports single/multi-select modes and 6-direction settings (new in v5.3.0) |
 | Glass Effect | Frosted glass texture UI components (semi-transparent background, no border, no shadow) |
 | Neumorphism Style | Soft concave-convex light-shadow effect UI components (new in v5.6.0, mutually exclusive with glass effect) |
 | Ripple Effect | Click ripple feedback toggle |
 | Translucent Effect Transparency | Glass effect / Neumorphism effect alpha transparency adjustment (new in v5.6.0) |
+
+**Skin switching (new in v8.2.0)**:
+
+- The entry is "Manage" > "UI Personalization" > "Style". Three style cards are shown side by side; selecting one switches the whole app and the three are mutually exclusive
+- Default / Neumorphism / Miuix each keep their own configuration (colours, shapes, fonts and so on), so switching never overwrites another style; language, tab order, widgets and gradient are global and follow the switch
+- **Miuix is a form skin, not a palette**: switching keeps the current theme colours, light/dark mode, glass / ripple / font and gradient, replacing only corner radii, sizes and type sizes, so cards never suddenly turn opaque white
+- Miuix form language includes a centred large-title top bar that collapses on scroll, capsule buttons, squircle cards and dialogs, larger type, press-to-sink feedback, elastic overscroll, pull-to-refresh and a fast scrollbar
+- The legacy `enableMiuix` / `enableNeumorphism` switches remain compatible: turning one on selects the matching style, and the settings page keeps them mutually exclusive
+- The system navigation bar follows the page background by default; the custom `navigation_bar` colour is used only when the user has explicitly changed it
 
 ### 15.5 Multilingual Support (New in v5.6.0)
 
@@ -2790,9 +2800,9 @@ Document Information
 
 | Item | Info |
 |------|------|
-| Document Version | 8.1.0 |
-| Corresponding App Version | v8.1.0 (Build 30) |
-| Last Updated | December 5, 2026 |
+| Document Version | 8.2.0 |
+| Corresponding App Version | v8.2.0 (Build 31) |
+| Last Updated | December 12, 2026 |
 
 ---
 

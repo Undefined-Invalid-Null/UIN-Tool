@@ -1,6 +1,7 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/docs/DocViewerScreen.kt
 package com.UIN.Tool.ui.screen.docs
 
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import kotlin.math.max
 import kotlin.math.roundToInt
 import com.UIN.Tool.R
@@ -161,7 +162,7 @@ fun DocViewerScreen() {
     BackHandler(enabled = showToc) { showToc = false }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
+        UnifiedScaffold(
             containerColor = AppColors.pageBackground(),
             topBar = {
                 ManageTopAppBar(
@@ -342,7 +343,7 @@ fun DocViewerScreen() {
             enter = slideInHorizontally(animationSpec = tween(260)) { it },
             exit = slideOutHorizontally(animationSpec = tween(220)) { it }
         ) {
-            Surface(
+            UnifiedSurface(
                 color = AppColors.background(),
                 shadowElevation = 12.dp,
                 modifier = Modifier
@@ -376,7 +377,7 @@ fun DocViewerScreen() {
                             contentDescription = Str.get(R.string.close),
                         )
                     }
-                    HorizontalDivider(
+                    UnifiedDivider(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
                     if (toc.isEmpty()) {

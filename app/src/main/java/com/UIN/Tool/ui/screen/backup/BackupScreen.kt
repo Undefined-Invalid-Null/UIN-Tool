@@ -1,6 +1,8 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/backup/BackupScreen.kt
 package com.UIN.Tool.ui.screen.backup
 
+import com.UIN.Tool.ui.components.unified.UnifiedRadioButton
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
 import com.UIN.Tool.R
 import com.UIN.Tool.ui.components.LongTaskRegistry
 import android.content.Context
@@ -15,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -441,7 +442,7 @@ fun BackupScreen() {
         withContext(Dispatchers.IO) { loadBackups() }
     }
 
-    PullToRefreshBox(
+    UnifiedPullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = {
             scope.launch(Dispatchers.IO) {
@@ -533,26 +534,18 @@ fun BackupScreen() {
                         Row(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Checkbox(
+                            UnifiedCheckbox(
                                 checked = includeUiConfig,
-                                onCheckedChange = { includeUiConfig = it },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = MaterialTheme.colorScheme.primary,
-                                    uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                onCheckedChange = { includeUiConfig = it }
                             )
                             Text(Str.get(R.string.include_ui_config), color = MaterialTheme.colorScheme.onSurface)
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Checkbox(
+                            UnifiedCheckbox(
                                 checked = includeSettings,
-                                onCheckedChange = { includeSettings = it },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = MaterialTheme.colorScheme.primary,
-                                    uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                onCheckedChange = { includeSettings = it }
                             )
                             Text(Str.get(R.string.include_app_settings), color = MaterialTheme.colorScheme.onSurface)
                         }
@@ -637,7 +630,7 @@ fun BackupScreen() {
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RadioButton(
+                    UnifiedRadioButton(
                         selected = restoreMode == RestoreMode.MERGE,
                         onClick = { restoreMode = RestoreMode.MERGE }
                     )
@@ -673,7 +666,7 @@ fun BackupScreen() {
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RadioButton(
+                    UnifiedRadioButton(
                         selected = restoreMode == RestoreMode.REPLACE,
                         onClick = { restoreMode = RestoreMode.REPLACE }
                     )

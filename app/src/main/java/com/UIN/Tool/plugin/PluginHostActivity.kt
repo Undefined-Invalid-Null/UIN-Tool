@@ -46,7 +46,7 @@ import com.UIN.Tool.ui.components.unified.UnifiedDialogTextButtonDestructive
 import com.UIN.Tool.ui.components.unified.UnifiedDialogTextButtonNeutral
 import com.UIN.Tool.ui.components.unified.UnifiedDialogTextButtonPrimary
 import com.UIN.Tool.ui.components.unified.UnifiedInfoDialog
-import com.UIN.Tool.ui.components.unified.dialogAutoFocus
+import com.UIN.Tool.ui.components.unified.UnifiedTextField
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.UINToolTheme
 import com.UIN.Tool.constants.AppConstants as Constants
@@ -1193,19 +1193,13 @@ private val backendKey: String
                     },
                     title = r.title,
                     content = {
-                        OutlinedTextField(
+                        UnifiedTextField(
                             value = value,
                             onValueChange = { value = it },
-                            placeholder = { Text(r.hint) },
+                            placeholder = r.hint,
                             // j.txt 第 4 条：插件输入请求弹窗打开即聚焦并弹键盘。
-                            modifier = Modifier.fillMaxWidth().dialogAutoFocus(),
-                            shape = RoundedCornerShape(AppDimens.inputCornerRadius),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                                focusedLabelColor = MaterialTheme.colorScheme.primary,
-                                cursorColor = MaterialTheme.colorScheme.primary
-                            )
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(AppDimens.inputCornerRadius)
                         )
                     },
                     confirmButton = {
@@ -1323,7 +1317,7 @@ private val backendKey: String
             val dark = config.shouldUseDarkTheme(config.isSystemDark())
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             window.statusBarColor = config.getColorForMode("status_bar", dark)
-            window.navigationBarColor = config.getColorForMode("navigation_bar", dark)
+            window.navigationBarColor = config.getNavigationBarColorForMode(dark)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val flags = window.decorView.systemUiVisibility
                 window.decorView.systemUiVisibility = if (dark) {

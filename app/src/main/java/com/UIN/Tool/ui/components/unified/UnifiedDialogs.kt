@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -28,9 +29,12 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.theme.AppDimens
+import com.UIN.Tool.ui.theme.LocalUiSkin
 import com.UIN.Tool.ui.theme.dialogBackgroundOf
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.UIConfig
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
 
 // ==================== 统一弹窗文本按钮（纯文字） ====================
 
@@ -154,6 +158,44 @@ private val DialogExitTransition = FadeOutAnimation
 
 // ==================== 基础统一对话框 ====================
 
+/**
+ * 弹窗容器：默认皮肤继续用 Material3 [Surface] + 渐变/纯色背景；
+ * miuix 皮肤换成 miuix [MiuixCard] —— 用它的 squircle 圆角，
+ * 与 M3 的普通圆角矩形拉开形态差异。
+ *
+ * 注意：miuix 路径下**不再**叠加 [dialogBackgroundOf]，否则方角渐变会从
+ * squircle 的四角露出来；miuix 预设本身也关闭了玻璃/渐变，纯色等价。
+ */
+@Composable
+private fun UnifiedDialogSurface(
+    modifier: Modifier,
+    shape: Shape,
+    content: @Composable () -> Unit
+) {
+    if (LocalUiSkin.current.id == "miuix") {
+        MiuixCard(
+            modifier = modifier,
+            cornerRadius = AppDimens.dialogCornerRadius,
+            insideMargin = PaddingValues(0.dp),
+            colors = MiuixCardDefaults.defaultColors(
+                color = AppColors.dialogBackground(),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            modifier = modifier.then(Modifier.dialogBackgroundOf(shape)),
+            shape = shape,
+            color = Color.Transparent,
+            shadowElevation = 0.dp,
+        ) {
+            content()
+        }
+    }
+}
+
 @Composable
 fun UnifiedDialog(
     onDismissRequest: () -> Unit,
@@ -211,6 +253,18 @@ fun UnifiedDialog(
             // （用户反馈 c15「弹窗/抽屉的黑色遮罩」要淡：0.5 → 0.25，底下列表透得出来）
             (dialogView.context as? android.app.Dialog)?.window?.setDimAmount(0f)
         }
+        // HyperOS 弹窗的落位动效：从 0.92 弹性放大到 1.0，同时淡入。
+        // 只在 miuix 皮肤下启用；默认 / 新拟态保持原来的纯淡入淡出。
+        val miuixMotion = LocalUiSkin.current.id == "miuix"
+        val dialogScaleIn = remember { Animatable(if (miuixMotion) 0f else 1f) }
+        LaunchedEffect(Unit) {
+            if (miuixMotion) {
+                dialogScaleIn.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                )
+            }
+        }
         // 背景遮罩 - 纯淡入淡出
         AnimatedVisibility(
             visible = true,
@@ -250,13 +304,26 @@ val neuDialog = UIConfig.isNeumorphismEnabled()
                             AppDimens.dialogVerticalMargin * 2
                         ).coerceAtLeast(240.dp)
 
-                    Surface(
+                    UnifiedDialogSurface(
                     // 用户反馈 e6：输入框获焦时，键盘会把卡片下半截（含按钮）盖住。
                     // `imePadding` 必须放在**最外层** —— 放内层的话背景会一路铺到键盘底下，
                     // 看着像卡片陷进了键盘里。能生效的前提是本 Dialog 的 properties
                     // 已经是 `decorFitsSystemWindows = false`（IME 的 inset 才到得了这里）。
                     modifier = modifier
                         .imePadding()
+                        // miuix：弹窗落位时轻微放大 + 淡入（scale 0.92 → 1.0）。
+                        .then(
+                            if (miuixMotion) {
+                                Modifier.graphicsLayer {
+                                    val p = dialogScaleIn.value
+                                    scaleX = 0.92f + 0.08f * p
+                                    scaleY = 0.92f + 0.08f * p
+                                    alpha = p
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
                         // e22：宽、高两个方向都封顶。`widthIn` 必须排在 `fillMaxWidth`
                         // **前面** —— 它先把可用宽度截到上限，fill 再按比例铺；
                         // 反过来排的话比例会先按整块屏算好，上限就白设了。
@@ -266,15 +333,12 @@ val neuDialog = UIConfig.isNeumorphismEnabled()
                         .fillMaxWidth(widthFraction)
                         .wrapContentHeight()
                         .then(if (neuDialog) Modifier.neuRaised(RoundedCornerShape(AppDimens.dialogCornerRadius), isDarkDialog, NeuDefaults.Intensity.LIGHT, cornerRadius = AppDimens.dialogCornerRadius, backgroundColor = Color.Transparent) else Modifier)
-                        .then(Modifier.dialogBackgroundOf(RoundedCornerShape(AppDimens.dialogCornerRadius)))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = { /* 阻止点击穿透到背景 */ }
                         ),
-                    shape = RoundedCornerShape(AppDimens.dialogCornerRadius),
-                    color = Color.Transparent,
-                    shadowElevation = 0.dp
+                    shape = RoundedCornerShape(AppDimens.dialogCornerRadius)
                 ) {
                         // h.txt 第 18 条：弹窗内**任何位置**的按钮都不铺主题色/红色大色块，
                         // 最多给文字上色。标记覆盖整个弹窗（标题 / 正文 / 按钮槽）——
@@ -481,7 +545,7 @@ fun UnifiedAlertDialog(
 
         // m.txt 第 13 条：弹窗窗口内自己的 AppToast 宿主（同时保持卡片居中）。
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Surface(
+        UnifiedDialogSurface(
             // 用户反馈 e6：一并给键盘让位（本框通常不带输入框，兜住不亏）
             // e22：与 UnifiedDialog 同一套宽度口径。原先前缀只有 `imePadding` ——
             // 正文一个 fillMaxWidth 就把卡片拉满整屏，比其它弹窗宽出一截，观感对不上。
@@ -489,11 +553,8 @@ fun UnifiedAlertDialog(
                 .imePadding()
                 .widthIn(max = maxWidth)
                 .fillMaxWidth(widthFraction)
-                .then(if (neuAlertDialog) Modifier.neuRaised(shape, isDarkAlertDialog, NeuDefaults.Intensity.LIGHT, cornerRadius = AppDimens.dialogCornerRadius, backgroundColor = Color.Transparent) else Modifier)
-                .then(Modifier.dialogBackgroundOf(shape)),
-            shape = shape,
-            color = Color.Transparent,
-            shadowElevation = 0.dp
+                .then(if (neuAlertDialog) Modifier.neuRaised(shape, isDarkAlertDialog, NeuDefaults.Intensity.LIGHT, cornerRadius = AppDimens.dialogCornerRadius, backgroundColor = Color.Transparent) else Modifier),
+            shape = shape
         ) {
             // h.txt 第 18 条：与 UnifiedDialog 同一口径 —— 本框正文/按钮槽里的填充型按钮
             // 一律降级为文字色，不铺主题色/红色大块（调用方常显式给 containerColor=主色）。
@@ -587,7 +648,7 @@ fun UnifiedLoadingDialog(
                     enter = FadeInAnimation,
                     exit = FadeOutAnimation
                 ) {
-                    Surface(
+                    UnifiedDialogSurface(
                         modifier = Modifier
                             // e22：轻量弹窗走窄一档的占比，同样封顶 —— 宽屏不许铺满
                             .widthIn(max = AppDimens.dialogMaxWidth)
@@ -597,11 +658,8 @@ fun UnifiedLoadingDialog(
                                 if (UIConfig.isNeumorphismEnabled()) {
                                     Modifier.neuRaised(RoundedCornerShape(AppDimens.dialogCornerRadius), UIConfig.shouldUseDarkTheme(), NeuDefaults.Intensity.LIGHT, cornerRadius = AppDimens.dialogCornerRadius, backgroundColor = Color.Transparent)
                                 } else Modifier
-                            )
-                            .then(Modifier.dialogBackgroundOf(RoundedCornerShape(AppDimens.dialogCornerRadius))),
-                        shape = RoundedCornerShape(AppDimens.dialogCornerRadius),
-                        color = Color.Transparent,
-                        shadowElevation = 0.dp
+                            ),
+                        shape = RoundedCornerShape(AppDimens.dialogCornerRadius)
                     ) {
                         Column(
                             modifier = Modifier
@@ -609,7 +667,7 @@ fun UnifiedLoadingDialog(
                                 .padding(AppDimens.dialogPadding),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            CircularProgressIndicator(
+                            UnifiedCircularProgressIndicator(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(48.dp)
                             )
@@ -696,7 +754,7 @@ fun UnifiedBottomSheet(
             skipPartiallyExpanded = true
         ),
         // 用户反馈 d8：底色**必须走 containerColor**，不能塞进 modifier。
-        // material3 1.4.0 的 ModalBottomSheet 内部有一个「按锚点整体下移到屏幕底部」的
+        // material3 1.4 / 1.5 的 ModalBottomSheet 内部有一个「按锚点整体下移到屏幕底部」的
         // 节点：挂在 modifier 上的背景落在这个节点**外侧**，于是背景留在屏幕顶部，
         // 而内容沉到底部 —— 顶部一块白板、底部却透出被遮罩压暗的页面，中间还断开。
         // 背景与内容回到同一个节点，就不会再被拆成两截。

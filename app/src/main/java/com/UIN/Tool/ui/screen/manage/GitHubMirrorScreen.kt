@@ -1,6 +1,7 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/manage/GitHubMirrorScreen.kt
 package com.UIN.Tool.ui.screen.manage
 
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.R
 import com.UIN.Tool.utils.Str
@@ -17,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -74,7 +74,7 @@ fun GitHubMirrorScreen(
 
     LaunchedEffect(Unit) { mirrorViewModel.loadMirrors() }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -104,7 +104,7 @@ fun GitHubMirrorScreen(
             }
         }
     ) { paddingValues ->
-        PullToRefreshBox(
+        UnifiedPullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = { mirrorViewModel.refresh() },
             state = pullRefreshState,
@@ -244,7 +244,7 @@ fun GitHubMirrorScreen(
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Checkbox(
+                            UnifiedCheckbox(
                                 checked = enabledMirrors.contains(mirror.url),
                                 onCheckedChange = {
                                     enabledMirrors = if (enabledMirrors.contains(mirror.url)) {
@@ -252,11 +252,7 @@ fun GitHubMirrorScreen(
                                     } else {
                                         enabledMirrors + mirror.url
                                     }
-                                },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = MaterialTheme.colorScheme.primary,
-                                    uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                }
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -265,9 +261,9 @@ fun GitHubMirrorScreen(
                                 ) {
                                     UnifiedBodyText(mirror.name)
                                     if (mirror.isDefault) {
-                                        BadgedBox(
+                                        UnifiedBadgedBox(
                                             badge = {
-                                                Badge(
+                                                UnifiedBadge(
                                                     containerColor = MaterialTheme.colorScheme.primaryContainer
                                                 ) {
                                                     Text(Str.get(R.string.default_label))
@@ -276,9 +272,9 @@ fun GitHubMirrorScreen(
                                         ) { }
                                     }
                                     mirror.reachable?.let {
-                                        BadgedBox(
+                                        UnifiedBadgedBox(
                                             badge = {
-                                                Badge(
+                                                UnifiedBadge(
                                                     containerColor = if (it) {
                                                         MaterialTheme.colorScheme.primaryContainer
                                                     } else {

@@ -1,6 +1,7 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/dev/DevToolsScreen.kt
 package com.UIN.Tool.ui.screen.dev
 
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
 import com.UIN.Tool.R
 import com.UIN.Tool.utils.Str
 import androidx.compose.foundation.layout.*
@@ -53,7 +54,7 @@ fun DevToolsScreen(
         AppLog.i(TAG, "developer options saved")
     }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -78,13 +79,9 @@ fun DevToolsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Checkbox(
+                    UnifiedCheckbox(
                         checked = nativeMultiInstance,
-                        onCheckedChange = { nativeMultiInstance = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = MaterialTheme.colorScheme.primary,
-                            uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        onCheckedChange = { nativeMultiInstance = it }
                     )
                     Text(
                         text = Str.get(R.string.dev_native_plugin_multi_instance),
@@ -104,13 +101,9 @@ fun DevToolsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Checkbox(
+                    UnifiedCheckbox(
                         checked = retainSession,
-                        onCheckedChange = { retainSession = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = MaterialTheme.colorScheme.primary,
-                            uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        onCheckedChange = { retainSession = it }
                     )
                     Text(
                         text = Str.get(R.string.dev_shared_session_retain),
@@ -131,13 +124,9 @@ fun DevToolsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Checkbox(
+                        UnifiedCheckbox(
                             checked = ignoreSignature,
-                            onCheckedChange = { ignoreSignature = it },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = MaterialTheme.colorScheme.primary,
-                                uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            onCheckedChange = { ignoreSignature = it }
                         )
                         Text(
                             text = Str.get(R.string.dev_ignore_signature_verification),

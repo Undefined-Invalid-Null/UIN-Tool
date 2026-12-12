@@ -46,7 +46,7 @@ fun HelpScreen() {
         isLoading = false
     }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(

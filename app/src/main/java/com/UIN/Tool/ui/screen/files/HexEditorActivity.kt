@@ -1,6 +1,8 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/HexEditorActivity.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -408,7 +410,7 @@ private fun HexEditorRoot(path: String, onExit: () -> Unit) {
     val ready = load as? HexLoad.Ready
     val dirty = ready != null && overrides.isNotEmpty()
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -475,7 +477,7 @@ private fun CenteredNote(text: String, padding: PaddingValues, loading: Boolean 
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (loading) {
-                CircularProgressIndicator(modifier = Modifier.size(44.dp))
+                UnifiedCircularProgressIndicator(modifier = Modifier.size(44.dp))
                 Spacer(modifier = Modifier.height(12.dp))
             }
             UnifiedCaptionText(text = text, textAlign = TextAlign.Center)

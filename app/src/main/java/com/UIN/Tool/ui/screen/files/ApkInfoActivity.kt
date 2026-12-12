@@ -1,6 +1,8 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/ApkInfoActivity.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedSurface
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -39,14 +41,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -251,7 +248,7 @@ private fun ApkInfoScreen(path: String, onBack: () -> Unit) {
         // 因此这里只画一张**独立的小加载卡**（180ms 后才出现），信息卡仍然等 loaded。
         if (!loaded) {
             if (showLoading) {
-                Surface(
+                UnifiedSurface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 3.dp,
@@ -261,7 +258,7 @@ private fun ApkInfoScreen(path: String, onBack: () -> Unit) {
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CircularProgressIndicator(
+                        UnifiedCircularProgressIndicator(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(36.dp),
                             strokeWidth = 3.dp
@@ -278,7 +275,7 @@ private fun ApkInfoScreen(path: String, onBack: () -> Unit) {
             return@Box
         }
 
-        Surface(
+        UnifiedSurface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 3.dp,
@@ -550,7 +547,7 @@ private fun ApkInfoFailed(appear: Float, onClose: () -> Unit) {
             ),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
+        UnifiedSurface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 3.dp,
@@ -590,7 +587,7 @@ private fun ApkInfoFailed(appear: Float, onClose: () -> Unit) {
 // 注意是 ColumnScope 而不是 Column：Column 是**函数**，没有对应类型，
 // 用它当接收者类型会直接「Unresolved reference 'Column'」。
 private fun InfoCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
+    UnifiedSurface(
         tonalElevation = 2.dp,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()

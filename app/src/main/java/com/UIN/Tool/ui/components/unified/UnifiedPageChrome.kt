@@ -26,16 +26,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import com.UIN.Tool.R
 import com.UIN.Tool.ui.components.unified.UnifiedIconButton
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.theme.AppDimens
+import com.UIN.Tool.ui.theme.LocalUiSkin
 import com.UIN.Tool.utils.Str
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.ScrollBehavior as MiuixScrollBehaviorType
+import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * miuix 风格下由 [UnifiedScaffold] 提供的顶栏滚动行为。
+ *
+ * 为什么放在 CompositionLocal 里：大标题折叠需要「顶栏」和「内容滚动容器」
+ * 共用同一个 `ScrollBehavior`，而 `Scaffold` 的 `topBar` 槽和 `content` 槽是
+ * 两个兄弟节点。`UnifiedScaffold` 创建行为并向下提供，`ManageTopAppBar`
+ * 直接取用，页面代码不用改一行就能获得折叠联动。
+ */
+val LocalMiuixTopBarScrollBehavior = androidx.compose.runtime.staticCompositionLocalOf<MiuixScrollBehaviorType?> { null }
 
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,43 +69,84 @@ fun ManageTopAppBar(
 ) {
     val container = AppColors.pageBackground()
     val content = MaterialTheme.colorScheme.onBackground
-    TopAppBar(
-        windowInsets = windowInsets,
-        title = {
-            if (titleContent != null) {
-                CompositionLocalProvider(LocalContentColor provides content) {
-                    titleContent()
-                }
-            } else {
-                Text(titleText, color = content)
-            }
-        },
-        navigationIcon = {
-            if (navigationIcon != null) {
-                CompositionLocalProvider(LocalContentColor provides content) {
-                    navigationIcon()
-                }
-            } else if (onBack != null) {
-                UnifiedIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    onClick = onBack,
-                    contentDescription = Str.get(R.string.back),
-                    tint = content,
-                )
-            }
-        },
-        actions = {
+
+    // 导航图标 / 动作区的渲染与皮肤无关，两种顶栏共用，避免两处漂移。
+    val navigationSlot: @Composable () -> Unit = {
+        if (navigationIcon != null) {
             CompositionLocalProvider(LocalContentColor provides content) {
-                actions()
+                navigationIcon()
             }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = container,
-            titleContentColor = content,
-            navigationIconContentColor = content,
-            actionIconContentColor = content
+        } else if (onBack != null) {
+            UnifiedIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                onClick = onBack,
+                contentDescription = Str.get(R.string.back),
+                tint = content,
+            )
+        }
+    }
+    val actionsSlot: @Composable RowScope.() -> Unit = {
+        CompositionLocalProvider(LocalContentColor provides content) {
+            actions()
+        }
+    }
+
+    // miuix 风格：换成 HyperOS 的「大标题 + 滚动折叠」顶栏。
+    //
+    // 形态与 Material3 的差别是三重的：标题居中（52dp 收起态）、展开时是
+    // 28sp 大标题、上滑时整条顶栏折到 52dp。折叠联动靠 [LocalMiuixTopBarScrollBehavior]
+    // —— 由 UnifiedScaffold 创建、挂在内容滚动容器的父节点上，页面无需改代码。
+    //
+    // 仍然保留的两个限制：
+    // 1. `titleContent`（文件页可点/长按的路径）没有等价插槽，只能继续用 M3 顶栏；
+    // 2. miuix 顶栏**无条件**补一次 `systemBars.top`（`defaultWindowInsetsPadding`
+    //    只关掉左右两侧的 cutout / 导航栏 padding，关不掉顶部）—— 嵌在 MainActivity
+    //    Scaffold 里、显式传 0 inset 的文件页如果走 miuix 顶栏会多出一条空白。
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val hasWindowInsets = windowInsets.getTop(density) != 0 ||
+        windowInsets.getBottom(density) != 0 ||
+        windowInsets.getLeft(density, layoutDirection) != 0 ||
+        windowInsets.getRight(density, layoutDirection) != 0
+    val miuixBehavior = LocalMiuixTopBarScrollBehavior.current
+    val useMiuixBar = LocalUiSkin.current.id == "miuix" &&
+        titleContent == null &&
+        hasWindowInsets
+
+    if (useMiuixBar) {
+        MiuixTopAppBar(
+            title = titleText,
+            largeTitle = titleText,
+            modifier = Modifier.fillMaxWidth(),
+            color = container,
+            titleColor = content,
+            largeTitleColor = content,
+            navigationIcon = navigationSlot,
+            actions = actionsSlot,
+            scrollBehavior = miuixBehavior,
         )
-    )
+    } else {
+        TopAppBar(
+            windowInsets = windowInsets,
+            title = {
+                if (titleContent != null) {
+                    CompositionLocalProvider(LocalContentColor provides content) {
+                        titleContent()
+                    }
+                } else {
+                    Text(titleText, color = content)
+                }
+            },
+            navigationIcon = navigationSlot,
+            actions = actionsSlot,
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = container,
+                titleContentColor = content,
+                navigationIconContentColor = content,
+                actionIconContentColor = content
+            )
+        )
+    }
 }
 
 

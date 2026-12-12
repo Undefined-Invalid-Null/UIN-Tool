@@ -1,6 +1,8 @@
 // ui/screen/gui/GuiViewerScreen.kt
 package com.UIN.Tool.ui.screen.gui
 
+import com.UIN.Tool.ui.components.unified.UnifiedModalBottomSheet
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -56,11 +58,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -622,7 +622,7 @@ fun GuiViewerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CircularProgressIndicator()
+                        UnifiedCircularProgressIndicator()
                         UnifiedBodyText(
                             Str.get(R.string.gui_connecting),
                             modifier = Modifier.padding(top = 12.dp)
@@ -1101,7 +1101,7 @@ fun GuiViewerScreen(
         }
 
         if (showApps) {
-            ModalBottomSheet(
+            UnifiedModalBottomSheet(
                 onDismissRequest = { showApps = false },
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ) {
@@ -1121,7 +1121,7 @@ fun GuiViewerScreen(
                             modifier = Modifier.weight(1f)
                         )
                         if (loadingApps) {
-                            CircularProgressIndicator(
+                            UnifiedCircularProgressIndicator(
                                 modifier = Modifier
                                     .padding(end = 8.dp)
                                     .size(18.dp)
@@ -1163,7 +1163,7 @@ fun GuiViewerScreen(
                     )
                     when {
                         loadingApps && desktopApps.isEmpty() -> {
-                            CircularProgressIndicator(modifier = Modifier.padding(vertical = 24.dp))
+                            UnifiedCircularProgressIndicator(modifier = Modifier.padding(vertical = 24.dp))
                         }
                         desktopApps.isEmpty() -> {
                             UnifiedBodyText(

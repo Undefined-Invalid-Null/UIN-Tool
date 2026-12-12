@@ -1,6 +1,8 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/FontViewerActivity.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedScaffold
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
@@ -142,7 +144,7 @@ private fun FontViewerRoot(path: String, onExit: () -> Unit) {
     }
     val names = remember(path) { parseFontNames(file) }
 
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -165,7 +167,7 @@ private fun FontViewerRoot(path: String, onExit: () -> Unit) {
                     textAlign = TextAlign.Center
                 )
             }
-            return@Scaffold
+            return@UnifiedScaffold
         }
         FontViewerBody(
             file = file,
@@ -410,7 +412,7 @@ private fun FontViewerBody(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Checkbox(
+            UnifiedCheckbox(
                 checked = jumpAsCodepoint,
                 onCheckedChange = { jumpAsCodepoint = it }
             )
@@ -541,7 +543,7 @@ private fun FontSampleField(
     modifier: Modifier = Modifier
 ) {
     var sample by remember { mutableStateOf(SAMPLE_TEXT) }
-    TextField(
+    UnifiedTextField(
         value = sample,
         onValueChange = { sample = it },
         modifier = modifier,
@@ -550,10 +552,10 @@ private fun FontSampleField(
             fontSize = sizeSp.floatValue.sp,
             color = AppColors.textPrimary()
         ),
+        singleLine = false,
         maxLines = 3,
-        placeholder = {
-            UnifiedCaptionText(Str.get(R.string.font_preview_hint))
-        }
+        placeholder = Str.get(R.string.font_preview_hint),
+        autoFocus = false
     )
 }
 

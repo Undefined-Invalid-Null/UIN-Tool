@@ -1,15 +1,19 @@
 // app/src/main/java/com/UIN/Tool/ui/components/unified/AppToastHost.kt
 package com.UIN.Tool.ui.components.unified
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.SnackbarDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.UIN.Tool.ui.theme.LocalUiSkin
 import com.UIN.Tool.utils.AppToast
 
 /**
@@ -42,16 +46,25 @@ fun AppToastHost(modifier: Modifier = Modifier) {
  * 底色又完全交给 ROM —— 于是「同一条 AppToast」会出现三种底色。
  * 现在两个宿主共用这个 composable，系统 Toast 的外形也在
  * [AppToast] 里按同一组配色自绘。
+ *
+ * 8.2.0：miuix 皮肤下换成 HyperOS 的浮层提示形态 —— 大圆角胶囊、无强调色描边、
+ * 与页面同源的 surfaceContainer 底色。颜色仍取自当前 ColorScheme，不改调色板。
  */
 @Composable
 fun AppToastSnackbar(
     data: SnackbarData,
     modifier: Modifier = Modifier
 ) {
+    val isMiuix = LocalUiSkin.current.id == "miuix"
     Snackbar(
         snackbarData = data,
         modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        shape = if (isMiuix) RoundedCornerShape(22.dp) else SnackbarDefaults.shape,
+        containerColor = if (isMiuix) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
         contentColor = MaterialTheme.colorScheme.onSurface,
         actionColor = MaterialTheme.colorScheme.primary,
         dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant

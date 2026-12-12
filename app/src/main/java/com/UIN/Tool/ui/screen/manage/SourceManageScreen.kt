@@ -206,7 +206,7 @@ fun SourceItem(
                         "verified" -> MaterialTheme.colorScheme.tertiary
                         else -> MaterialTheme.colorScheme.outline
                     }
-                    Surface(
+                    UnifiedSurface(
                         color = trustColor.copy(alpha = 0.1f),
                         shape = MaterialTheme.shapes.small
                     ) {

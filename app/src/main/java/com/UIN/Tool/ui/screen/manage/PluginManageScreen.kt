@@ -1,6 +1,9 @@
 // ui/screen/manage/PluginManageScreen.kt
 package com.UIN.Tool.ui.screen.manage
 
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import com.UIN.Tool.R
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -27,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -646,10 +648,10 @@ fun PluginManageScreen(
         selectedPluginIds = emptySet()
     }
 
-    ModalNavigationDrawer(
+    UnifiedModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(
+            UnifiedModalDrawerSheet(
                 modifier = Modifier.width(280.dp),
                 drawerContainerColor = MaterialTheme.colorScheme.background
             ) {
@@ -742,7 +744,7 @@ fun PluginManageScreen(
         },
         gesturesEnabled = true
     ) {
-    Scaffold(
+    UnifiedScaffold(
         containerColor = AppColors.pageBackground(),
         topBar = {
             ManageTopAppBar(
@@ -781,7 +783,7 @@ fun PluginManageScreen(
             )
         }
     ) { paddingValues ->
-        PullToRefreshBox(
+        UnifiedPullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
                 scope.launch(Dispatchers.IO) {
@@ -811,7 +813,8 @@ fun PluginManageScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
-                .padding(16.dp),
+                .padding(16.dp)
+                .unifiedVerticalScrollBar(manageListState),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             item { Spacer(modifier = Modifier.height(8.dp)) }
@@ -842,7 +845,7 @@ fun PluginManageScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
+                    UnifiedSurface(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(AppDimens.radiusSmall)
                     ) {
@@ -881,7 +884,7 @@ fun PluginManageScreen(
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CircularProgressIndicator(
+                        UnifiedCircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp
                         )
@@ -1275,13 +1278,9 @@ fun PluginManageItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (selectionMode) {
-                Checkbox(
+                UnifiedCheckbox(
                     checked = isSelected,
                     onCheckedChange = { onToggle() },
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = MaterialTheme.colorScheme.primary,
-                        uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
                     modifier = Modifier.size(36.dp)
                 )
             }
@@ -1316,7 +1315,7 @@ fun PluginManageItem(
 
                     // B4：安装后文件被改过 —— 常驻角标，不拦加载
                     if (isModified) {
-                        Surface(
+                        UnifiedSurface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                             shape = RoundedCornerShape(AppDimens.radiusSmall)
                         ) {
@@ -1332,7 +1331,7 @@ fun PluginManageItem(
 
                     // B5：非官方签名常驻角标（官方签名不显示，避免视觉噪音）
                     if (signerCategory != com.UIN.Tool.plugin.signature.PluginTrustStore.CATEGORY_OFFICIAL) {
-                        Surface(
+                        UnifiedSurface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(AppDimens.radiusSmall)
                         ) {
@@ -1358,7 +1357,7 @@ fun PluginManageItem(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(top = 2.dp)
                 ) {
-                    Surface(
+                    UnifiedSurface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(AppDimens.radiusSmall)
                     ) {
@@ -1370,7 +1369,7 @@ fun PluginManageItem(
                         )
                     }
 
-                    Surface(
+                    UnifiedSurface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(AppDimens.radiusSmall)
                     ) {
@@ -1383,7 +1382,7 @@ fun PluginManageItem(
                     }
 
                     if (plugin.isWebPlugin()) {
-                        Surface(
+                        UnifiedSurface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             shape = RoundedCornerShape(AppDimens.radiusSmall)
                         ) {
@@ -1395,7 +1394,7 @@ fun PluginManageItem(
                             )
                         }
                     } else {
-                        Surface(
+                        UnifiedSurface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             shape = RoundedCornerShape(AppDimens.radiusSmall)
                         ) {
@@ -1631,7 +1630,7 @@ fun PluginDetailDialog(
                     }
 
                     item {
-                        HorizontalDivider(
+                        UnifiedDivider(
                             modifier = Modifier.padding(vertical = 8.dp),
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
@@ -1657,7 +1656,7 @@ fun PluginDetailDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
+                    UnifiedSurface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(AppDimens.radiusMedium)
                     ) {
@@ -1674,7 +1673,7 @@ fun PluginDetailDialog(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
+                    UnifiedSurface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = RoundedCornerShape(AppDimens.radiusMedium)
                     ) {
@@ -1702,7 +1701,7 @@ fun PluginDetailDialog(
                     } else {
                         MaterialTheme.colorScheme.onTertiaryContainer
                     }
-                    Surface(
+                    UnifiedSurface(
                         color = container,
                         shape = RoundedCornerShape(AppDimens.radiusMedium),
                         modifier = Modifier.fillMaxWidth()
@@ -2014,7 +2013,7 @@ private fun BatchImportRiskDialog(
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(
+                    UnifiedCheckbox(
                         checked = allSelected,
                         onCheckedChange = { checked ->
                             selected = if (checked) {
@@ -2048,7 +2047,7 @@ private fun BatchImportRiskDialog(
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.Top
                         ) {
-                            Checkbox(
+                            UnifiedCheckbox(
                                 checked = checked,
                                 onCheckedChange = { isChecked ->
                                     selected = if (isChecked) selected + path else selected - path

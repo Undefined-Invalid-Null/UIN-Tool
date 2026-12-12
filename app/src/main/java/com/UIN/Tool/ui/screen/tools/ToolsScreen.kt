@@ -151,10 +151,10 @@ fun ToolsScreen() {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
 
-    ModalNavigationDrawer(
+    UnifiedModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(
+            UnifiedModalDrawerSheet(
                 modifier = Modifier.width(280.dp),
                 drawerContainerColor = MaterialTheme.colorScheme.background
             ) {
@@ -432,7 +432,10 @@ fun PluginListItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp)
+                // 不能写死 72dp：miuix 的标题/正文/说明用的是 16sp/16sp/13sp，
+                // 比默认风格大一号，固定高度会把说明行裁掉（Text 默认 Clip）。
+                // 改成「至少 72dp」，内容多时让卡片自然长高，三种风格都不会截断。
+                .heightIn(min = 72.dp)
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

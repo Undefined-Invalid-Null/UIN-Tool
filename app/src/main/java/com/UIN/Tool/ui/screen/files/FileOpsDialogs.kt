@@ -1,6 +1,11 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/FileOpsDialogs.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedOutlinedButton
+import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenuItem
+import com.UIN.Tool.ui.components.unified.UnifiedRadioButton
+import com.UIN.Tool.ui.components.unified.UnifiedCheckbox
+import com.UIN.Tool.ui.components.unified.UnifiedDivider
 import com.UIN.Tool.ui.components.unified.UnifiedDropdownMenu
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -28,16 +33,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +60,7 @@ import com.UIN.Tool.ui.components.unified.UnifiedButton
 import com.UIN.Tool.ui.components.unified.UnifiedDialog
 import com.UIN.Tool.ui.components.unified.UnifiedIconButton
 import com.UIN.Tool.ui.components.unified.UnifiedTextField
+import com.UIN.Tool.ui.components.unified.UnifiedTextFieldValue
 import com.UIN.Tool.ui.components.unified.dialogAutoFocus
 import com.UIN.Tool.ui.components.unified.middleEllipsize
 import com.UIN.Tool.ui.theme.AppDimens
@@ -140,7 +139,7 @@ fun FileConflictDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Checkbox(checked = applyToAll, onCheckedChange = { applyToAll = it })
+                UnifiedCheckbox(checked = applyToAll, onCheckedChange = { applyToAll = it })
                 Spacer(modifier = Modifier.width(AppDimens.spacingSmall))
                 Text(
                     text = Str.get(R.string.files_conflict_apply_all),
@@ -405,12 +404,12 @@ fun FileRenameDialog(
         title = Str.get(R.string.rename),
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(AppDimens.spacingSmall)) {
-                OutlinedTextField(
+                UnifiedTextFieldValue(
                     value = value,
                     onValueChange = { value = it },
-                    label = { Text(Str.get(R.string.files_new_name)) },
+                    label = Str.get(R.string.files_new_name),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                    modifier = Modifier.fillMaxWidth()
                 )
                 // 「粘贴」中性键 —— 重命名常常是从别处复制来的名字
                 UnifiedButton(
@@ -479,18 +478,18 @@ fun FileCreateDialog(
         title = Str.get(R.string.files_new),
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(AppDimens.spacingSmall)) {
-                OutlinedTextField(
+                UnifiedTextField(
                     value = name,
                     onValueChange = {
                         name = it
                         onNameChange(it)
                     },
-                    label = { Text(Str.get(R.string.files_new_name)) },
+                    label = Str.get(R.string.files_new_name),
                     singleLine = true,
                     // 子 agent 对比建议：新建框给个**粘贴**入口 —— 名字多半是从别处复制来的
                     // （长串、带子目录的路径），逼用户手打一遍没有任何意义。
                     // 粘整段而不是只取末段：本框本来就支持 `a/b/c` 这种带子目录的路径。
-                    trailingIcon = {
+                    trailingContent = {
                         UnifiedIconButton(
                             icon = Icons.Default.ContentPaste,
                             onClick = {
@@ -505,7 +504,7 @@ fun FileCreateDialog(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     },
-                    modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                    modifier = Modifier.fillMaxWidth()
                 )
                 if (request.suggestedName.isNotEmpty()) {
                     Text(
@@ -1425,19 +1424,20 @@ fun FileCompressDialog(
                     .heightIn(max = 320.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                OutlinedTextField(
+                UnifiedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text(Str.get(R.string.files_new_name)) },
+                    label = Str.get(R.string.files_new_name),
                     singleLine = true,
                     // 加入已有包时目标是下面选的那个包，名字框不起作用 → 禁掉，
                     // 免得用户打了个名字，压完发现包名跟自己打的不一样
                     enabled = !appendMode,
-                    modifier = Modifier.fillMaxWidth().dialogAutoFocus(enabled = !appendMode)
+                    autoFocus = !appendMode,
+                    modifier = Modifier.fillMaxWidth()
                 )
 
                 // 格式下拉。显示完整后缀（`.tar.gz`），免得用户以为 gz 是独立格式。
-                OutlinedButton(
+                UnifiedOutlinedButton(
                     onClick = { menuOpen = true },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1446,7 +1446,7 @@ fun FileCompressDialog(
                 }
                 UnifiedDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     ArchiveCompress.Format.entries.forEach { f ->
-                        DropdownMenuItem(
+                        UnifiedDropdownMenuItem(
                             text = { Text(f.label) },
                             onClick = {
                                 // 后缀跟着格式走：把**已知的归档后缀全部剥掉**再拼新的，
@@ -1480,7 +1480,7 @@ fun FileCompressDialog(
                 // 按钮直接置灰并给一行说明，比让用户选了却被静默忽略强。
                 val levelLocked = format == ArchiveCompress.Format.SEVEN_Z &&
                     encryptHeader && password.isNotEmpty()
-                OutlinedButton(
+                UnifiedOutlinedButton(
                     onClick = { levelMenuOpen = true },
                     enabled = !levelLocked,
                     modifier = Modifier.fillMaxWidth()
@@ -1508,7 +1508,7 @@ fun FileCompressDialog(
                         FilePrefs.LEVEL_DEFAULT to Str.get(R.string.fs_level_default),
                         FilePrefs.LEVEL_BEST to Str.get(R.string.fs_level_best)
                     ).forEach { (v, label) ->
-                        DropdownMenuItem(
+                        UnifiedDropdownMenuItem(
                             text = { Text(label) },
                             onClick = { level = v; levelMenuOpen = false }
                         )
@@ -1518,7 +1518,7 @@ fun FileCompressDialog(
                 // 文件名编码：只对 zip 有意义（tar 的条目名没有编码开关）。
                 // 写侧与读侧吃的是**同一个** pref，改这里同时改掉读旧包时的回退编码。
                 if (format == ArchiveCompress.Format.ZIP) {
-                    OutlinedButton(
+                    UnifiedOutlinedButton(
                         onClick = { encMenuOpen = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1534,7 +1534,7 @@ fun FileCompressDialog(
                             FilePrefs.ENCODING_ISO88591,
                             FilePrefs.ENCODING_CP437
                         ).forEach { e ->
-                            DropdownMenuItem(
+                            UnifiedDropdownMenuItem(
                                 text = { Text(e) },
                                 onClick = { encoding = e; encMenuOpen = false }
                             )
@@ -1554,7 +1554,7 @@ fun FileCompressDialog(
                     ) { appendMode = it }
 
                     if (appendMode) {
-                        OutlinedButton(
+                        UnifiedOutlinedButton(
                             onClick = { appendMenuOpen = true },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1571,7 +1571,7 @@ fun FileCompressDialog(
                             onDismissRequest = { appendMenuOpen = false }
                         ) {
                             appendTargets.forEach { n ->
-                                DropdownMenuItem(
+                                UnifiedDropdownMenuItem(
                                     text = { Text(n) },
                                     onClick = { appendTarget = n; appendMenuOpen = false }
                                 )
@@ -1579,7 +1579,7 @@ fun FileCompressDialog(
                         }
 
                         // 更新方式三选：模式定了就**不再逐项问**（见 UpdateMode 的说明）
-                        OutlinedButton(
+                        UnifiedOutlinedButton(
                             onClick = { updateMenuOpen = true },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1605,7 +1605,7 @@ fun FileCompressDialog(
                                 UpdateMode.UPDATE to Str.get(R.string.files_compress_update_update),
                                 UpdateMode.REPLACE_ALL to Str.get(R.string.files_compress_update_replace)
                             ).forEach { (m, label) ->
-                                DropdownMenuItem(
+                                UnifiedDropdownMenuItem(
                                     text = { Text(label) },
                                     onClick = { updateMode = m; updateMenuOpen = false }
                                 )
@@ -1622,7 +1622,7 @@ fun FileCompressDialog(
                 // 档位给 100 / 200 / 700 MB 三档 + 不分卷：自由输入只会让人问「多少合适」，
                 // 而这三档已经覆盖了「发给别人」的全部常见场景（700 MB ≈ 一张 CD）。
                 if (format.supportsSplit) {
-                    OutlinedButton(
+                    UnifiedOutlinedButton(
                         onClick = { splitMenuOpen = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1648,7 +1648,7 @@ fun FileCompressDialog(
                             200L * 1024 * 1024,
                             700L * 1024 * 1024
                         ).forEach { v ->
-                            DropdownMenuItem(
+                            UnifiedDropdownMenuItem(
                                 text = {
                                     Text(
                                         if (v == 0L) Str.get(R.string.files_compress_split_off)
@@ -1663,25 +1663,21 @@ fun FileCompressDialog(
 
                 // 密码：zip 与 7z 给框（tar 系没有这个概念）
                 if (format.supportsPassword) {
-                    OutlinedTextField(
+                    UnifiedTextField(
                         value = password,
                         onValueChange = {
                             password = it
                             // 密码清空 = 不再加密，文件名加密也就无从谈起
                             if (it.isEmpty()) encryptHeader = false
                         },
-                        label = { Text(Str.get(R.string.files_compress_password)) },
+                        label = Str.get(R.string.files_compress_password),
                         singleLine = true,
-                        supportingText = {
-                            Text(
-                                Str.get(
-                                    if (format == ArchiveCompress.Format.SEVEN_Z)
-                                        R.string.files_compress_password_hint_7z
-                                    else R.string.files_compress_password_hint
-                                )
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                        supportingText = Str.get(
+                            if (format == ArchiveCompress.Format.SEVEN_Z)
+                                R.string.files_compress_password_hint_7z
+                            else R.string.files_compress_password_hint
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     )
                     // 7z 专属：连文件名表一起加密（-mhe=on）。只有填了密码才有意义 ——
                     // 没密码时这一项摆出来也压不出加密包。
@@ -1952,7 +1948,7 @@ private fun ConflictChoiceRow(
             .clickable(onClick = onSelect)
             .padding(vertical = 2.dp)
     ) {
-        RadioButton(selected = selected, onClick = onSelect)
+        UnifiedRadioButton(selected = selected, onClick = onSelect)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
@@ -2109,7 +2105,7 @@ fun FileExtractDialog(
                             .clickable { target = value }
                             .padding(vertical = 2.dp)
                     ) {
-                        RadioButton(
+                        UnifiedRadioButton(
                             selected = target == value,
                             onClick = { target = value }
                         )
@@ -2153,20 +2149,18 @@ fun FileExtractDialog(
                     )
                 }
 
-                HorizontalDivider()
+                UnifiedDivider()
 
                 // 加密包：探测出来才给框。密码空着也能按「解压」—— 真空的话引擎那侧
                 // 会照「没有密码」处理并给出一句说人话的拒绝，不在这儿拦死
                 if (encrypted) {
-                    OutlinedTextField(
+                    UnifiedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text(Str.get(R.string.files_extract_password)) },
+                        label = Str.get(R.string.files_extract_password),
                         singleLine = true,
-                        supportingText = {
-                            Text(Str.get(R.string.files_extract_password_hint))
-                        },
-                        modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                        supportingText = Str.get(R.string.files_extract_password_hint),
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
 
@@ -2244,12 +2238,12 @@ fun FileArchivePasswordDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
+                UnifiedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text(Str.get(R.string.files_extract_password)) },
+                    label = Str.get(R.string.files_extract_password),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().dialogAutoFocus()
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         },

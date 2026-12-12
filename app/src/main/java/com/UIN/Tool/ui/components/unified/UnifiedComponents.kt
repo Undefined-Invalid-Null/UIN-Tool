@@ -29,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
@@ -54,6 +56,21 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.theme.AppDimens
+import com.UIN.Tool.ui.theme.LocalUiStyle
+import com.UIN.Tool.ui.theme.LocalUiSkin
+import com.UIN.Tool.ui.theme.ButtonSpec
+import com.UIN.Tool.ui.theme.CardSpec
+import com.UIN.Tool.ui.theme.TextFieldSpec
+import com.UIN.Tool.ui.theme.TextFieldValueSpec
+import com.UIN.Tool.ui.theme.SwitchSpec
+import com.UIN.Tool.ui.theme.SelectionSpec
+import com.UIN.Tool.ui.theme.RadioSpec
+import com.UIN.Tool.ui.theme.ChipSpec
+import com.UIN.Tool.ui.theme.MenuItemSpec
+import com.UIN.Tool.ui.theme.IconButtonSpec
+import com.UIN.Tool.ui.theme.ProgressSpec
+import com.UIN.Tool.ui.theme.CircularProgressSpec
+import com.UIN.Tool.ui.theme.SliderSpec
 import com.UIN.Tool.ui.theme.isBoldEnabled
 import com.UIN.Tool.utils.UIConfig
 import androidx.compose.material3.LocalContentColor
@@ -213,6 +230,7 @@ fun UnifiedButton(
     // （[LocalInDialog]），这里把填充型降级成文字型 —— 几十处调用点一处生效；
     // 页面正文里的按钮（标记为 false）完全不受影响。
     val inDialog = LocalInDialog.current
+    val buttonStyle = LocalUiStyle.current.button
     val isFilledVariant = variant == ButtonVariant.Primary || variant == ButtonVariant.Secondary ||
         variant == ButtonVariant.Destructive || variant == ButtonVariant.Success ||
         variant == ButtonVariant.Warning
@@ -227,28 +245,28 @@ fun UnifiedButton(
     // 降级后文字/描边用哪个色：**就用它原本要铺的那块底色**（危险→红、成功→绿、主色→蓝…）。
     val fallbackTextColor = when {
         containerColor != null -> containerColor
-        variant == ButtonVariant.Destructive -> MaterialTheme.colorScheme.error
-        variant == ButtonVariant.Secondary -> MaterialTheme.colorScheme.secondary
-        variant == ButtonVariant.Success -> Color(0xFF4CAF50)
-        variant == ButtonVariant.Warning -> Color(0xFFFF9800)
-        else -> MaterialTheme.colorScheme.primary
+        variant == ButtonVariant.Destructive -> buttonStyle.destructiveContainer
+        variant == ButtonVariant.Secondary -> buttonStyle.secondaryContainer
+        variant == ButtonVariant.Success -> buttonStyle.successContainer
+        variant == ButtonVariant.Warning -> buttonStyle.warningContainer
+        else -> buttonStyle.primaryContainer
     }
     val (resolvedContainerColor, resolvedContentColor) = when {
         containerColor != null && contentColor != null -> containerColor to contentColor
         containerColor != null -> containerColor to MaterialTheme.colorScheme.onSurface
-        contentColor != null -> MaterialTheme.colorScheme.primary to contentColor
+        contentColor != null -> buttonStyle.primaryContainer to contentColor
         else -> when (variant) {
-            ButtonVariant.Primary -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
-            ButtonVariant.Secondary -> MaterialTheme.colorScheme.secondary to MaterialTheme.colorScheme.onSecondary
-            ButtonVariant.Destructive -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.onError
-            ButtonVariant.Success -> Color(0xFF4CAF50) to Color.White
-            ButtonVariant.Warning -> Color(0xFFFF9800) to Color.White
-            else -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
+            ButtonVariant.Primary -> buttonStyle.primaryContainer to buttonStyle.primaryContent
+            ButtonVariant.Secondary -> buttonStyle.secondaryContainer to buttonStyle.secondaryContent
+            ButtonVariant.Destructive -> buttonStyle.destructiveContainer to buttonStyle.destructiveContent
+            ButtonVariant.Success -> buttonStyle.successContainer to buttonStyle.successContent
+            ButtonVariant.Warning -> buttonStyle.warningContainer to buttonStyle.warningContent
+            else -> buttonStyle.primaryContainer to buttonStyle.primaryContent
         }
     }
 
     val shape = RoundedCornerShape(size.effectiveCornerRadius)
-    val neu = UIConfig.isNeumorphismEnabled()
+    val neu = LocalUiStyle.current.neuEnabled
     val isDark = UIConfig.shouldUseDarkTheme()
     // 订阅配置版本（玻璃开关读取即登记依赖）：保存后本按钮重组重读新拟态/深浅色等配置
     AppColors.glassEnabled()
@@ -323,124 +341,135 @@ fun UnifiedButton(
         }
     } else Modifier
 
-    Button(
-        onClick = onClick,
-        enabled = enabled && !loading,
-        modifier = modifier
-            .then(neuModifier)
-            .defaultMinSize(minHeight = size.height, minWidth = size.minWidth),
-        shape = shape,
-        interactionSource = interactionSource,
-        border = when {
-            effectiveVariant == ButtonVariant.Outlined ->
-                BorderStroke(
-                    1.dp,
-                    borderColor ?: if (isFilledVariant) fallbackTextColor.copy(alpha = 0.7f)
-                    else MaterialTheme.colorScheme.outline
-                )
-            // i.txt 第 2 条：弹窗里由填充型降级来的文字按钮要有一圈描边 ——
-            // 否则深色弹窗底上只剩几个彩色词，边界看不出来。用原本底色（或其对应
-            // 字色）的半透明描边，语义仍由颜色区分。
-            inDialog && isFilledVariant ->
-                BorderStroke(1.dp, fallbackTextColor.copy(alpha = 0.45f))
-            else -> null
-        },
-        colors = when (effectiveVariant) {
-            // o.txt 第 3 条：Outlined 在新拟态下也要有白色表面盖住柔影底板，
-            // 否则整块按钮就是一片阴影（文字按钮同理，见下）。
-            ButtonVariant.Outlined -> ButtonDefaults.outlinedButtonColors(
-                containerColor = if (neu) neuSurfaceColor else Color.Transparent,
-                contentColor = when {
-                    isFilledVariant -> fallbackTextColor
-                    contentColor != null -> resolvedContentColor
-                    else -> MaterialTheme.colorScheme.primary
-                }
+    val enabledInteractive = enabled && !loading
+    val resolvedBorder = when {
+        effectiveVariant == ButtonVariant.Outlined ->
+            BorderStroke(
+                1.dp,
+                borderColor ?: if (isFilledVariant) fallbackTextColor.copy(alpha = 0.7f)
+                else buttonStyle.outlinedBorder
             )
-            ButtonVariant.Text -> ButtonDefaults.textButtonColors(
-                // n.txt 第 4 条：新拟态下文字按钮铺一层与页面同色的表面，
-                // 阴影才会贴着按钮轮廓；关闭新拟态时仍保持全透明（旧观感不变）。
-                containerColor = if (neu) neuSurfaceColor else Color.Transparent,
-                // 弹窗里降级来的按钮：用它**原本要铺的那块底色**当字色（危险→红、主色→蓝），
-                // 而不是 Text 默认的主色 —— 否则「删除」会从红字变成蓝字，语义就丢了。
-                contentColor = when {
-                    contentColor != null -> resolvedContentColor
-                    isFilledVariant -> fallbackTextColor
-                    else -> MaterialTheme.colorScheme.primary
-                },
-                disabledContainerColor = Color.Transparent,
-                disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-            )
-            else -> ButtonDefaults.buttonColors(
-                containerColor = resolvedContainerColor,
-                contentColor = resolvedContentColor,
-                disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-            )
-        },
-        elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = 0.dp,
-            pressedElevation = 0.dp,
-            hoveredElevation = 0.dp,
-            focusedElevation = 0.dp
-        ),
-        // m.txt 第 8 条：**不要再给纵向内边距**。很多调用点用 `Modifier.height(28/32dp)`
-        // 把按钮钉成固定高度，纵向 padding 会直接吃掉文字行高，底部被裁得更明显。
-        // 纵向留白统一交给 size.height / defaultMinSize 与 Row 的居中对齐完成。
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+        // i.txt 第 2 条：弹窗里由填充型降级来的文字按钮要有一圈描边 ——
+        // 否则深色弹窗底上只剩几个彩色词，边界看不出来。用原本底色（或其对应
+        // 字色）的半透明描边，语义仍由颜色区分。
+        inDialog && isFilledVariant ->
+            BorderStroke(1.dp, fallbackTextColor.copy(alpha = 0.45f))
+        else -> null
+    }
+    val interactiveContainer = when (effectiveVariant) {
+        // o.txt 第 3 条：Outlined 在新拟态下也要有白色表面盖住柔影底板，
+        // 否则整块按钮就是一片阴影（文字按钮同理，见下）。
+        ButtonVariant.Outlined -> if (neu) neuSurfaceColor else Color.Transparent
+        ButtonVariant.Text -> if (neu) neuSurfaceColor else Color.Transparent
+        else -> resolvedContainerColor
+    }
+    val interactiveContent = when (effectiveVariant) {
+        ButtonVariant.Outlined -> when {
+            isFilledVariant -> fallbackTextColor
+            contentColor != null -> resolvedContentColor
+            else -> buttonStyle.outlinedContent
+        }
+        // n.txt 第 4 条：弹窗里降级来的按钮用**原本要铺的那块底色**当字色
+        // （危险→红、主色→蓝），而不是 Text 默认的主色。
+        ButtonVariant.Text -> when {
+            contentColor != null -> resolvedContentColor
+            isFilledVariant -> fallbackTextColor
+            else -> buttonStyle.textContent
+        }
+        else -> resolvedContentColor
+    }
+    val buttonContainer = when {
+        enabledInteractive -> interactiveContainer
+        // 描边 / 文字按钮本来就是透明底，禁用时保持透明；填充型改用禁用底色，
+        // 否则禁用后会只剩一行灰字，看不出按钮边界。
+        effectiveVariant == ButtonVariant.Outlined || effectiveVariant == ButtonVariant.Text ->
+            Color.Transparent
+        else -> buttonStyle.disabledContainer
+    }
+    val buttonContent = if (enabledInteractive) interactiveContent else buttonStyle.disabledContent
+
+    // 8.2.0 皮肤层：按钮只提供规格，具体渲染交给当前皮肤。
+    // 默认皮肤委托 Material3 Button（保留 state layer / ripple / 无障碍），
+    // 新拟态皮肤用自绘 Box。加载态、图标、文字排版仍由本组件统一提供。
+    val skin = LocalUiSkin.current
+    skin.RenderButton(
+        ButtonSpec(
+            modifier = modifier,
+            neuModifier = neuModifier,
+            shape = shape,
+            container = buttonContainer,
+            contentColor = buttonContent,
+            disabledContainer = when (effectiveVariant) {
+                ButtonVariant.Outlined, ButtonVariant.Text -> Color.Transparent
+                else -> buttonStyle.disabledContainer
+            },
+            disabledContent = buttonStyle.disabledContent,
+            border = resolvedBorder,
+            elevation = buttonStyle.elevation,
+            minHeight = size.height,
+            minWidth = size.minWidth,
+            cornerRadius = size.effectiveCornerRadius,
+            enabled = enabledInteractive,
+            onClick = onClick,
+            interactionSource = interactionSource,
+        )
     ) {
-        if (loading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = when (effectiveVariant) {
-                    ButtonVariant.Outlined, ButtonVariant.Text ->
-                        if (isFilledVariant) fallbackTextColor else MaterialTheme.colorScheme.primary
-                    else -> resolvedContentColor
-                },
-                strokeWidth = 2.dp
-            )
-        } else {
-            Row(
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if ((iconRes != null || icon != null) && iconPosition == IconPosition.Start) {
-                    if (iconRes != null) {
-                        Icon(
-                            painter = painterResource(iconRes),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = iconTint ?: LocalContentColor.current
-                        )
-                    } else {
-                        Icon(icon!!, contentDescription = null, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(modifier = Modifier.width(AppDimens.spacingSmall))
-                }
-                Text(
-                    text = text,
-                    fontSize = size.fontSize.sp,
-                    // m.txt 第 8 条：行高跟着字号走，别再继承 LocalTextStyle 的固定
-                    // 行高（labelLarge 是 20sp）。很多调用点用 `Modifier.height(28/32dp)`
-                    // 钉住按钮高度，12sp 的字却占着 20sp 的行盒，系统字体放大后行盒还会
-                    // 继续变大 —— 超出的部分被按钮边界裁掉，看着就是「字底被切了」。
-                    // 1.3 倍既能容纳中英文的下伸部，又比固定行高省出高度。
-                    lineHeight = (size.fontSize * 1.3f).sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = Int.MAX_VALUE,
-                    softWrap = true,
-                    overflow = TextOverflow.Ellipsis
+        CompositionLocalProvider(LocalContentColor provides buttonContent) {
+            if (loading) {
+                UnifiedCircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = when (effectiveVariant) {
+                        ButtonVariant.Outlined, ButtonVariant.Text ->
+                            if (isFilledVariant) fallbackTextColor else buttonStyle.outlinedContent
+                        else -> resolvedContentColor
+                    },
+                    strokeWidth = 2.dp,
+                    size = 20.dp
                 )
-                if ((iconRes != null || icon != null) && iconPosition == IconPosition.End) {
-                    Spacer(modifier = Modifier.width(AppDimens.spacingSmall))
-                    if (iconRes != null) {
-                        Icon(
-                            painter = painterResource(iconRes),
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = iconTint ?: LocalContentColor.current
-                        )
-                    } else {
-                        Icon(icon!!, contentDescription = null, modifier = Modifier.size(20.dp))
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if ((iconRes != null || icon != null) && iconPosition == IconPosition.Start) {
+                        if (iconRes != null) {
+                            Icon(
+                                painter = painterResource(iconRes),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = iconTint ?: LocalContentColor.current
+                            )
+                        } else {
+                            Icon(icon!!, contentDescription = null, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(modifier = Modifier.width(AppDimens.spacingSmall))
+                    }
+                    Text(
+                        text = text,
+                        fontSize = size.fontSize.sp,
+                        // m.txt 第 8 条：行高跟着字号走，别再继承 LocalTextStyle 的固定
+                        // 行高（labelLarge 是 20sp）。很多调用点用 `Modifier.height(28/32dp)`
+                        // 钉住按钮高度，12sp 的字却占着 20sp 的行盒，系统字体放大后行盒还会
+                        // 继续变大 —— 超出的部分被按钮边界裁掉，看着就是「字底被切了」。
+                        // 1.3 倍既能容纳中英文的下伸部，又比固定行高省出高度。
+                        lineHeight = (size.fontSize * 1.3f).sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = Int.MAX_VALUE,
+                        softWrap = true,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if ((iconRes != null || icon != null) && iconPosition == IconPosition.End) {
+                        Spacer(modifier = Modifier.width(AppDimens.spacingSmall))
+                        if (iconRes != null) {
+                            Icon(
+                                painter = painterResource(iconRes),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = iconTint ?: LocalContentColor.current
+                            )
+                        } else {
+                            Icon(icon!!, contentDescription = null, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
             }
@@ -470,7 +499,8 @@ fun UnifiedDropdownMenu(
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val neu = UIConfig.isNeumorphismEnabled()
+    val neu = LocalUiStyle.current.neuEnabled
+    val isMiuix = LocalUiSkin.current.id == "miuix"
     val menuModifier = if (neu) {
         val isDark = UIConfig.shouldUseDarkTheme()
         val surfaceColor = if (AppColors.glassEnabled()) {
@@ -495,7 +525,60 @@ fun UnifiedDropdownMenu(
         onDismissRequest = onDismissRequest,
         modifier = menuModifier,
         offset = offset,
+        // miuix：HyperOS 的浮层是「大圆角 + 无色调叠加 + 柔和投影」，与 Material 默认的
+        // 4dp 圆角 + tonal elevation 差别很明显。定位/关闭/键盘处理仍交给 Material 的
+        // DropdownMenu —— 自己重写 Popup 定位会把「贴锚点、越界翻转」丢掉。
+        shape = if (isMiuix) RoundedCornerShape(20.dp) else MenuDefaults.shape,
+        containerColor = if (isMiuix) {
+            // 浮层必须是一整块均匀的底色，这里有两个坑：
+            //
+            // 1) 不能把带 alpha 的颜色直接交给 DropdownMenu。它内部给 Surface 加了
+            //    投影（graphicsLayer.shadowElevation），而投影画在半透明底色**下面** ——
+            //    会从中间透出来，形成「中间发白、四周一圈灰」的脏边，正是用户看到的
+            //    「中间白色（文字区）、四周灰色玻璃」。
+            // 2) 也不能用 glass_background / surfaceContainer：前者默认是 70% 白，
+            //    合成后仍是一块近白板；后者是写死的浅色，不随软件调色板走。
+            //
+            // 菜单直接用软件主题里的 surface_variant：浅色下是浅灰蓝、深色下是深灰，
+            // 永远不是纯白，并且会跟着用户在设置里改的主题色一起变。
+            MaterialTheme.colorScheme.surfaceVariant
+        } else {
+            MenuDefaults.containerColor
+        },
+        tonalElevation = if (isMiuix) 0.dp else MenuDefaults.TonalElevation,
+        shadowElevation = if (isMiuix) 10.dp else MenuDefaults.ShadowElevation,
+        border = if (isMiuix) {
+            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        } else {
+            null
+        },
         content = content
+    )
+}
+
+/**
+ * 统一下拉菜单项。菜单项是弹层内部的一行，视觉由皮肤决定：
+ * 默认皮肤保持 Material3 原生；新拟态皮肤的菜单容器已由
+ * [UnifiedDropdownMenu] 换成柔影表面，菜单项沿用同一套文字/点按反馈。
+ */
+@Composable
+fun UnifiedDropdownMenuItem(
+    text: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true
+) {
+    LocalUiSkin.current.RenderMenuItem(
+        MenuItemSpec(
+            text = text,
+            onClick = onClick,
+            modifier = modifier,
+            leadingIcon = leadingIcon,
+            trailingIcon = trailingIcon,
+            enabled = enabled,
+        )
     )
 }
 
@@ -518,146 +601,74 @@ fun UnifiedCard(
      */
     onLongClick: (() -> Unit)? = null,
     variant: CardVariant = CardVariant.Elevated,
-    shape: Shape = RoundedCornerShape(AppDimens.cardCornerRadius),
+    shape: Shape? = null,
     elevation: Dp = AppDimens.cardElevation,
     containerColor: Color? = null,
     /** 卡片内容内边距；列表型卡片可收紧，让单行更矮。 */
-    contentPadding: PaddingValues = PaddingValues(AppDimens.cardPadding),
+    contentPadding: PaddingValues? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val cardStyle = LocalUiStyle.current.card
+    val resolvedShape = shape ?: cardStyle.shape
+    val resolvedPadding = contentPadding ?: cardStyle.contentPadding
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
     val glass = AppColors.glassEnabled()
-    val neu = UIConfig.isNeumorphismEnabled()
     val isDark = UIConfig.shouldUseDarkTheme()
 
-    val finalModifier = modifier
-        .then(
-            if (neu) {
-                val surfaceColor = containerColor ?: MaterialTheme.colorScheme.surface
-                // w.txt 第 3 条（用户）：显式传入 containerColor（弹窗底、强调卡）必须**不透明** ——
-                // 弹窗是独立窗口，背后只有半透明遮罩，再叠一层玻璃 alpha 会直接透出下层内容。
-                // 只有「跟随主题、未显式指定」的普通卡片才参与玻璃半透明。
-                val bgColor = if (glass && containerColor == null) {
-                    surfaceColor.copy(alpha = AppColors.translucentAlpha())
-                } else {
-                    surfaceColor
-                }
-                val neuInset = UIConfig.isNeumorphismInsetEnabled()
-                Modifier.then(
-                        if (neuInset && isPressed) {
-                            Modifier.neuInset(shape, isDark, NeuDefaults.Intensity.MEDIUM, cornerRadius = AppDimens.cardCornerRadius, backgroundColor = Color.Transparent)
-                        } else {
-                            Modifier.neuRaised(shape, isDark, NeuDefaults.Intensity.MEDIUM, cornerRadius = AppDimens.cardCornerRadius, backgroundColor = Color.Transparent)
-                        }
-                    )
-                    .clip(shape)
-                    .background(bgColor, shape)
-            } else {
-                Modifier.clip(shape)
-                    .then(
-                        // glass 模式默认不画背景（透出页面玻璃底）。但弹窗是独立窗口，
-                        // 背后没有页面玻璃底、只有半透明遮罩 → 卡片会直接透到下层内容。
-                        // 因此：glass 下若显式给了 containerColor（弹窗传不透明底），仍画出来。
-                        if (!glass || containerColor != null) Modifier.background(
-                            containerColor ?: MaterialTheme.colorScheme.surface, shape
-                        ) else Modifier
-                    )
-            }
-        )
-        .then(
-            when {
-                onClick != null && onLongClick != null -> Modifier.combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = LocalIndication.current,
-                    role = Role.Button,
-                    onClick = onClick,
-                    onLongClick = onLongClick
-                )
-                onClick != null -> Modifier.clickable(
-                    interactionSource = interactionSource,
-                    indication = LocalIndication.current,
-                    role = Role.Button,
-                    onClick = onClick
-                )
-                else -> Modifier
-            }
-        )
-
-    when (variant) {
-        CardVariant.Elevated -> {
-            Card(
-                modifier = finalModifier,
-                border = null,
-                colors = CardDefaults.cardColors(
-                    containerColor = containerColor
-                        ?: if (glass) AppColors.glassBackground() else MaterialTheme.colorScheme.surface
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                shape = shape
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(contentPadding),
-                    content = content
-                )
-            }
-        }
-        CardVariant.Filled -> {
-            Card(
-                modifier = finalModifier,
-                border = null,
-                colors = CardDefaults.cardColors(
-                    containerColor = containerColor
-                        ?: if (glass) AppColors.glassBackground() else MaterialTheme.colorScheme.surfaceVariant
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                shape = shape
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(contentPadding),
-                    content = content
-                )
-            }
-        }
-        CardVariant.Outlined -> {
-            Card(
-                modifier = finalModifier,
-                border = null,
-                colors = CardDefaults.cardColors(
-                    containerColor = Color.Transparent
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                shape = shape
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(contentPadding),
-                    content = content
-                )
-            }
-        }
-        CardVariant.Glass -> {
-            Surface(
-                modifier = finalModifier
-                    .background(AppColors.glassBackground()),
-                color = Color.Transparent,
-                shape = shape,
-                shadowElevation = 0.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(contentPadding),
-                    content = content
-                )
-            }
-        }
+    // 各变体的底色只解析一次，皮肤拿到的就是最终颜色。
+    val variantContainer = when (variant) {
+        CardVariant.Elevated ->
+            containerColor ?: if (glass) cardStyle.glassContainer else cardStyle.elevatedContainer
+        CardVariant.Filled ->
+            containerColor ?: if (glass) cardStyle.glassContainer else cardStyle.filledContainer
+        CardVariant.Outlined -> containerColor ?: cardStyle.outlinedContainer
+        CardVariant.Glass -> containerColor ?: cardStyle.glassContainer
     }
+    // w.txt 第 3 条（用户）：显式传入 containerColor（弹窗底、强调卡）必须**不透明** ——
+    // 弹窗是独立窗口，背后只有半透明遮罩，再叠一层玻璃 alpha 会直接透出下层内容。
+    // 玻璃半透明已经包含在 `glassContainer`（`AppColors.glassBackground()` 自带 alpha）里，
+    // 这里不再二次 `copy(alpha = ...)`，否则会叠成两层半透明。
+    val neuContainer = variantContainer
+
+    // 点击 / 长按属于行为，留在 Unified；这里**不裁剪**，由皮肤按
+    // 「先铺柔影、再裁剪、最后接点击」的正确顺序组合。
+    val behaviorModifier = when {
+        onClick != null && onLongClick != null -> Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = onLongClick
+        )
+        onClick != null -> Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            role = Role.Button,
+            onClick = onClick
+        )
+        else -> Modifier
+    }
+
+    LocalUiSkin.current.RenderCard(
+        CardSpec(
+            modifier = modifier,
+            behaviorModifier = behaviorModifier,
+            shape = resolvedShape,
+            // 玻璃半透明对所有皮肤都生效：显式 containerColor 仍保持不透明。
+            container = neuContainer,
+            neuContainer = neuContainer,
+            contentPadding = resolvedPadding,
+            border = cardStyle.border,
+            elevation = cardStyle.elevation,
+            neu = cardStyle.neu,
+            cornerRadius = cardStyle.cornerRadius,
+            isDark = isDark,
+            interactionSource = interactionSource,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        ),
+        content = content
+    )
 }
 
 // ==================== 统一输入框 ====================
@@ -677,6 +688,7 @@ fun UnifiedTextField(
     supportingText: String? = null,
     enabled: Boolean = true,
     singleLine: Boolean = true,
+    maxLines: Int? = null,
     onTrailingIconClick: (() -> Unit)? = null,
     containerColor: Color? = null,
     // 批次45：透传键盘行为（数字键盘/回车跳页等）—— 缺省与原先完全一致。
@@ -684,152 +696,146 @@ fun UnifiedTextField(
     keyboardActions: KeyboardActions? = null,
     // m.txt 第 6 条：并非每个输入框都该抢弹窗焦点（如文件属性里的「粘贴校验」，
     // 查看属性的人极少用它，弹键盘只会挡住内容）。传 false 可让该字段不认领自动聚焦。
-    autoFocus: Boolean = true
+    autoFocus: Boolean = true,
+    // 8.2.0：ExposedDropdownMenu、插件输入框等特殊输入框需要透传的属性。
+    readOnly: Boolean = false,
+    textStyle: TextStyle? = null,
+    visualTransformation: VisualTransformation? = null,
+    shape: Shape? = null,
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
-    val neu = UIConfig.isNeumorphismEnabled()
-    val isDark = UIConfig.shouldUseDarkTheme()
+    val fieldStyle = LocalUiStyle.current.field
     var passwordVisible by remember { mutableStateOf(!isPassword) }
 
-    val inputShape = RoundedCornerShape(AppDimens.inputCornerRadius)
     // i.txt 第 4 条：弹窗里最上面的可编辑输入框自动拿焦点并弹键盘。
     val autoFocusRequester = rememberDialogAutoFocus(enabled && autoFocus)
-    val focused = if (autoFocusRequester != null) Modifier.focusRequester(autoFocusRequester) else Modifier
+    val focusModifier = if (autoFocusRequester != null) Modifier.focusRequester(autoFocusRequester) else Modifier
 
-    if (neu) {
-        val surfaceColor = containerColor ?: MaterialTheme.colorScheme.background
-        val glass = AppColors.glassEnabled()
-        val bgColor = if (containerColor != null) containerColor else if (glass) AppColors.glassBackground() else surfaceColor
-        Box(
-            modifier = modifier
-                // 铺底由紧随其后的 .background(bgColor) 承担：neuInset 现在会真的按
-                // backgroundColor 铺一层（批次60），玻璃态下两层半透明底叠加会比旧版更实。
-                .neuInset(RoundedCornerShape(AppDimens.inputCornerRadius), isDark, NeuDefaults.Intensity.MEDIUM, cornerRadius = AppDimens.inputCornerRadius)
-                .background(bgColor, RoundedCornerShape(AppDimens.inputCornerRadius))
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (leadingIcon != null) {
-                    Icon(leadingIcon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier.weight(1f).then(focused),
-                    // E-01：原先固定 0xFF333333，深色模式下深灰字压深底几乎不可读
-                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp),
-                    singleLine = singleLine,
-                    maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                    enabled = enabled,
-                    keyboardOptions = keyboardOptions ?: KeyboardOptions.Default,
-                    keyboardActions = keyboardActions ?: KeyboardActions.Default,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    visualTransformation = if (isPassword && !passwordVisible) PasswordVisualTransformation() else VisualTransformation.None,
-                    decorationBox = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (value.isEmpty() && placeholder != null) {
-                                Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
-                            }
-                            innerTextField()
-                        }
-                    }
-                )
-                if (isPassword) {
-                    IconButton(
-                        onClick = { passwordVisible = !passwordVisible },
-                        enabled = enabled,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = if (passwordVisible) Str.get(R.string.hide_password) else Str.get(R.string.show_password),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                if (showClearButton && value.isNotEmpty()) {
-                    IconButton(
-                        onClick = { onValueChange("") },
-                        enabled = enabled,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(Icons.Default.Clear, contentDescription = Str.get(R.string.clear_2), modifier = Modifier.size(20.dp))
-                    }
-                }
-                trailingIcon?.let {
-                    IconButton(
-                        onClick = { onTrailingIconClick?.invoke() },
-                        enabled = enabled,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(it, contentDescription = null, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
-        if (error != null || supportingText != null) {
-            Text(
-                error ?: supportingText ?: "",
-                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(start = 16.dp, top = 4.dp)
-            )
-        }
-    } else {
-        val glass = AppColors.glassEnabled()
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = modifier.then(focused),
-            label = label?.let { { Text(it) } },
-            placeholder = placeholder?.let { { Text(it) } },
-            leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null) } },
-            trailingIcon = {
+    val actionTrailing: (@Composable () -> Unit)? =
+        if (isPassword || showClearButton || trailingIcon != null) {
+            {
                 Row {
                     if (isPassword) {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            enabled = enabled,
+                            modifier = Modifier.size(28.dp)
+                        ) {
                             Icon(
                                 if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (passwordVisible) Str.get(R.string.hide_password) else Str.get(R.string.show_password)
+                                contentDescription = if (passwordVisible) Str.get(R.string.hide_password) else Str.get(R.string.show_password),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                     if (showClearButton && value.isNotEmpty()) {
-                        IconButton(onClick = { onValueChange("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = Str.get(R.string.clear_2))
+                        IconButton(
+                            onClick = { onValueChange("") },
+                            enabled = enabled,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Default.Clear, contentDescription = Str.get(R.string.clear_2), modifier = Modifier.size(20.dp))
                         }
                     }
                     trailingIcon?.let {
-                        IconButton(onClick = { onTrailingIconClick?.invoke() }) {
-                            Icon(it, contentDescription = null)
+                        IconButton(
+                            onClick = { onTrailingIconClick?.invoke() },
+                            enabled = enabled,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(it, contentDescription = null, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
-            },
-            visualTransformation = if (isPassword && !passwordVisible) {
+            }
+        } else null
+
+    // 8.2.0 皮肤层：输入框的行为（焦点、密码切换、清除）留在 Unified，
+    // 默认皮肤用 Material3 OutlinedTextField，自绘皮肤用 BasicTextField。
+    val mergedTrailing: (@Composable () -> Unit)? = when {
+        actionTrailing != null && trailingContent != null -> {
+            { Row { trailingContent(); actionTrailing() } }
+        }
+        trailingContent != null -> trailingContent
+        else -> actionTrailing
+    }
+    LocalUiSkin.current.RenderTextField(
+        TextFieldSpec(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier,
+            focusModifier = focusModifier,
+            label = label,
+            placeholder = placeholder,
+            leadingIcon = leadingIcon,
+            trailingContent = mergedTrailing,
+            visualTransformation = visualTransformation ?: if (isPassword && !passwordVisible) {
                 PasswordVisualTransformation()
             } else {
                 VisualTransformation.None
             },
-            isError = error != null,
-            supportingText = error?.let { { Text(it) } } ?: supportingText?.let { { Text(it) } },
+            error = error,
+            supportingText = supportingText,
             enabled = enabled,
+            readOnly = readOnly,
             singleLine = singleLine,
+            maxLines = maxLines,
             keyboardOptions = keyboardOptions ?: KeyboardOptions.Default,
             keyboardActions = keyboardActions ?: KeyboardActions.Default,
-            shape = RoundedCornerShape(AppDimens.inputCornerRadius),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedLabelColor = MaterialTheme.colorScheme.primary,
-                cursorColor = MaterialTheme.colorScheme.primary,
-                focusedContainerColor = containerColor ?: if (glass) AppColors.glassBackground() else MaterialTheme.colorScheme.background,
-                unfocusedContainerColor = containerColor ?: if (glass) AppColors.glassBackground() else MaterialTheme.colorScheme.background
-            )
+            style = fieldStyle,
+            shape = shape ?: fieldStyle.shape,
+            textStyle = textStyle,
+            containerColor = containerColor ?: fieldStyle.containerColor,
         )
-    }
+    )
+}
+
+/**
+ * 与 [UnifiedTextField] 相同外观，但 value 使用 [TextFieldValue]。
+ * 用于需要预先设置选区/光标的输入框（如重命名弹窗选中主干名）。
+ */
+@Composable
+fun UnifiedTextFieldValue(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    placeholder: String? = null,
+    enabled: Boolean = true,
+    singleLine: Boolean = true,
+    maxLines: Int? = null,
+    autoFocus: Boolean = true,
+    readOnly: Boolean = false,
+    textStyle: TextStyle? = null,
+    shape: Shape? = null,
+    containerColor: Color? = null,
+    keyboardOptions: KeyboardOptions? = null,
+    keyboardActions: KeyboardActions? = null,
+) {
+    val fieldStyle = LocalUiStyle.current.field
+    val autoFocusRequester = rememberDialogAutoFocus(enabled && autoFocus)
+    val focusModifier = if (autoFocusRequester != null) Modifier.focusRequester(autoFocusRequester) else Modifier
+
+    LocalUiSkin.current.RenderTextFieldValue(
+        TextFieldValueSpec(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier,
+            focusModifier = focusModifier,
+            label = label,
+            placeholder = placeholder,
+            enabled = enabled,
+            readOnly = readOnly,
+            singleLine = singleLine,
+            maxLines = maxLines,
+            keyboardOptions = keyboardOptions ?: KeyboardOptions.Default,
+            keyboardActions = keyboardActions ?: KeyboardActions.Default,
+            style = fieldStyle,
+            shape = shape ?: fieldStyle.shape,
+            textStyle = textStyle,
+            containerColor = containerColor ?: fieldStyle.containerColor,
+        )
+    )
 }
 
 // ==================== 统一文本 ====================
@@ -915,76 +921,21 @@ fun UnifiedSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val neu = UIConfig.isNeumorphismEnabled()
-    val isDark = UIConfig.shouldUseDarkTheme()
+    val toggleStyle = LocalUiStyle.current.toggle
 
     // 订阅配置版本（玻璃开关读取即登记依赖）：保存后本开关重组，深浅色/新拟态等配置即时生效
     AppColors.glassEnabled()
-    if (neu) {
-        val trackColor by animateColorAsState(
-            targetValue = if (checked) MaterialTheme.colorScheme.primary
-            else if (AppColors.glassEnabled()) AppColors.glassBackground() else MaterialTheme.colorScheme.surfaceVariant,
-            animationSpec = tween(NeuDefaults.animationDuration()),
-            label = "switch_track"
-        )
-        val thumbColor by animateColorAsState(
-            targetValue = if (checked) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            animationSpec = tween(NeuDefaults.animationDuration()),
-            label = "switch_thumb"
-        )
-        val thumbOffset by animateFloatAsState(
-            targetValue = if (checked) 24f else 0f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium
-            ),
-            label = "switch_offset"
-        )
 
-        // E-07：触控目标由 54x30 扩到最小 48x48（视觉轨道仍 54x30 居中，布局不塌）
-        Box(
-            modifier = modifier
-                .minimumInteractiveComponentSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = enabled,
-                    role = Role.Switch,
-                    onClick = { onCheckedChange(!checked) }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(54.dp, 30.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(trackColor, RoundedCornerShape(15.dp)),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = thumbOffset.dp)
-                        .padding(3.dp)
-                        .size(24.dp)
-                        .background(thumbColor, CircleShape)
-                )
-            }
-        }
-    } else {
-        Switch(
+    // 8.2.0 皮肤层：默认皮肤用 Material3 Switch（含拖动），新拟态用自绘开关。
+    LocalUiSkin.current.RenderSwitch(
+        SwitchSpec(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = modifier,
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.primary,
-                checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                uncheckedThumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                uncheckedTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-            )
+            style = toggleStyle,
         )
-    }
+    )
 }
 
 // ==================== 统一标签 ====================
@@ -998,69 +949,20 @@ fun UnifiedChip(
     enabled: Boolean = true,
     leadingIcon: @Composable (() -> Unit)? = null
 ) {
-    val neu = UIConfig.isNeumorphismEnabled()
-    val isDark = UIConfig.shouldUseDarkTheme()
+    val chipStyle = LocalUiStyle.current.chip
 
-    if (neu) {
-        val bgColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-        else if (AppColors.glassEnabled()) AppColors.glassBackground() else MaterialTheme.colorScheme.surface
-        val textColor = if (selected) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.onSurfaceVariant
-        Box(
-            modifier = modifier
-                .then(
-                    if (!selected) Modifier.neuRaised(
-                        RoundedCornerShape(AppDimens.radiusXXXLarge),
-                        isDark, NeuDefaults.Intensity.LIGHT,
-                        AppDimens.radiusXXXLarge,
-                        backgroundColor = Color.Transparent
-                    ) else Modifier
-                )
-                .clip(RoundedCornerShape(AppDimens.radiusXXXLarge))
-                .background(bgColor)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = LocalIndication.current,
-                    role = Role.Button,
-                    onClick = onClick
-                )
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                if (leadingIcon != null) {
-                    Box(contentAlignment = Alignment.Center) { leadingIcon() }
-                }
-                Text(
-                    text = label,
-                    fontSize = AppDimens.captionTextSize.sp,
-                    color = textColor
-                )
-            }
-        }
-    } else {
-        AssistChip(
-            onClick = onClick,
-            label = { Text(text = label, fontSize = AppDimens.captionTextSize.sp) },
-            modifier = modifier,
+    // 8.2.0 皮肤层：默认皮肤用 Material3 AssistChip，新拟态皮肤用自绘柔影标签。
+    LocalUiSkin.current.RenderChip(
+        ChipSpec(
+            label = label,
+            selected = selected,
             enabled = enabled,
-            leadingIcon = leadingIcon,
-            colors = AssistChipDefaults.assistChipColors(
-                containerColor = if (selected) MaterialTheme.colorScheme.primary else if (AppColors.glassEnabled()) AppColors.glassBackground() else MaterialTheme.colorScheme.surface,
-                labelColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                leadingIconContentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-            ),
-            border = if (selected) null else AssistChipDefaults.assistChipBorder(
-                borderColor = MaterialTheme.colorScheme.outline,
-                enabled = enabled
-            ),
-            shape = RoundedCornerShape(AppDimens.radiusXXXLarge)
-        )
-    }
+            onClick = onClick,
+            modifier = modifier,
+            style = chipStyle,
+        ),
+        leadingIcon = leadingIcon
+    )
 }
 
 // ==================== 统一按键标签 ====================
@@ -1084,7 +986,7 @@ fun UnifiedKeyChip(
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
     onClick: () -> Unit,
 ) {
-    val neu = UIConfig.isNeumorphismEnabled()
+    val neu = LocalUiStyle.current.neuEnabled
     val isDark = UIConfig.shouldUseDarkTheme()
     val shape = RoundedCornerShape(AppDimens.radiusXXXLarge)
     val active = selected || locked
@@ -1188,51 +1090,26 @@ fun UnifiedSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null
 ) {
-    val isDark = UIConfig.shouldUseDarkTheme()
-    val neu = UIConfig.isNeumorphismEnabled()
     val surfaceColor = if (AppColors.glassEnabled()) AppColors.glassBackground() else MaterialTheme.colorScheme.surface
     val primaryColor = MaterialTheme.colorScheme.primary
 
-    Slider(
-        value = value,
-        onValueChange = onValueChange,
-        valueRange = valueRange,
-        enabled = enabled,
-        modifier = modifier,
-        colors = SliderDefaults.colors(
+    // 8.2.0：滑杆也进入皮肤层。miuix 皮肤是细轨 + 圆钮 + 边缘触觉反馈；
+    // 默认 / 新拟态仍是 Material3 滑杆，配色不变。
+    LocalUiSkin.current.RenderSlider(
+        SliderSpec(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier,
+            valueRange = valueRange,
+            enabled = enabled,
+            activeColor = primaryColor,
             thumbColor = primaryColor,
-            activeTrackColor = primaryColor,
-            inactiveTrackColor = surfaceColor
-        ),
-        thumb = {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .background(primaryColor, CircleShape)
-            )
-        },
-        track = { sliderState ->
-            Box(modifier = Modifier.height(8.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .then(
-                            if (neu) Modifier.neuInset(RoundedCornerShape(4.dp), isDark, NeuDefaults.Intensity.LIGHT, backgroundColor = surfaceColor)
-                            else Modifier.background(surfaceColor, RoundedCornerShape(4.dp))
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth((sliderState.value - valueRange.start) / (valueRange.endInclusive - valueRange.start))
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(primaryColor)
-                )
-            }
-        }
+            trackColor = surfaceColor,
+            onValueChangeFinished = onValueChangeFinished,
+        )
     )
 }
 
@@ -1241,16 +1118,100 @@ fun UnifiedSlider(
 @Composable
 fun UnifiedLinearProgressIndicator(
     progress: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    color: Color? = null,
+    trackColor: Color? = null,
+    /** 时长未知时传 true：进度值被忽略，皮肤自行播放循环动画。 */
+    indeterminate: Boolean = false
 ) {
-    androidx.compose.material3.LinearProgressIndicator(
-        progress = { progress.coerceIn(0f, 1f) },
-        color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.outlineVariant,
+    val progressStyle = LocalUiStyle.current.progress
+    LocalUiSkin.current.RenderLinearProgress(
+        ProgressSpec(
+            progress = progress,
+            modifier = modifier,
+            style = progressStyle,
+            indeterminate = indeterminate,
+            color = color,
+            trackColor = trackColor,
+        )
+    )
+}
+
+/**
+ * 环形加载指示器。默认皮肤用 Material3 CircularProgressIndicator，
+ * 新拟态皮肤用自绘 270° 圆弧。
+ */
+@Composable
+fun UnifiedCircularProgressIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
+    strokeWidth: Dp = 4.dp,
+    size: Dp = 40.dp
+) {
+    LocalUiSkin.current.RenderCircularProgress(
+        CircularProgressSpec(
+            modifier = modifier,
+            color = color,
+            strokeWidth = strokeWidth,
+            size = size,
+        )
+    )
+}
+
+// ==================== 统一分割线 ====================
+
+@Composable
+fun UnifiedDivider(
+    modifier: Modifier = Modifier,
+    color: Color? = null,
+    thickness: Dp? = null
+) {
+    val dividerStyle = LocalUiStyle.current.divider
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(AppDimens.progressHeight)
-            .clip(RoundedCornerShape(AppDimens.progressCornerRadius))
+            .height(thickness ?: dividerStyle.thickness)
+            .background(color ?: dividerStyle.color)
+    )
+}
+
+// ==================== 统一复选 / 单选 ====================
+
+@Composable
+fun UnifiedCheckbox(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val selectionStyle = LocalUiStyle.current.selection
+    LocalUiSkin.current.RenderCheckbox(
+        SelectionSpec(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            enabled = enabled,
+            style = selectionStyle,
+        )
+    )
+}
+
+@Composable
+fun UnifiedRadioButton(
+    selected: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val selectionStyle = LocalUiStyle.current.selection
+    LocalUiSkin.current.RenderRadioButton(
+        RadioSpec(
+            selected = selected,
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            style = selectionStyle,
+        )
     )
 }
 
@@ -1266,7 +1227,7 @@ fun UnifiedLoadingIndicator(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            CircularProgressIndicator(
+            UnifiedCircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary
             )
             message?.let {
@@ -1409,66 +1370,22 @@ private fun UnifiedIconButtonShell(
     enabled: Boolean,
     content: @Composable () -> Unit
 ) {
-    val neu = UIConfig.isNeumorphismEnabled()
-    val isDark = UIConfig.shouldUseDarkTheme()
+    val iconStyle = LocalUiStyle.current.iconButton
     val interactionSource = remember { MutableInteractionSource() }
-    // 未提供 onLongClick 时沿用原 clickable（绝大多数调用点观感完全不变）；
-    // 提供时换成 combinedClickable（如保存按钮长按=另存为）。
-    val pressMod: Modifier = if (onLongClick != null) {
-        Modifier.combinedClickable(
-            interactionSource = interactionSource,
-            indication = LocalIndication.current,
-            enabled = enabled,
-            role = Role.Button,
-            onClick = onClick,
-            onLongClick = onLongClick
-        )
-    } else {
-        Modifier.clickable(
-            interactionSource = interactionSource,
-            indication = LocalIndication.current,
-            enabled = enabled,
-            role = Role.Button,
-            onClick = onClick
-        )
-    }
 
-    if (neu) {
-        // o.txt 第 3 条：与文字按钮共用同一层表面（见 [neuSurfaceFill]），
-        // 同一排控件里不会一个白一个灰。
-        val surfaceColor = neuSurfaceFill()
-        Box(
-            modifier = modifier
-                .neuRaised(CircleShape, isDark, NeuDefaults.Intensity.LIGHT, cornerRadius = 20.dp, backgroundColor = Color.Transparent)
-                .clip(CircleShape)
-                .background(if (enabled) surfaceColor else surfaceColor.copy(alpha = 0.6f), CircleShape)
-                .then(pressMod)
-                .padding(8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            content()
-        }
-    } else if (onLongClick != null) {
-        // material3.IconButton 不支持长按；仅在需要长按时换成 Box + combinedClickable，
-        // 用 defaultMinSize 保住 IconButton 的 48dp 最小触控区，视觉（圆形涟漪）一致。
-        Box(
-            modifier = modifier
-                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(CircleShape)
-                .then(pressMod),
-            contentAlignment = Alignment.Center
-        ) {
-            content()
-        }
-    } else {
-        androidx.compose.material3.IconButton(
-            onClick = onClick,
+    // 8.2.0 皮肤层：默认皮肤用 Material3 IconButton（长按场景退回自绘外壳），
+    // 新拟态皮肤用凸起圆底外壳。
+    LocalUiSkin.current.RenderIconButton(
+        IconButtonSpec(
             modifier = modifier,
-            enabled = enabled
-        ) {
-            content()
-        }
-    }
+            enabled = enabled,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            interactionSource = interactionSource,
+            style = iconStyle,
+        ),
+        content = content
+    )
 }
 
 // ==================== 统一列表项 ====================

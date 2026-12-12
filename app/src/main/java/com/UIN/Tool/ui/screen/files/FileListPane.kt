@@ -1,6 +1,8 @@
 // app/src/main/java/com/UIN/Tool/ui/screen/files/FileListPane.kt
 package com.UIN.Tool.ui.screen.files
 
+import com.UIN.Tool.ui.components.unified.UnifiedPullToRefreshBox
+import com.UIN.Tool.ui.components.unified.UnifiedCircularProgressIndicator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -52,12 +54,10 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -659,7 +659,7 @@ fun FileListPane(
         }
 
         // ==================== 列表 ====================
-        PullToRefreshBox(
+        UnifiedPullToRefreshBox(
             isRefreshing = pullRefreshing,
             onRefresh = {
                 pullRefreshing = true
@@ -1318,7 +1318,7 @@ private fun CenteredHint(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (progress) {
-                CircularProgressIndicator(
+                UnifiedCircularProgressIndicator(
                     modifier = Modifier.size(44.dp),
                     color = MaterialTheme.colorScheme.primary
                 )

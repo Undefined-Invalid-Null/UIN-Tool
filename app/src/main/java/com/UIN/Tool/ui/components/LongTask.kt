@@ -152,7 +152,9 @@ fun LongTaskHost() {
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 if (t.progress == null) {
-                    androidx.compose.material3.LinearProgressIndicator(
+                    UnifiedLinearProgressIndicator(
+                        progress = 0f,
+                        indeterminate = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(AppDimens.progressHeight)
