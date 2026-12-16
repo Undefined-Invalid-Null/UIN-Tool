@@ -9,6 +9,7 @@ import java.io.RandomAccessFile
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Date
+import com.UIN.Tool.utils.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -70,6 +71,8 @@ import org.apache.commons.compress.compressors.zstandard.ZstdCompressorOutputStr
  * 这件事失去唯一出处。
  */
 object ArchiveCompress {
+    private const val TAG = "ArchiveCompress"
+
 
     /** 可创建的格式。与 `ArchiveFormat` 分开：那个描述「读得到什么」，这个描述「写得出什么」。 */
     enum class Format(
@@ -159,17 +162,21 @@ object ArchiveCompress {
 
         val reporter = Reporter(dest, sources.size, stats.totalBytes, onProgress)
 
-        // 已存在的目标文件要问一次（否则一个「确定」就把用户上周的备份盖没了）
-        if (dest.exists()) {
+        if (dest.exists() && !dest.isFile) {
+            return@withContext OpResult(false, 0, 1, "目标不是普通文件")
+        }
+        val existingParts = existingArchiveParts(dest, format == Format.ZIP)
+        // 已存在的目标文件或旧分卷要问一次（否则一个「确定」就把用户上周的备份盖没了）
+        if (existingParts.isNotEmpty()) {
             val decision = onConflict(
                 listOf(
                     ConflictItem(
                         sourcePath = sources.joinToString { it.name },
                         targetPath = dest.path,
                         sourceSize = stats.totalBytes,
-                        targetSize = dest.length(),
+                        targetSize = existingParts.sumOf { it.length() },
                         sourceModified = 0L,
-                        targetModified = dest.lastModified()
+                        targetModified = existingParts.maxOf { it.lastModified() }
                     )
                 )
             ) ?: return@withContext OpResult(cancelled = true, successCount = 0, failedCount = 0, firstError = null)
@@ -180,9 +187,8 @@ object ArchiveCompress {
 
         // 覆盖前把旧包改名藏起来：写新包期间它不在目标路径上，取消/失败可原样换回。
         // 改名失败就别动目标 —— 继续写下去，取消时删掉的就真是用户的旧包了。
-        val hadExisting = dest.exists()
-        val backup = hideExisting(dest)
-        if (hadExisting && backup == null) {
+        val backups = hideExisting(existingParts)
+        if (backups == null) {
             return@withContext OpResult(
                 false, 0, 1, com.UIN.Tool.utils.Str.get(
                     com.UIN.Tool.R.string.files_compress_backup_failed
@@ -209,17 +215,17 @@ object ArchiveCompress {
             // 若目标原先已存在，这样删掉的就是**用户原来的包** —— 所以覆盖前先把它
             // 改名藏起来（见上方 backup），这里再换回去。
             deletePartial(dest)
-            restoreBackup(dest, backup)
+            restoreBackup(backups)
             throw e
         } catch (e: Exception) {
             deletePartial(dest)
-            restoreBackup(dest, backup)
+            restoreBackup(backups)
             return@withContext OpResult(false, reporter.success, reporter.failed.coerceAtLeast(1), e.message)
         } catch (e: OutOfMemoryError) {
             // i.txt 第 12 条：内存真的不够时，至少**别闪退** —— 清掉半截包、把旧包换回来，
             // 然后按普通失败报给用户（提示降低级别 / 少选一些文件）。
             deletePartial(dest)
-            restoreBackup(dest, backup)
+            restoreBackup(backups)
             return@withContext OpResult(
                 false,
                 reporter.success,
@@ -228,7 +234,7 @@ object ArchiveCompress {
             )
         }
         // 新包写完整了才丢弃旧包；删除失败也只是留下一个隐藏备份，不影响结果。
-        runCatching { backup?.delete() }
+        backups.forEach { (_, backup) -> runCatching { backup.delete() } }
         reporter.finish()
         OpResult(false, reporter.success, reporter.failed, reporter.firstError)
     }
@@ -242,12 +248,37 @@ object ArchiveCompress {
      *
      * 返回 null 表示没有旧包（无需恢复）。
      */
-    private fun hideExisting(dest: File): File? {
-        if (!dest.exists()) return null
-        val parent = dest.absoluteFile.parentFile ?: return null
-        val backup = File(parent, "${dest.name}.uinbak")
-        runCatching { backup.delete() }
-        return if (dest.renameTo(backup)) backup else null
+    private fun existingArchiveParts(dest: File, includeSplitMembers: Boolean): List<File> {
+        val existing = mutableListOf<File>()
+        if (dest.exists()) existing += dest
+        if (includeSplitMembers) {
+            val parent = dest.absoluteFile.parentFile ?: return existing
+            val stem = dest.name.substringBeforeLast('.', dest.name)
+            parent.listFiles()?.forEach { file ->
+                if (file == dest || !file.name.startsWith("$stem.z")) return@forEach
+                val suffix = file.name.removePrefix("$stem.z")
+                if (suffix.isNotEmpty() && suffix.all(Char::isDigit)) existing += file
+            }
+        }
+        return existing
+    }
+
+    /** Move all old split members aside as one transaction; roll back earlier moves on failure. */
+    private fun hideExisting(files: List<File>): List<Pair<File, File>>? {
+        val moved = mutableListOf<Pair<File, File>>()
+        for (file in files) {
+            val parent = file.absoluteFile.parentFile ?: run {
+                restoreBackup(moved)
+                return null
+            }
+            val backup = File(parent, ".${file.name}.uinbak_${java.util.UUID.randomUUID()}")
+            if (!file.renameTo(backup)) {
+                restoreBackup(moved)
+                return null
+            }
+            moved += file to backup
+        }
+        return moved
     }
 
     /** 取消/失败后清掉残包；分卷 zip 的 `.z01/.z02…` 一并清掉。 */
@@ -268,9 +299,12 @@ object ArchiveCompress {
     }
 
     /** 失败/取消后把旧包换回原位（隐藏备份不存在就什么都不做）。 */
-    private fun restoreBackup(dest: File, backup: File?) {
-        if (backup == null || !backup.exists()) return
-        runCatching { backup.renameTo(dest) }
+    private fun restoreBackup(backups: List<Pair<File, File>>) {
+        backups.asReversed().forEach { (original, backup) ->
+            if (backup.exists() && !backup.renameTo(original)) {
+                AppLog.e(TAG, "cannot restore previous archive; retained at ${backup.absolutePath}")
+            }
+        }
     }
 
     // ==================== zip ====================
@@ -763,20 +797,29 @@ object ArchiveCompress {
     private suspend fun walk(sources: List<File>): Walk {
         val items = ArrayList<Walk.Item>()
         var total = 0L
-        fun go(src: File, entry: String) {
-            if (src.isDirectory) {
-                items += Walk.Item(src, entry, isDir = true)
-                val kids = src.listFiles() ?: return
-                for (k in kids) go(k, "$entry/${k.name}")
-            } else {
-                items += Walk.Item(src, entry, isDir = false)
-                total += src.length()
-            }
-        }
+        val pending = java.util.ArrayDeque<Pair<File, String>>()
         for (s in sources) {
             currentCoroutineContext().ensureActive()
             if (s.name.isEmpty()) continue
-            go(s, s.name)
+            pending.addLast(s to s.name)
+        }
+        while (pending.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
+            val (src, entry) = pending.removeLast()
+            if (java.nio.file.Files.isSymbolicLink(src.toPath())) {
+                throw java.io.IOException("symbolic links cannot be added to archives: ${src.path}")
+            }
+            if (items.size >= FileOps.MAX_ENTRIES) throw FileOps.TooLargeException(FileOps.MAX_ENTRIES)
+            if (src.isDirectory) {
+                items += Walk.Item(src, entry, isDir = true)
+                val kids = src.listFiles() ?: throw java.io.IOException("cannot list directory: ${src.path}")
+                for (child in kids) pending.addLast(child to "$entry/${child.name}")
+            } else {
+                items += Walk.Item(src, entry, isDir = false)
+                val length = src.length()
+                if (Long.MAX_VALUE - total < length) throw java.io.IOException("archive input size overflow")
+                total += length
+            }
         }
         return Walk(items, total.coerceAtLeast(0L))
     }

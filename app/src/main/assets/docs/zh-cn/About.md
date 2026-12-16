@@ -1,7 +1,7 @@
 # UIN Tool
 
-![Version](https://img.shields.io/badge/version-8.2.0-blue)
-![Build](https://img.shields.io/badge/build-31-green)
+![Version](https://img.shields.io/badge/version-8.3.0-blue)
+![Build](https://img.shields.io/badge/build-32-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-orange)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-purple)
@@ -19,7 +19,7 @@ UIN Tool 是一个基于 Kotlin + Jetpack Compose 重构的 Android 插件化框
 - **易用**：可视化开发向导，无需复杂配置即可创建插件
 - **灵活**：支持网格/列表视图切换，支持分类管理
 - **现代化**：基于 Jetpack Compose 构建，统一 UI 框架承载整套组件
-- **可换肤**：默认（Material 3）/ 新拟态 / Miuix（实验）三套皮肤并列，选中即整套切换
+- **可换肤**：默认（Material 3）/ 新拟态 / Miuix（实验）/ 液态玻璃四套皮肤并列，选中即整套切换
 - **强大**：内置 PRoot Linux 环境，支持 Python/Node.js/PHP 后端
 - **图形化**：内置 X11 桌面与单程序会话，由应用内 RFB 查看器渲染
 - **持久化**：插件数据独立存储，更新时自动保留用户数据
@@ -109,13 +109,13 @@ UIN Tool 支持两种后端模式：
 
 ## 版本信息
 
-### 当前版本：v8.2.0 (Build 31)
+### 当前版本：v8.3.0 (Build 32)
 
 | 项目 | 信息 |
 |------|------|
-| 版本号 | 8.2.0 |
-| 版本代码 | 31 |
-| 更新日期 | 2026年12月12日 |
+| 版本号 | 8.3.0 |
+| 版本代码 | 32 |
+| 更新日期 | 2026年12月13日 |
 | 最低 Android 版本 | 7.0 (API 24) |
 | 目标 Android 版本 | 9 (API 28) |
 | 编译 SDK 版本 | 37 |
@@ -125,6 +125,7 @@ UIN Tool 支持两种后端模式：
 
 | 版本 | 构建号 | 日期 | 亮点 |
 |------|--------|------|------|
+| v8.3.0 | 32 | 2026-12-13 | 新增液态玻璃皮肤（Backdrop 模糊与折射），并加固插件、文件/归档、备份、编辑器、更新与 PRoot 的失败回滚和生命周期处理 |
 | v8.2.0 | 31 | 2026-12-12 | 统一 UI 框架落地：默认 / 新拟态 / Miuix（实验）三套皮肤并列，切换即时生效；下拉刷新、快速滚动条、对话框、底部导航与系统栏细节统一；Kotlin 2.5.0 / Compose BOM 2026.12.00 / Material 3 1.5.0，最低 Android 7.0 |
 | v8.1.0 | 30 | 2026-12-05 | 图形桌面 2.0（收藏 / 最近使用、会话替换确认、通知「打开」）；打开方式新增 Linux 应用档，插件与图形程序可长按设为默认 |
 | v8.0.0 | 29 | 2026-12-04 | 内置图形桌面（Xvfb + x11vnc，应用内 Kotlin RFB 查看器），桌面/单程序两种入口、三条后端，新增插件 x11 桥；rootfs 换成 merged-usr（24.1 MiB，原 42.1 MiB）并缩减 APK |
@@ -224,7 +225,7 @@ UIN Tool 支持两种后端模式：
 | UI 个性化 | 圆角配置 | 已实现 | 7 种圆角选项 |
 | UI 个性化 | 尺寸配置 | 已实现 | 按钮/间距/图标 |
 | UI 个性化 | 字体配置 | 已实现 | 字体大小/粗细 |
-| UI 个性化 | 皮肤框架 | 已实现 | 默认 / 新拟态 / Miuix 三套并列（v8.2.0） |
+| UI 个性化 | 皮肤框架 | 已实现 | 默认 / 新拟态 / Miuix / 液态玻璃四套并列（v8.3.0） |
 | UI 个性化 | 导入/导出 | 已实现 | 配置备份 |
 | 桌面小部件 | 3x3 小部件 | 已实现 | 显示 9 个插件 |
 | 桌面小部件 | 1x1 快捷方式 | 已实现 | 单个插件快捷方式 |
@@ -239,6 +240,7 @@ UIN Tool 支持两种后端模式：
 | Jetpack Compose | BOM 2026.12.00 | 声明式 UI 框架（foundation / ui / animation 1.13.1） |
 | Compose Material 3 | 1.5.0 | Material 3 组件 |
 | miuix | 0.9.5-rc04 | 实验性第三套皮肤 |
+| Backdrop | 2.0.2 | 液态玻璃模糊与折射（Apache-2.0） |
 | Android SDK | API 37 | Android 框架 |
 | OkHttp | 4.12.0 | HTTP 客户端 |
 | Sora Editor | 0.24.7 | 代码编辑器 |
@@ -373,7 +375,7 @@ pctx.writeFile("data.txt", "content")
 答：点击底部「开发」→「创建插件」，选择类型后按照向导操作即可。
 
 问：如何自定义 UI 颜色和圆角？
-答：在「管理」→「UI 个性化」中，可自定义 38+ 颜色和 7 种圆角大小；在「风格」页还能切换默认 / 新拟态 / Miuix 三套皮肤。
+答：在「管理」→「UI 个性化」中，可自定义 38+ 颜色和 7 种圆角大小；在「风格」页还能切换默认 / 新拟态 / Miuix / 液态玻璃四套皮肤。
 
 问：文件管理里怎么把文件交给插件打开？
 答：长按文件 →「打开方式」→ 在插件区搜索并点选目标插件。文件不会复制到 `.incoming/`，插件通过 `openData.filePath` 直接读取原文件。

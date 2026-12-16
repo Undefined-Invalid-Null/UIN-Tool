@@ -2686,6 +2686,8 @@
     <string name="style_neumorphism_subtitle">柔和阴影与浮雕效果</string>
     <string name="style_miuix_title">Miuix</string>
     <string name="style_miuix_subtitle">HyperOS 风格：居中顶栏、胶囊按钮、squircle 卡片、更大字号与弹性回弹</string>
+    <string name="style_liquidglass_title">液态玻璃</string>
+    <string name="style_liquidglass_subtitle">页面背景上的半透明玻璃：模糊、透镜边缘、胶囊按钮与大圆角卡片</string>
     <string name="current_style">当前风格: %1$s</string>
     <string name="border_settings">边框粗细设置</string>
     <string name="border_settings_coming_soon">边框粗细设置即将推出</string>

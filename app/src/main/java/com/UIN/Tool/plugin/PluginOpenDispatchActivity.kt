@@ -334,18 +334,20 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
                             }
                         )
                         val dest = FileOps.uniqueSibling(File(dir, name))
+                        val staging = File(dir, ".${dest.name}.${java.util.UUID.randomUUID()}.part")
                         var done = 0L
                         var lastTick = 0L
                         try {
                             val input = contentResolver.openInputStream(uri)
                                 ?: throw IllegalStateException("openInputStream failed")
                             input.use { ins ->
-                                dest.outputStream().use { out ->
+                                staging.outputStream().use { out ->
                                     val buf = ByteArray(DEFAULT_BUFFER_SIZE)
                                     while (true) {
                                         ensureActive()
                                         val read = ins.read(buf)
                                         if (read < 0) break
+                                        ensureActive()
                                         out.write(buf, 0, read)
                                         done += read
                                         if (done > MAX_INCOMING_FILE_SIZE) {
@@ -368,17 +370,20 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
                                             )
                                         }
                                     }
+                                    out.flush()
                                 }
                             }
+                            ensureActive()
+                            if (!staging.renameTo(dest)) throw java.io.IOException("cannot publish cached file")
                             // 写盘成功才回填：JSONObject 在 IO 线程改字符串，
                             // UI 侧只在 preparing=false 之后读（见 openInCodeEditor）。
                             item.put("filePath", dest.absolutePath)
                             ok++
                         } catch (e: CancellationException) {
-                            dest.delete()
+                            staging.delete()
                             throw e
                         } catch (e: Exception) {
-                            dest.delete()
+                            staging.delete()
                             Logger.w(TAG, "private copy failed: $uri, ${e.message}")
                         }
                     }
@@ -553,9 +558,9 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
                         Logger.w(TAG, Str.get(R.string.open_with_copy_limit_reached))
                         return
                     }
-                    val dest = File(dir, "${System.currentTimeMillis()}_$safeName")
+                    val dest = File(dir, "${System.currentTimeMillis()}_${System.nanoTime()}_$safeName")
                     // 先写 .part，成功后再改名；失败/超限删除半成品，避免留下截断文件。
-                    val tmp = File(dir, "${dest.name}.part")
+                    val tmp = File(dir, ".${dest.name}.${java.util.UUID.randomUUID()}.part")
                     val input = contentResolver.openInputStream(uri) ?: return
                     var written = 0L
                     try {
@@ -576,8 +581,7 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
                             }
                         }
                         if (!tmp.renameTo(dest)) {
-                            tmp.copyTo(dest, overwrite = true)
-                            tmp.delete()
+                            throw java.io.IOException("cannot publish incoming file: ${dest.name}")
                         }
                         totalCopied += written
                     } catch (e: Exception) {
@@ -824,7 +828,13 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
         val dir = FilePrefs.filesCacheDir()
         if (!dir.exists() && !dir.mkdirs()) return null
         val dest = FileOps.uniqueSibling(File(dir, name))
-        dest.writeText(text)
+        val staging = File(dir, ".${dest.name}.${java.util.UUID.randomUUID()}.part")
+        try {
+            staging.writeText(text)
+            if (dest.exists() || !staging.renameTo(dest)) return null
+        } finally {
+            if (staging.exists()) staging.delete()
+        }
         dest
     } catch (e: Exception) {
         Logger.e(TAG, Str.get(R.string.open_with_copy_to_cache_failed), e)
@@ -853,26 +863,20 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
             return
         }
 
-        val input = try {
-            contentResolver.openInputStream(uri)
-        } catch (e: Exception) {
-            null
-        }
-        if (input == null) {
-            toast(R.string.open_with_copy_to_cache_failed)
-            return
-        }
-
         val label = Str.get(R.string.files_copy)
         val runningTitle = Str.get(R.string.open_with_copy_to_cache_running)
+        val staging = File(dir, ".${dest.name}.${java.util.UUID.randomUUID()}.part")
         copyJob = copyScope.launch {
+            var published = false
             try {
                 // IO 必须挪出主线程：这是本页唯一的重活，压在 Main 上会直接卡住整个页面
                 // （进度再怎么节流也救不了一个不返回的 write）。进度状态写在 withContext
                 // 内是安全的 —— Compose 的 snapshot state 本身线程安全。
                 withContext(Dispatchers.IO) {
+                    val input = contentResolver.openInputStream(uri)
+                        ?: throw java.io.IOException("cannot open source URI")
                     input.use { ins ->
-                        dest.outputStream().use { out ->
+                        staging.outputStream().use { out ->
                             val buf = ByteArray(DEFAULT_BUFFER_SIZE)
                             var done = 0L
                             var lastTick = 0L
@@ -903,15 +907,21 @@ class PluginOpenDispatchActivity : AppCompatActivity() {
                         }
                     }
                 }
+                if (dest.exists() || !staging.renameTo(dest)) {
+                    throw java.io.IOException("cannot publish cached file: ${dest.name}")
+                }
+                published = true
                 jumpToFilesPage(dest.parent, dest.absolutePath)
             } catch (e: CancellationException) {
                 // 取消必须**把半成品删掉**，否则缓存里堆一堆残缺文件，还会被每天的清理任务一直背着
-                dest.delete()
+                staging.delete()
+                if (published) dest.delete()
                 copyProgress = null
                 toast(R.string.open_with_copy_to_cache_cancelled)
                 throw e
             } catch (e: Exception) {
-                dest.delete()
+                staging.delete()
+                if (published) dest.delete()
                 copyProgress = null
                 Logger.e(TAG, Str.get(R.string.open_with_copy_to_cache_failed), e)
                 toast(R.string.open_with_copy_to_cache_failed)

@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import com.UIN.Tool.R
+import com.UIN.Tool.utils.AppLog
 import com.UIN.Tool.utils.Str
 import java.io.File
 import java.io.FileInputStream
@@ -136,14 +137,15 @@ object FileOps {
         if (sources.isEmpty()) return OpResult(false, 0, 0, null)
 
         val created = mutableListOf<File>()
+        var success = 0
+        var failed = 0
+        var firstError: String? = null
+        var activeMoveRoot = false
         return try {
             withContext(Dispatchers.IO) {
                 val totalBytes = preScan(sources)
 
-                var success = 0
-                var failed = 0
                 var skipped = 0
-                var firstError: String? = null
                 var doneBytes = 0L
                 var lastReport = 0L
                 /** 勾了「对剩余全部应用」后记住的策略；null = 每次撞名都要问。 */
@@ -252,6 +254,7 @@ object FileOps {
                     val dst = resolveDst(src, targetDir, policy)
                     report(index, src)
                     try {
+                        activeMoveRoot = kind == OpKind.MOVE
                         transferOne(
                             src, dst,
                             move = kind == OpKind.MOVE,
@@ -263,9 +266,15 @@ object FileOps {
                             report(index, src)
                         }
                         success++
+                        activeMoveRoot = false
                     } catch (e: CancellationException) {
+                        if (activeMoveRoot) {
+                            failed++
+                            if (firstError == null) firstError = "move interrupted; this source may be partially moved"
+                        }
                         throw e
                     } catch (e: Exception) {
+                        activeMoveRoot = false
                         failed++
                         if (firstError == null) firstError = e.message ?: e.javaClass.simpleName
                     }
@@ -277,7 +286,8 @@ object FileOps {
         } catch (e: CancellationException) {
             // 用户点了取消：清掉本次新建的半成品，再把「已取消」如实报出去。
             withContext(NonCancellable) {
-                cleanup(created)
+                // 移动中已发布的条目可能已删除源文件，取消不能再删除目标。
+                if (kind != OpKind.MOVE) cleanup(created)
                 onProgress(
                     OpProgress(
                         kind = kind,
@@ -288,7 +298,7 @@ object FileOps {
                     )
                 )
             }
-            OpResult(true, 0, 0, null)
+            OpResult(true, success, failed, firstError)
         }
     }
 
@@ -401,7 +411,8 @@ object FileOps {
             val f = stack.removeLast()
             entries++
             if (f.isDirectory) {
-                f.listFiles()?.forEach { stack.addLast(it) }
+                val children = f.listFiles() ?: throw IOException("cannot list directory: ${f.path}")
+                children.forEach { stack.addLast(it) }
             } else {
                 bytes += f.length()
             }
@@ -462,8 +473,14 @@ object FileOps {
         while (stack.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
             val f = stack.removeLast()
+            if (java.nio.file.Files.isSymbolicLink(f.toPath())) {
+                throw IOException("symbolic links are not supported: ${f.path}")
+            }
             if (++entries > MAX_ENTRIES) throw TooLargeException(MAX_ENTRIES)
-            if (f.isDirectory) f.listFiles()?.forEach { stack.addLast(it) }
+            if (f.isDirectory) {
+                val children = f.listFiles() ?: throw IOException("cannot list directory: ${f.path}")
+                children.forEach { stack.addLast(it) }
+            }
             else bytes += f.length()
         }
         return bytes
@@ -484,6 +501,14 @@ object FileOps {
         onBytes: (Long) -> Unit
     ) {
         currentCoroutineContext().ensureActive()
+        if (java.nio.file.Files.isSymbolicLink(src.toPath())) {
+            throw IOException("symbolic links are not supported: ${src.path}")
+        }
+
+        if (src.canonicalPath == dst.canonicalPath) {
+            if (move) return
+            throw IOException("source and destination are the same file: ${src.path}")
+        }
 
         if (src.isDirectory) {
             if (!dst.isDirectory) {
@@ -491,7 +516,8 @@ object FileOps {
                 if (!dst.mkdirs()) throw IOException("cannot create directory: ${dst.path}")
                 created.add(dst)
             }
-            src.listFiles()?.forEach { child ->
+            val children = src.listFiles() ?: throw IOException("cannot list directory: ${src.path}")
+            children.forEach { child ->
                 val childDst = File(dst, child.name)
                 val effective = if (childDst.exists() && !child.isDirectory) {
                     when (nestedPolicy()) {
@@ -526,17 +552,12 @@ object FileOps {
             created.add(dst)
         }
 
-        // 用户反馈 e15 P0-1：**覆盖前先把旧文件的复制一份进回收站** —— 覆盖即真删是没有
-        // 后悔药的。放在记账之后、写入之前：原文件此刻还在原地（回收站存的是**副本**），
-        // 所以既不需要恢复逻辑，也不动「取消只清本次新建」那条账。失败不拦覆盖。
-        if (dst.exists()) RecycleBin.preserve(dst)
-
+        // 复制函数先写暂存件，完整后保留覆盖备份并发布。
         copyFile(src, dst, onBytes)
 
         if (move) {
-            // 跨卷：校验通过才删源，长度对不上就把半成品删掉、源保留
+            // 跨卷：校验通过才删源；不一致时保留两边，避免误删发布后的完整副本。
             if (dst.length() != src.length()) {
-                dst.delete()
                 throw IOException("verify failed: ${dst.path}")
             }
             if (!src.delete()) throw IOException("cannot remove: ${src.path}")
@@ -545,20 +566,46 @@ object FileOps {
 
     private suspend fun copyFile(src: File, dst: File, onBytes: (Long) -> Unit) {
         val buf = ByteArray(BUFFER)
-        FileInputStream(src).use { ins ->
-            FileOutputStream(dst).use { outs ->
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val n = ins.read(buf)
-                    if (n < 0) break
-                    outs.write(buf, 0, n)
-                    onBytes(n.toLong())
+        val parent = dst.parentFile ?: throw IOException("destination has no parent: ${dst.path}")
+        val staging = File(parent, ".${dst.name}.copy_${java.util.UUID.randomUUID()}")
+        try {
+            val expectedSize = src.length()
+            FileInputStream(src).use { ins ->
+                FileOutputStream(staging).use { outs ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        outs.write(buf, 0, n)
+                        onBytes(n.toLong())
+                    }
+                    // 移动要靠校验后删源，先落盘再比长度才有意义
+                    outs.fd.sync()
                 }
-                // 移动要靠校验后删源，先落盘再比长度才有意义
-                outs.fd.sync()
             }
+            if (staging.length() != expectedSize || src.length() != expectedSize) {
+                throw IOException("source size changed during copy: ${src.path}")
+            }
+            currentCoroutineContext().ensureActive()
+            val hadTarget = dst.exists()
+            if (hadTarget) RecycleBin.preserve(dst)
+            if (!staging.renameTo(dst)) {
+                val rollback = File(parent, ".${dst.name}.rollback_${java.util.UUID.randomUUID()}")
+                if (hadTarget && !dst.renameTo(rollback)) throw IOException("cannot preserve original: ${dst.path}")
+                if (!staging.renameTo(dst)) {
+                    if (hadTarget && !rollback.renameTo(dst)) {
+                        throw IOException("cannot publish copy; original retained at ${rollback.path}")
+                    }
+                    throw IOException("cannot publish copy: ${dst.path}")
+                }
+                if (hadTarget && !rollback.delete()) {
+                    AppLog.w("FileOps", "copy saved; previous file retained at ${rollback.absolutePath}")
+                }
+            }
+            dst.setLastModified(src.lastModified())
+        } finally {
+            if (staging.exists()) staging.delete()
         }
-        dst.setLastModified(src.lastModified())
     }
 
     /**
@@ -572,12 +619,19 @@ object FileOps {
      */
     private suspend fun deleteTree(f: File): Pair<Long, Int> {
         currentCoroutineContext().ensureActive()
+        // `File.isDirectory` follows directory symlinks. Delete the link itself and never
+        // recurse into its target, which may be outside the selected tree.
+        if (java.nio.file.Files.isSymbolicLink(f.toPath())) {
+            java.nio.file.Files.deleteIfExists(f.toPath())
+            return 0L to 1
+        }
         val isDir = f.isDirectory
         val ownBytes = if (isDir) 0L else f.length()
         var bytes = 0L
         var entries = 0
         if (isDir) {
-            f.listFiles()?.forEach { child ->
+            val children = f.listFiles() ?: throw IOException("cannot list directory: ${f.path}")
+            children.forEach { child ->
                 val (b, c) = deleteTree(child)
                 bytes += b
                 entries += c

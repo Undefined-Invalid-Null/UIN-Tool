@@ -627,22 +627,27 @@ private fun queryPickedSize(context: Context, uri: Uri): Long = runCatching {
  * 把选中的文件拷进缓存，给 [CompareActivity] 当右侧 —— 它只吃绝对路径，吃不了 `content://`。
  *
  * 对比页要**两边都随机读**：`content://` 每读一次都过一道 Binder，长文件会明显发飘，
- * 所以先落成缓存里的普通文件。每次挑之前清一遍，缓存里最多留一份。
+ * 所以先落成缓存里的普通文件。新副本发布成功后再清理旧缓存，失败时保留当前对比文件。
  *
  * @return 拷好的绝对路径；`null` = 打不开或拷失败
  */
 private fun stageForCompare(context: Context, uri: Uri): String? {
     val dir = File(context.cacheDir, "compare")
-    dir.listFiles()?.forEach { it.delete() }
-    dir.mkdirs()
-    val dst = File(dir, "pick_" + System.nanoTime())
+    if (!dir.isDirectory && !dir.mkdirs()) return null
+    val dst = File(dir, "pick_${java.util.UUID.randomUUID()}")
+    val staging = File(dir, ".${dst.name}.part")
     return try {
         val input = context.contentResolver.openInputStream(uri) ?: return null
-        input.use { ins -> dst.outputStream().use { out -> ins.copyTo(out) } }
+        input.use { ins -> staging.outputStream().use { out -> ins.copyTo(out) } }
+        if (!staging.renameTo(dst)) throw java.io.IOException("cannot publish comparison file")
+        dir.listFiles()?.filter { it != dst && it != staging }?.forEach { it.delete() }
         dst.absolutePath
     } catch (e: Exception) {
+        staging.delete()
         dst.delete()
         null
+    } finally {
+        if (staging.exists()) staging.delete()
     }
 }
 

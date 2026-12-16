@@ -545,7 +545,29 @@ private fun convertKeystore(
             warnings += item.alias
         }
     }
-    FileOutputStream(out).use { dst.store(it, targetPassword) }
+    val parent = out.parentFile ?: throw java.io.IOException("keystore output has no parent")
+    if (out.exists() && !out.isFile) throw java.io.IOException("keystore output is not a file")
+    val staging = File(parent, ".${out.name}.${java.util.UUID.randomUUID()}.part")
+    try {
+        FileOutputStream(staging).use { output ->
+            dst.store(output, targetPassword)
+            output.fd.sync()
+        }
+        if (!staging.renameTo(out)) {
+            val backup = File(parent, ".${out.name}.${java.util.UUID.randomUUID()}.old")
+            val hadTarget = out.exists()
+            if (hadTarget && !out.renameTo(backup)) throw java.io.IOException("cannot preserve previous keystore")
+            if (!staging.renameTo(out)) {
+                if (hadTarget && !backup.renameTo(out)) {
+                    throw java.io.IOException("cannot publish keystore; previous file retained at ${backup.path}")
+                }
+                throw java.io.IOException("cannot publish keystore")
+            }
+            if (hadTarget && !backup.delete()) AppLog.w("KeystoreViewer", "previous keystore retained at ${backup.path}")
+        }
+    } finally {
+        if (staging.exists()) staging.delete()
+    }
     return out to warnings
 }
 

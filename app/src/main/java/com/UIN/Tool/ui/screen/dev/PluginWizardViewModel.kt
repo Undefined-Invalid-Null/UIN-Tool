@@ -256,17 +256,55 @@ class PluginWizardViewModel(
         fileContents.value = contents
     }
 
+    private fun safeProjectFile(root: File, relativePath: String): File {
+        val normalized = relativePath.replace('\\', '/')
+        if (normalized.isBlank() || normalized.startsWith('/') ||
+            normalized.split('/').any { it.isBlank() || it == "." || it == ".." }
+        ) throw java.io.IOException("invalid project path: $relativePath")
+        val rootPath = root.canonicalFile
+        val target = File(rootPath, normalized).canonicalFile
+        if (!target.path.startsWith(rootPath.path + File.separator)) {
+            throw java.io.IOException("project path escapes root: $relativePath")
+        }
+        return target
+    }
+
+    private fun writeProjectFile(target: File, content: String) =
+        writeProjectFile(target) { it.writeText(content) }
+
+    private fun writeProjectFile(target: File, write: (File) -> Unit) {
+        val parent = target.parentFile ?: throw java.io.IOException("project file has no parent")
+        if (!parent.isDirectory && !parent.mkdirs()) throw java.io.IOException("cannot create project directory")
+        if (target.exists() && !target.isFile) throw java.io.IOException("project target is not a file: ${target.path}")
+        val staging = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.part")
+        try {
+            write(staging)
+            if (!staging.renameTo(target)) {
+                val backup = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.old")
+                val hadTarget = target.exists()
+                if (hadTarget && !target.renameTo(backup)) throw java.io.IOException("cannot preserve project file")
+                if (!staging.renameTo(target)) {
+                    if (hadTarget && !backup.renameTo(target)) {
+                        throw java.io.IOException("cannot publish project file; old file retained at ${backup.path}")
+                    }
+                    throw java.io.IOException("cannot publish project file: ${target.path}")
+                }
+                if (hadTarget && !backup.delete()) Logger.w(TAG, "previous project file retained at ${backup.path}")
+            }
+        } finally {
+            if (staging.exists()) staging.delete()
+        }
+    }
+
     /**
      * 6.2.0：把内存草稿落盘，供代码编辑器直接读写。
      * 取代旧的「HashMap + Serializable 传 Intent」方案（有 TransactionTooLarge 风险）。
      */
     fun writeDraft(dir: File): Boolean {
         return try {
-            dir.mkdirs()
+            if (!dir.isDirectory && !dir.mkdirs()) throw java.io.IOException("cannot create draft directory")
             fileContents.value.forEach { (path, content) ->
-                val target = File(dir, path)
-                target.parentFile?.mkdirs()
-                target.writeText(content)
+                writeProjectFile(safeProjectFile(dir, path), content)
             }
             true
         } catch (e: Exception) {
@@ -312,31 +350,27 @@ class PluginWizardViewModel(
 
     suspend fun generateProjectFiles(workDir: File): Boolean {
         return try {
-            workDir.mkdirs()
+            if (!workDir.isDirectory && !workDir.mkdirs()) throw java.io.IOException("cannot create project directory")
 
             val jsonContent = generatePluginJsonContent()
-            val jsonFile = File(workDir, "plugin.json")
-            jsonFile.writeText(jsonContent)
+            val jsonFile = safeProjectFile(workDir, "plugin.json")
+            writeProjectFile(jsonFile, jsonContent)
 
             fileContents.value.forEach { (path, content) ->
-                val file = File(workDir, path)
-                file.parentFile?.mkdirs()
-                file.writeText(content)
+                writeProjectFile(safeProjectFile(workDir, path), content)
             }
 
             if (iconPath.value.isNotEmpty() && File(iconPath.value).exists()) {
-                val iconFile = File(workDir, "icon.png")
-                File(iconPath.value).copyTo(iconFile, overwrite = true)
+                val iconFile = safeProjectFile(workDir, "icon.png")
+                writeProjectFile(iconFile) { staging -> File(iconPath.value).copyTo(staging, overwrite = true) }
             }
 
             if (resourcePaths.value.isNotEmpty()) {
-                val resDir = File(workDir, "res")
-                resDir.mkdirs()
                 resourcePaths.value.forEach { resPath ->
                     val srcRes = File(resPath)
-                    if (srcRes.exists()) {
-                        val dstRes = File(resDir, srcRes.name)
-                        srcRes.copyTo(dstRes, overwrite = true)
+                    if (srcRes.isFile) {
+                        val dstRes = safeProjectFile(workDir, "res/${srcRes.name}")
+                        writeProjectFile(dstRes) { staging -> srcRes.copyTo(staging, overwrite = true) }
                     }
                 }
             }
@@ -525,7 +559,7 @@ CUI 插件为脚本型插件，无需 Java 编译，直接打包即可。"""
                 "PACKAGE_FILES" to packageFiles
             )
             val readme = TemplateUtils.generateReadme(context, vars)
-            File(workDir, "README.md").writeText(readme)
+            writeProjectFile(safeProjectFile(workDir, "README.md"), readme)
         } catch (e: Exception) {
             AppLog.e(TAG, Str.get(R.string.failed_to_generate_readme), e)
         }

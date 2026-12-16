@@ -191,7 +191,7 @@ fun BasePluginWizardScreen(
         // 6.2.0：草稿先落盘，Intent 只传路径，规避 TransactionTooLarge
         val draftDir = java.io.File(
             context.cacheDir,
-            "editor_draft/" + System.currentTimeMillis()
+            "editor_draft/" + java.util.UUID.randomUUID()
         )
         if (!viewModel.writeDraft(draftDir)) {
             AppToast.error(context, Str.get(R.string.write_draft_failed_error_2))

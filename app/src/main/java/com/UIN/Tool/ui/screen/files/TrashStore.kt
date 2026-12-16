@@ -3,6 +3,7 @@ package com.UIN.Tool.ui.screen.files
 
 import com.UIN.Tool.R
 import com.UIN.Tool.constants.AppConstants
+import com.UIN.Tool.log.Logger
 import com.UIN.Tool.utils.Str
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,8 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private const val TAG = "TrashStore"
 
 /**
  * 文件管理器「删除」的**回收站**（用户要求：回收被删除的文件）。
@@ -63,11 +66,20 @@ object TrashStore {
     /** 列全部条目，最新在前。坏掉的条目目录（无 meta / JSON 坏了）直接跳过。 */
     suspend fun list(): List<Item> = withContext(Dispatchers.IO) {
         val root = root()
+        if (java.nio.file.Files.isSymbolicLink(root.toPath())) return@withContext emptyList()
+        val rootPath = runCatching { root.canonicalPath }.getOrNull() ?: return@withContext emptyList()
         root.listFiles().orEmpty().mapNotNull { dir ->
+            if (java.nio.file.Files.isSymbolicLink(dir.toPath())) return@mapNotNull null
             if (!dir.isDirectory) return@mapNotNull null
+            val dirPath = runCatching { dir.canonicalPath }.getOrNull() ?: return@mapNotNull null
+            // trash/deleted 本身位于共享存储，其他应用可能改写 meta 或放入符号链接。
+            // 只接受真实的直接子目录；Item.dir() 后续的恢复/彻底删除都以此目录名为准。
+            if (File(dirPath).parentFile?.path != rootPath) {
+                return@mapNotNull null
+            }
             readMeta(dir)?.let { meta ->
                 Item(
-                    id = meta.optString("id", dir.name),
+                    id = dir.name,
                     name = meta.optString("name", "?"),
                     originalPath = meta.optString("originalPath", ""),
                     isDir = meta.optBoolean("isDir", false),
@@ -119,7 +131,7 @@ object TrashStore {
                 }
                 val data = File(itemDir, "data")
                 if (!itemDir.mkdirs()) throw IOException("cannot create trash item")
-                movePath(target, data)
+                val sourceRemoved = movePath(target, data)
                 moved = true
                 // 目录的体积一次算清并写进 meta：回收站列表与容量上限都直接读它，
                 // 不再每次打开/每次删除都把整棵回收站走一遍。
@@ -139,6 +151,7 @@ object TrashStore {
                         put("deletedAt", System.currentTimeMillis())
                     }
                 )
+                if (!sourceRemoved) throw IOException("copied to trash but cannot fully remove source: ${target.path}")
                 // 元数据写成功才算「进回收站」。写失败时下面 catch 会把数据挪回原处 ——
                 // 否则 itemDir 里有 data、却没有 meta.json，列表读不到它，用户既看不到
                 // 也恢复不了，等于凭空丢了一份数据。
@@ -154,9 +167,24 @@ object TrashStore {
                     // 让「删除失败」真的等于没删。回滚也失败就保留 itemDir —— 数据还在，
                     // 至少能从文件管理器里捞出来。
                     val data = File(itemDir, "data")
-                    if (data.exists()) {
-                        val rolledBack = runCatching { movePath(data, target) }.isSuccess
+                    if (data.exists() && !target.exists()) {
+                        val rolledBack = runCatching { movePath(data, target) }.getOrDefault(false)
                         if (rolledBack) runCatching { itemDir.deleteRecursively() }
+                    } else if (data.exists()) {
+                        // 跨卷删源可能只删掉了部分子项：保留回收站副本并补一份可识别元数据。
+                        runCatching {
+                            writeMeta(
+                                itemDir,
+                                JSONObject().apply {
+                                    put("id", itemDir.name)
+                                    put("name", target.name)
+                                    put("originalPath", StorageBypass.toDisplayPath(target.absolutePath))
+                                    put("isDir", data.isDirectory)
+                                    put("size", if (data.isDirectory) data.walkTopDown().filter { it.isFile }.sumOf { it.length() } else data.length())
+                                    put("deletedAt", System.currentTimeMillis())
+                                }
+                            )
+                        }.onFailure { Logger.e(TAG, "cannot index retained trash data: ${itemDir.path}", it) }
                     } else {
                         runCatching { itemDir.deleteRecursively() }
                     }
@@ -186,7 +214,9 @@ object TrashStore {
     /** 恢复到原位置；原位置已被占用时用 `名字 (1)` 另存，返回最终落点。 */
     suspend fun restore(item: Item): File? = withContext(Dispatchers.IO) {
         try {
-            val data = item.data()
+            val itemDir = secureItemDir(item) ?: return@withContext null
+            val data = File(itemDir, "data")
+            if (java.nio.file.Files.isSymbolicLink(data.toPath())) return@withContext null
             if (!data.exists()) return@withContext null
             // 老条目 / meta 坏掉时没有原路径可回 —— 宁可报失败，也不往当前工作目录乱放
             if (item.originalPath.isBlank()) return@withContext null
@@ -195,8 +225,12 @@ object TrashStore {
             if (dest.exists()) dest = FileOps.uniqueSibling(dest)
             val parent = dest.parentFile
             if (parent != null && !parent.exists() && !parent.mkdirs()) return@withContext null
-            movePath(data, dest)
-            item.dir().deleteRecursively()
+            val sourceRemoved = movePath(data, dest)
+            if (sourceRemoved) {
+                itemDir.deleteRecursively()
+            } else {
+                Logger.w(TAG, "restored file; residual trash copy retained at ${itemDir.absolutePath}")
+            }
             dest
         } catch (_: Exception) {
             null
@@ -205,14 +239,35 @@ object TrashStore {
 
     /** 彻底删掉一条。 */
     suspend fun deleteForever(item: Item): Boolean = withContext(Dispatchers.IO) {
-        runCatching { item.dir().deleteRecursively() }.getOrDefault(false)
+        val dir = secureItemDir(item) ?: return@withContext false
+        runCatching { dir.deleteRecursively() }.getOrDefault(false)
     }
 
     /** 清空。返回删掉的条数。 */
     suspend fun emptyAll(): Int = withContext(Dispatchers.IO) {
         var n = 0
-        root().listFiles()?.forEach { if (it.isDirectory && it.deleteRecursively()) n++ }
+        val trashRoot = root()
+        if (java.nio.file.Files.isSymbolicLink(trashRoot.toPath())) return@withContext n
+        trashRoot.listFiles()?.forEach { dir ->
+            if (java.nio.file.Files.isSymbolicLink(dir.toPath())) {
+                runCatching { java.nio.file.Files.deleteIfExists(dir.toPath()) }
+            } else if (dir.isDirectory && dir.deleteRecursively()) n++
+        }
         n
+    }
+
+    /** Revalidate user visible item IDs at the mutation boundary; shared storage can change after listing. */
+    private fun secureItemDir(item: Item): File? {
+        if (item.id.isBlank() || item.id == "." || item.id == ".." ||
+            '/' in item.id || '\\' in item.id || '\u0000' in item.id
+        ) return null
+        val trashRoot = root()
+        if (java.nio.file.Files.isSymbolicLink(trashRoot.toPath())) return null
+        val rootPath = runCatching { trashRoot.canonicalPath }.getOrNull() ?: return null
+        val dir = File(trashRoot, item.id)
+        if (java.nio.file.Files.isSymbolicLink(dir.toPath()) || !dir.isDirectory) return null
+        val canonical = runCatching { dir.canonicalPath }.getOrNull() ?: return null
+        return dir.takeIf { File(canonical).parentFile?.path == rootPath }
     }
 
     // ==================== 内部 ====================
@@ -228,11 +283,21 @@ object TrashStore {
         // 先写临时件再改名：写到一半断电/失败时，宁可没有 meta（条目列表看不见它，
         // 但 data 还在原处），也不要留下半截 JSON 让 readMeta 永远解析失败。
         val f = File(dir, "meta.json")
-        val tmp = File(dir, "meta.json.tmp")
-        tmp.writeText(json.toString())
-        if (!tmp.renameTo(f)) {
-            runCatching { tmp.delete() }
-            throw java.io.IOException("cannot write trash metadata: ${f.path}")
+        val tmp = File(dir, ".meta_${java.util.UUID.randomUUID()}.tmp")
+        val backup = File(dir, ".meta_${java.util.UUID.randomUUID()}.old")
+        try {
+            tmp.writeText(json.toString())
+            val hadMeta = f.exists()
+            if (hadMeta && !f.renameTo(backup)) throw java.io.IOException("cannot preserve trash metadata: ${f.path}")
+            if (!tmp.renameTo(f)) {
+                if (hadMeta && !backup.renameTo(f)) {
+                    throw java.io.IOException("cannot publish trash metadata; previous file retained at ${backup.path}")
+                }
+                throw java.io.IOException("cannot write trash metadata: ${f.path}")
+            }
+            if (hadMeta && !backup.delete()) Logger.w(TAG, "previous trash metadata retained at ${backup.path}")
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
     }
 
@@ -247,18 +312,41 @@ object TrashStore {
     /**
      * 移动一条：同卷 `renameTo`，跨卷「复制 → 删源」。
      *
-     * 跨卷失败时**源文件保持原样**（复制不完整就抛，删源那一步走不到）。
+     * 复制/发布失败会抛异常；发布后删源不完整返回 false，此时目标是完整副本，不能清理。
      */
-    private fun movePath(src: File, dest: File) {
+    private fun movePath(src: File, dest: File): Boolean {
         dest.parentFile?.let { if (!it.exists() && !it.mkdirs()) throw IOException("cannot create ${it.path}") }
-        if (src.renameTo(dest)) return
-        if (src.isDirectory) {
-            src.copyRecursively(dest, overwrite = true)
-        } else {
-            src.copyTo(dest, overwrite = true)
+        if (src.renameTo(dest)) return true
+        val parent = dest.parentFile ?: throw IOException("destination has no parent: ${dest.path}")
+        val staging = File(parent, ".${dest.name}.move_${java.util.UUID.randomUUID()}")
+        try {
+            copyPathWithoutFollowingLinks(src, staging)
+            if (!staging.renameTo(dest)) throw IOException("cannot publish copied file: ${dest.path}")
+        } catch (e: Exception) {
+            if (staging.exists()) staging.deleteRecursively()
+            throw e
         }
         // 复制已经完整落盘，才轮到删源；删不掉就报错，让上层如实计数
-        if (!src.deleteRecursively()) throw IOException("copied but cannot remove source: ${src.path}")
+        return runCatching { src.deleteRecursively() }.getOrDefault(false)
+    }
+
+    private fun copyPathWithoutFollowingLinks(src: File, dest: File) {
+        val sourcePath = src.toPath()
+        val destinationPath = dest.toPath()
+        when {
+            java.nio.file.Files.isSymbolicLink(sourcePath) ->
+                java.nio.file.Files.copy(sourcePath, destinationPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            src.isDirectory -> {
+                if (!dest.mkdir() && !dest.isDirectory) throw IOException("cannot create directory: ${dest.path}")
+                val children = src.listFiles() ?: throw IOException("cannot list directory: ${src.path}")
+                children.forEach { child -> copyPathWithoutFollowingLinks(child, File(dest, child.name)) }
+            }
+            src.isFile -> {
+                src.inputStream().use { input -> dest.outputStream().use { output -> input.copyTo(output) } }
+                dest.setLastModified(src.lastModified())
+            }
+            else -> throw IOException("unsupported file type: ${src.path}")
+        }
     }
 
     /** 已经在回收站里（避免把垃圾再回收一遍，套娃）。 */
@@ -278,7 +366,11 @@ object TrashStore {
 
     /** 容量上限：从最旧的开始真删（体积直接读 meta，不再遍历内容）。 */
     private fun trim() {
-        val dirs = root().listFiles()?.filter { it.isDirectory } ?: return
+        val trashRoot = root()
+        if (java.nio.file.Files.isSymbolicLink(trashRoot.toPath())) return
+        val dirs = trashRoot.listFiles()?.filter {
+            !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isDirectory
+        } ?: return
         val sizes = dirs.associateWith { d ->
             runCatching { readMeta(d)?.optLong("size", 0L) ?: 0L }.getOrDefault(0L)
         }

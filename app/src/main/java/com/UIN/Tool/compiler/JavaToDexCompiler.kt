@@ -138,21 +138,27 @@ class JavaToDexCompiler(
 
         // B-64：同上，打包阻塞 IO 移出主线程
         return withContext(Dispatchers.IO) {
+        var stagingTpk: File? = null
         try {
             Logger.d(TAG, "projectDir: ${projectDir.absolutePath}")
             Logger.d(TAG, "outputTpk: ${outputTpk.absolutePath}")
             Logger.d(TAG, "uiType: $uiType")
             Logger.d(TAG, "hasDex: $hasDex")
             
-            outputTpk.parentFile?.mkdirs()
-            if (outputTpk.exists()) {
-                outputTpk.delete()
-                Logger.d(TAG, Str.get(R.string.removing_existing_tpk_file))
+            val outputParent = outputTpk.absoluteFile.parentFile
+                ?: throw java.io.IOException("TPK output has no parent")
+            if (!outputParent.isDirectory && !outputParent.mkdirs()) {
+                throw java.io.IOException("cannot create TPK output directory")
             }
+            if (outputTpk.exists() && !outputTpk.isFile) {
+                throw java.io.IOException("TPK output target is not a file")
+            }
+            val candidate = File(outputParent, ".${outputTpk.name}.${java.util.UUID.randomUUID()}.part")
+            stagingTpk = candidate
 
             Logger.d(TAG, Str.get(R.string.packaging_tpk))
 
-            java.util.zip.ZipOutputStream(java.io.FileOutputStream(outputTpk)).use { zos ->
+            java.util.zip.ZipOutputStream(java.io.FileOutputStream(candidate)).use { zos ->
                 // 顶层特殊文件（已在下方显式处理，遍历整棵树时跳过，避免重复条目）
                 val explicitTopEntries = setOf("plugin.json", "icon.png", "README.md")
 
@@ -192,7 +198,7 @@ class JavaToDexCompiler(
                         // 那样产出的是一个能装上但跑不起来的坏插件。直接判失败。
                         Logger.e(TAG, Str.get(R.string.plugin_dex_placeholder) + " -> abort, no real dex")
                         zos.close()
-                        outputTpk.delete()
+                        candidate.delete()
                         mainHandler.post {
                             onError?.invoke(Str.get(R.string.native_plugin_compilation_is_currently))
                         }
@@ -207,8 +213,14 @@ class JavaToDexCompiler(
                     val webIndex = File(projectDir, "web/index.html")
                     if (!webIndex.exists()) {
                         val webDir = File(projectDir, "web")
-                        webDir.mkdirs()
-                        File(webDir, "index.html").writeText(getDefaultWebHtml())
+                        if (!webDir.isDirectory && !webDir.mkdirs()) throw java.io.IOException("cannot create web project directory")
+                        val tempIndex = File(webDir, ".index.html.${java.util.UUID.randomUUID()}.tmp")
+                        try {
+                            tempIndex.writeText(getDefaultWebHtml())
+                            if (!tempIndex.renameTo(webIndex)) throw java.io.IOException("cannot publish default web page")
+                        } finally {
+                            if (tempIndex.exists()) tempIndex.delete()
+                        }
                         Logger.d(TAG, Str.get(R.string.web_index_html_default))
                     }
                 }
@@ -228,14 +240,29 @@ class JavaToDexCompiler(
             //    实际产物还没签名」的窗口。签名失败直接删产物，不把未签名包留在 TPK_DIR。
             if (signer == null) {
                 Logger.w(TAG, "no plugin signing key configured, tpk will be unsigned")
-            } else if (!PluginTpkSigner.sign(outputTpk, signer)) {
+            } else if (!PluginTpkSigner.sign(candidate, signer)) {
                 Logger.e(TAG, "failed to sign tpk, removing unsigned output")
-                outputTpk.delete()
+                candidate.delete()
                 mainHandler.post {
                     onError?.invoke(Str.get(R.string.wizard_signing_required))
                 }
                 Logger.exit(TAG, "packageTpk", System.currentTimeMillis())
                 return@withContext false
+            }
+
+            if (!candidate.renameTo(outputTpk)) {
+                val backup = File(outputParent, ".${outputTpk.name}.rollback_${java.util.UUID.randomUUID()}")
+                val hadOutput = outputTpk.exists()
+                if (hadOutput && !outputTpk.renameTo(backup)) {
+                    throw java.io.IOException("cannot preserve existing TPK")
+                }
+                if (!candidate.renameTo(outputTpk)) {
+                    if (hadOutput && !backup.renameTo(outputTpk)) {
+                        throw java.io.IOException("cannot publish TPK; previous package retained at ${backup.path}")
+                    }
+                    throw java.io.IOException("cannot publish TPK")
+                }
+                if (hadOutput && !backup.delete()) Logger.w(TAG, "previous TPK retained at ${backup.path}")
             }
 
             Logger.success(TAG, Str.get(R.string.tpk_packaged_outputtpk_absolutepath_, outputTpk.absolutePath, outputTpk.length() / 1024))
@@ -253,6 +280,7 @@ class JavaToDexCompiler(
             }
             false
         } finally {
+            stagingTpk?.let { if (it.exists()) it.delete() }
             Logger.exit(TAG, "packageTpk", System.currentTimeMillis())
         }
         }
@@ -265,15 +293,18 @@ class JavaToDexCompiler(
         file: File,
         entryName: String
     ) {
-        if (!file.exists()) return
+        // Check before opening the stream: top-level manifest/icon/README entries are
+        // explicitly packed before tree traversal, so traversal's symlink guard cannot protect them.
+        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+            throw java.io.IOException("symbolic links are not supported in TPK projects: ${file.path}")
+        }
+        if (!file.exists() || !file.isFile) throw java.io.IOException("TPK source file is missing: ${file.path}")
         try {
             zos.putNextEntry(java.util.zip.ZipEntry(entryName))
-            java.io.FileInputStream(file).use { fis ->
-                fis.copyTo(zos)
-            }
+            java.io.FileInputStream(file).use { fis -> fis.copyTo(zos) }
             zos.closeEntry()
         } catch (e: Exception) {
-            Logger.e(TAG, Str.get(R.string.failed_to_add_file_entryname, entryName), e)
+            throw java.io.IOException("failed to add TPK entry: $entryName", e)
         }
     }
 
@@ -284,8 +315,12 @@ class JavaToDexCompiler(
     ) {
         if (!dir.exists() || !dir.isDirectory) return
 
-        dir.listFiles()?.forEach { file ->
+        val children = dir.listFiles() ?: throw java.io.IOException("cannot list TPK source directory: ${dir.path}")
+        children.forEach { file ->
             if (file.name.startsWith(".")) return@forEach
+            if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                throw java.io.IOException("symbolic links are not supported in TPK projects: ${file.path}")
+            }
 
             val entryName = basePath + file.name
             if (file.isDirectory) {
@@ -316,10 +351,14 @@ class JavaToDexCompiler(
     ) {
         if (!dir.exists() || !dir.isDirectory) return
 
-        dir.listFiles()?.sortedBy { it.name }?.forEach { file ->
+        val children = dir.listFiles() ?: throw java.io.IOException("cannot list TPK source directory: ${dir.path}")
+        children.sortedBy { it.name }.forEach { file ->
             val name = file.name
             if (name.startsWith(".")) return@forEach
             if (basePath.isEmpty() && (name in excludeTop || name.endsWith(".tpk"))) return@forEach
+            if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                throw java.io.IOException("symbolic links are not supported in TPK projects: ${file.path}")
+            }
 
             val entryName = basePath + name
             if (file.isDirectory) {

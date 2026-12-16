@@ -139,6 +139,7 @@ class FtpServer : RemoteServer {
     /** 单个控制连接的完整生命周期：一行一条命令，直到 QUIT / 断线。 */
     private fun serve(client: Socket) {
         val peer = client.inetAddress?.hostAddress ?: "?"
+        var passiveSock: ServerSocket? = null
         appendLog("[$peer] 已连接")
         try {
             client.use { sock ->
@@ -161,7 +162,6 @@ class FtpServer : RemoteServer {
                 var loggedIn = false
                 var pendingUser: String = ""
                 var renameFrom: File? = null
-                var passiveSock: ServerSocket? = null
                 var activeTarget: InetSocketAddress? = null
 
                 reply(220, "UIN Tool FTP server ready")
@@ -183,6 +183,8 @@ class FtpServer : RemoteServer {
 
                     when (cmd) {
                         "USER" -> {
+                            loggedIn = false
+                            renameFrom = null
                             pendingUser = arg
                             reply(331, "User name ok, need password")
                         }
@@ -250,10 +252,10 @@ class FtpServer : RemoteServer {
                         "PASV" -> {
                             closeQuietly(passiveSock)
                             val ss = ServerSocket()
+                            passiveSock = ss
                             ss.reuseAddress = true
                             // 数据端口也只绑控制连接所在的网卡，避免 PASV 端口对其它网络开放。
                             ss.bind(InetSocketAddress(sock.localAddress, 0))
-                            passiveSock = ss
                             passiveSockets.add(ss)
                             activeTarget = null
                             // RFC 959 的 PASV 应答是**四个独立数字** `h1,h2,h3,h4,p1,p2`，
@@ -363,25 +365,53 @@ class FtpServer : RemoteServer {
                             val target = ftpTarget(root, cwd, arg)
                             if (target == null) {
                                 reply(550, "Permission denied")
+                            } else if (target.exists() && !target.isFile) {
+                                reply(550, "Target is not a regular file")
                             } else {
                                 val data = openData(client, passiveSock, activeTarget)
                                 if (data == null) {
                                     reply(425, "Use PASV or PORT first")
                                 } else {
                                     reply(150, "Opening binary mode data connection")
+                                    val staging = target.parentFile?.let {
+                                        File(it, ".${target.name}.${java.util.UUID.randomUUID()}.part")
+                                    }
                                     try {
-                                        data.use { ds ->
-                                            // CREATE 先截断：STOR 语义就是覆盖
-                                            target.outputStream().use { out ->
-                                                ds.getInputStream().copyTo(out)
-                                            }
+                                        val temp = staging ?: throw java.io.IOException("target has no parent")
+                                        val parent = temp.parentFile ?: throw java.io.IOException("target has no parent")
+                                        if (!parent.isDirectory && !parent.mkdirs()) {
+                                            throw java.io.IOException("cannot create target directory")
                                         }
+                                        data.use { ds ->
+                                                temp.outputStream().use { out ->
+                                                    ds.getInputStream().copyTo(out)
+                                                    out.flush()
+                                                }
+                                        }
+                                        if (stopped) throw java.io.IOException("server stopped during upload")
+                                        if (!temp.renameTo(target)) {
+                                                val backup = File(parent, ".${target.name}.rollback_${java.util.UUID.randomUUID()}")
+                                                val hadTarget = target.exists()
+                                                if (hadTarget && !target.renameTo(backup)) {
+                                                    throw java.io.IOException("cannot preserve existing target")
+                                                }
+                                                if (!temp.renameTo(target)) {
+                                                    if (hadTarget && !backup.renameTo(target)) {
+                                                        throw java.io.IOException("upload publish failed; original retained at ${backup.path}")
+                                                    }
+                                                    throw java.io.IOException("cannot publish uploaded file")
+                                                }
+                                                if (hadTarget && !backup.delete()) {
+                                                    appendLog("[$peer] 旧文件保留于 ${backup.absolutePath}")
+                                                }
+                                            }
                                         appendLog("[$peer] 上传 ${target.name}")
                                         reply(226, "Transfer complete")
                                     } catch (e: Exception) {
                                         appendLog("[$peer] 上传失败 ${target.name}：${e.message}")
                                         reply(451, "Local error in processing")
                                     } finally {
+                                        staging?.delete()
                                         activeClients.remove(data)
                                     }
                                 }
@@ -489,6 +519,7 @@ class FtpServer : RemoteServer {
         } catch (e: Exception) {
             appendLog("[$peer] 连接异常：${e.message}")
         } finally {
+            closeQuietly(passiveSock)
             activeClients.remove(client)
         }
     }
@@ -503,26 +534,41 @@ class FtpServer : RemoteServer {
         client: Socket,
         passive: ServerSocket?,
         active: InetSocketAddress?
-    ): Socket? = try {
-        when {
-            passive != null -> {
-                passive.soTimeout = DATA_ACCEPT_TIMEOUT_MS
-                passive.accept().also {
-                    it.soTimeout = SOCKET_TIMEOUT_MS
-                    activeClients.add(it)
+    ): Socket? {
+        var data: Socket? = null
+        return try {
+            val connected = when {
+                passive != null -> {
+                    passive.soTimeout = DATA_ACCEPT_TIMEOUT_MS
+                    passive.accept().also { data = it }
                 }
-            }
-            active != null -> {
-                Socket().also {
-                    it.connect(active, CONNECT_TIMEOUT_MS)
-                    it.soTimeout = SOCKET_TIMEOUT_MS
-                    activeClients.add(it)
+                active != null -> {
+                    Socket().also {
+                        data = it
+                        it.connect(active, CONNECT_TIMEOUT_MS)
+                    }
                 }
+                else -> return null
             }
-            else -> null
+            // PASV 端口必须绑定到控制会话的同一客户端，避免第三方抢占传输。
+            connected.soTimeout = SOCKET_TIMEOUT_MS
+            activeClients.add(connected)
+            if (connected.inetAddress != client.inetAddress || stopped || client.isClosed) {
+                activeClients.remove(connected)
+                connected.close()
+                null
+            } else {
+                connected
+            }
+        } catch (_: Exception) {
+            data?.let {
+                activeClients.remove(it)
+                runCatching { it.close() }
+            }
+            null
+        } finally {
+            closeQuietly(passive)
         }
-    } catch (_: Exception) {
-        null
     }
 
     /** 常量时间比较，避免按字符逐位比较泄露口令信息。 */

@@ -67,6 +67,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 import com.UIN.Tool.ui.theme.AppColors
+import com.UIN.Tool.ui.theme.isLiquidGlassStyle
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.dialogBackgroundOf
 import com.UIN.Tool.ui.theme.gradientBackgroundBrush
@@ -396,18 +397,22 @@ fun PluginManageScreen(
 
     fun importPluginSet(uri: Uri) {
         scope.launch(Dispatchers.IO) {
+            var importZip: File? = null
+            var importExtractDir: File? = null
             try {
                 isLoading = true
                 exportProgress = Str.get(R.string.processing_plugin_set)
 
-                val zipFile = File(context.cacheDir, "temp_plugin_set_${System.currentTimeMillis()}.zip")
+                val zipFile = File(context.cacheDir, "temp_plugin_set_${java.util.UUID.randomUUID()}.zip")
+                importZip = zipFile
                 if (!FileUtils.copyUriToFile(context, uri, zipFile)) {
                     showResultDialog = Str.get(R.string.failed_to_read_file)
                     return@launch
                 }
 
-                val extractDir = File(Constants.TEMP_DIR, "extract_${System.currentTimeMillis()}")
-                extractDir.mkdirs()
+                val extractDir = File(Constants.TEMP_DIR, "extract_${java.util.UUID.randomUUID()}")
+                importExtractDir = extractDir
+                if (!extractDir.mkdirs()) throw java.io.IOException("cannot create plugin extraction directory")
 
                 var successCount = 0
                 var failCount = 0
@@ -417,12 +422,20 @@ fun PluginManageScreen(
                     java.util.zip.ZipFile(zipFile).use { zf ->
                         val entries = zf.entries()
                         var total = 0
+                        var entryCount = 0
+                        var declaredBytes = 0L
                         var processed = 0
 
                         while (entries.hasMoreElements()) {
                             val entry = entries.nextElement()
+                            if (++entryCount > 100_000) throw java.io.IOException("plugin set has too many entries")
                             if (!entry.isDirectory && entry.name.endsWith(".tpk")) {
                                 total++
+                                if (entry.size > 0) {
+                                    if (Long.MAX_VALUE - declaredBytes < entry.size) throw java.io.IOException("plugin set size overflow")
+                                    declaredBytes += entry.size
+                                    if (declaredBytes > 512L * 1024 * 1024) throw java.io.IOException("plugin set exceeds 512 MiB")
+                                }
                             }
                         }
 
@@ -432,17 +445,31 @@ fun PluginManageScreen(
                         }
 
                         val newEntries = zf.entries()
+                        var extractedBytes = 0L
+                        val seenNames = HashSet<String>()
                         while (newEntries.hasMoreElements()) {
                             val entry = newEntries.nextElement()
                             if (!entry.isDirectory && entry.name.endsWith(".tpk")) {
                                 processed++
                                 val fileName = File(entry.name).name
+                                if (!seenNames.add(fileName)) {
+                                    failCount++
+                                    failNames.add(fileName)
+                                    continue
+                                }
                                 exportProgress = Str.get(R.string.processing_filename_processed_total, fileName, processed, total)
 
                                 val outFile = File(extractDir, fileName)
                                 zf.getInputStream(entry).use { input ->
                                     outFile.outputStream().use { output ->
-                                        input.copyTo(output)
+                                        val buffer = ByteArray(8192)
+                                        while (true) {
+                                            val n = input.read(buffer)
+                                            if (n < 0) break
+                                            extractedBytes += n
+                                            if (extractedBytes > 512L * 1024 * 1024) throw java.io.IOException("plugin set exceeds 512 MiB")
+                                            output.write(buffer, 0, n)
+                                        }
                                     }
                                 }
 
@@ -480,6 +507,8 @@ fun PluginManageScreen(
                 AppLog.e(TAG, Str.get(R.string.failed_to_import_plugin_set), e)
                 showResultDialog = Str.get(R.string.failed_to_import_plugin_set_e_messag, e.message)
             } finally {
+                importZip?.let { if (it.exists()) it.delete() }
+                importExtractDir?.let { FileUtils.deleteRecursively(it) }
                 isLoading = false
                 exportProgress = ""
             }
@@ -494,23 +523,24 @@ fun PluginManageScreen(
         }
 
         scope.launch(Dispatchers.IO) {
+            var exportStaging: File? = null
             try {
                 isLoading = true
                 exportProgress = Str.get(R.string.exporting_plugins)
 
                 val exportDir = File(Constants.DOWNLOAD_DIR, "exports")
-                if (!exportDir.exists()) {
-                    exportDir.mkdirs()
-                }
+                if (!exportDir.isDirectory && !exportDir.mkdirs()) throw java.io.IOException("cannot create plugin export directory")
 
                 val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
                 val zipFile = File(exportDir, "Plugins_${selectedIds.size}_$timestamp.zip")
+                val zipStaging = File(exportDir, ".${zipFile.name}.${java.util.UUID.randomUUID()}.part")
+                exportStaging = zipStaging
 
                 var successCount = 0
                 val failedList = mutableListOf<String>()
 
                 java.util.zip.ZipOutputStream(
-                    java.io.FileOutputStream(zipFile)
+                    java.io.FileOutputStream(zipStaging)
                 ).use { zos ->
                     selectedIds.forEach { pluginId ->
                         val info = pluginManager.getPluginInfo(pluginId)
@@ -530,6 +560,20 @@ fun PluginManageScreen(
                     }
                 }
 
+                if (zipFile.exists() && !zipFile.isFile) throw java.io.IOException("plugin export target is not a file")
+                if (!zipStaging.renameTo(zipFile)) {
+                    val backup = File(exportDir, ".${zipFile.name}.rollback_${java.util.UUID.randomUUID()}")
+                    val hadTarget = zipFile.exists()
+                    if (hadTarget && !zipFile.renameTo(backup)) throw java.io.IOException("cannot preserve previous plugin export")
+                    if (!zipStaging.renameTo(zipFile)) {
+                        if (hadTarget && !backup.renameTo(zipFile)) {
+                            throw java.io.IOException("cannot publish plugin export; previous file retained at ${backup.path}")
+                        }
+                        throw java.io.IOException("cannot publish plugin export")
+                    }
+                    if (hadTarget && !backup.delete()) AppLog.w(TAG, "previous plugin export retained at ${backup.path}")
+                }
+
                 val message = if (failedList.isNotEmpty()) {
                     Str.get(R.string.export_result_count_fail, successCount, zipFile.absolutePath, failedList.size, failedList.joinToString("\n"))
                 } else {
@@ -547,6 +591,7 @@ fun PluginManageScreen(
                 AppLog.e(TAG, Str.get(R.string.failed_to_export_plugin), e)
                 showResultDialog = Str.get(R.string.export_failed_e_message, e.message)
             } finally {
+                exportStaging?.let { if (it.exists()) it.delete() }
                 isLoading = false
                 exportProgress = ""
             }
@@ -662,7 +707,8 @@ fun PluginManageScreen(
                     val widthPx = with(LocalDensity.current) { 280.dp.toPx() }
                     val heightPx = with(LocalDensity.current) { 600.dp.toPx() }
                     val gradientBrush = gradientBackgroundBrush(widthPx, heightPx)
-                    if (gradientBrush != null) {
+                    // 液态玻璃抽屉自己会绘制背景，内层再铺渐变会把玻璃盖死。
+                    if (gradientBrush != null && !isLiquidGlassStyle()) {
                         Box(modifier = Modifier.fillMaxSize().background(gradientBrush))
                     }
                     Box(modifier = Modifier.fillMaxHeight().navigationBarsPadding()) {
@@ -719,7 +765,7 @@ fun PluginManageScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(140.dp)
-                                .background(MaterialTheme.colorScheme.background)
+                                .then(if (isLiquidGlassStyle()) Modifier else Modifier.background(MaterialTheme.colorScheme.background))
                                 .padding(top = 48.dp, start = 20.dp, end = 20.dp, bottom = 20.dp)
                                 .align(Alignment.TopCenter)
                         ) {
@@ -1208,24 +1254,24 @@ private fun addPluginDirToZip(
     dir: File,
     basePath: String
 ) {
-    if (!dir.exists()) return
-    dir.listFiles()?.forEach { file ->
+    if (!dir.isDirectory || java.nio.file.Files.isSymbolicLink(dir.toPath())) {
+        throw java.io.IOException("plugin directory is missing or symbolic: ${dir.path}")
+    }
+    val children = dir.listFiles() ?: throw java.io.IOException("cannot list plugin directory: ${dir.path}")
+    children.forEach { file ->
         if (file.name.startsWith(".")) return@forEach
+        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+            throw java.io.IOException("symbolic links are not supported in plugin exports: ${file.path}")
+        }
         val entryName = basePath + file.name
         if (file.isDirectory()) {
             zos.putNextEntry(java.util.zip.ZipEntry("$entryName/"))
             zos.closeEntry()
             addPluginDirToZip(zos, file, "$entryName/")
         } else {
-            try {
-                zos.putNextEntry(java.util.zip.ZipEntry(entryName))
-                java.io.FileInputStream(file).use { fis ->
-                    fis.copyTo(zos)
-                }
-                zos.closeEntry()
-            } catch (e: Exception) {
-                AppLog.e("PluginManage", Str.get(R.string.failed_to_add_file_to_zip_file_name, file.name), e)
-            }
+            zos.putNextEntry(java.util.zip.ZipEntry(entryName))
+            java.io.FileInputStream(file).use { fis -> fis.copyTo(zos) }
+            zos.closeEntry()
         }
     }
 }

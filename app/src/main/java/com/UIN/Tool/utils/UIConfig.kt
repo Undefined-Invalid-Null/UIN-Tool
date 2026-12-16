@@ -265,19 +265,21 @@ object UIConfig {
      * - 单次序列化 + 单次 SharedPreferences 写入（替代逐色 update* 每次全量序列化）
      * - 写入前校验必须是合法 JSON 对象，避免半途失败写入残缺配置
      */
-    fun applyJson(json: JSONObject) {
-        if (!isInitialized) return
+    fun applyJson(json: JSONObject): Boolean {
+        if (!isInitialized) return false
         try {
             val validated = JSONObject(json.toString())
             if (validated.length() == 0) {
                 Logger.w(TAG, "applyJson rejected: empty config")
-                return
+                return false
             }
             ensureDefaultSections(validated)
             config = validated
             saveConfig()
+            return true
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.failed_to_apply_config), e)
+            return false
         }
     }
     

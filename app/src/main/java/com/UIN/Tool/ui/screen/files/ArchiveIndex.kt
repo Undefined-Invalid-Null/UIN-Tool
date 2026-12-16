@@ -463,6 +463,7 @@ fun readArchiveEntries(
     try {
         fresh = scanAs(format, file, onProgress)
     } catch (e: Exception) {
+        if (e is FileOps.TooLargeException) throw e
         failure = e
     }
 
@@ -525,7 +526,13 @@ private fun scanFallbacks(
     ) candidates += ArchiveFormat.RAR
     if (tried != ArchiveFormat.TAR && tarLooksValid(head)) candidates += ArchiveFormat.TAR
     for (fmt in candidates) {
-        val got = runCatching { scanAs(fmt, file, onProgress) }.getOrNull()
+        val got = try {
+            scanAs(fmt, file, onProgress)
+        } catch (e: FileOps.TooLargeException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
         if (!got.isNullOrEmpty()) return got
     }
     return null
@@ -725,7 +732,7 @@ private fun scanZip(file: File, onProgress: (Int) -> Unit): List<ArchiveEntry> {
             // 删除 / 写回全靠与包里原样名精确比对，换成规范形就找不着条目了。
             val name = safeInternalPath(e.name)
             if (name != null) {
-                out += ArchiveEntry(
+                addArchiveEntry(out, ArchiveEntry(
                     path = name,
                     isDir = e.isDirectory,
                     // 未知长度时 getSize() 给 -1，直接当字节数会算出负进度
@@ -733,7 +740,7 @@ private fun scanZip(file: File, onProgress: (Int) -> Unit): List<ArchiveEntry> {
                     modified = runCatching { e.lastModifiedTime.toMillis() }.getOrDefault(0L),
                     // ZipEntry 没记时给的是 **null**（不是 -1）；再按统一口径把 0 也当没记
                     crc = e.crc?.takeIf { it > 0L }
-                )
+                ))
             }
             if (++i and 0x3FF == 0) onProgress(out.size)
         }
@@ -877,7 +884,7 @@ private fun scanRar(file: File, onProgress: (Int) -> Unit): List<ArchiveEntry> {
             val name = fh.getFileName()?.trimEnd('/', '\\') ?: continue
             if (name.isNotEmpty()) {
                 safeInternalPath(name)?.let { norm ->
-                    out += ArchiveEntry(
+                    addArchiveEntry(out, ArchiveEntry(
                         path = norm,
                         isDir = fh.isDirectory,
                         size = if (fh.isDirectory) 0L else fh.getUnpSize(),
@@ -886,7 +893,7 @@ private fun scanRar(file: File, onProgress: (Int) -> Unit): List<ArchiveEntry> {
                         // 的那半数合法 CRC 当负数丢掉；-1 是「没记」，0 按统一口径也当没记
                         crc = (fh.getFileCRC().toLong() and 0xFFFFFFFFL)
                             .takeIf { it != 0L && it != 0xFFFFFFFFL }
-                    )
+                    ))
                 }
             }
             if (++i and 0x3FF == 0) onProgress(out.size)
@@ -909,7 +916,7 @@ private fun scanSevenZ(file: File, onProgress: (Int) -> Unit): List<ArchiveEntry
             // 只读格式，没有「要跟包里原样名精确比对才能改」的包袱，可以放心换）
             val name = safeInternalPath(e.name)
             if (name != null) {
-                out += ArchiveEntry(
+                addArchiveEntry(out, ArchiveEntry(
                     path = name,
                     isDir = e.isDirectory,
                     size = e.size,
@@ -917,7 +924,7 @@ private fun scanSevenZ(file: File, onProgress: (Int) -> Unit): List<ArchiveEntry
                     // 7z 的 CRC 是可选的，`hasCrc` 才说有没有 —— 不问它就可能拿一个
                     // 默认 0 去跟真值比出一个假的「不同」
                     crc = if (e.hasCrc) e.crcValue.takeIf { v -> v > 0L } else null
-                )
+                ))
             }
             if (++i and 0x3FF == 0) onProgress(out.size)
         }
@@ -944,12 +951,12 @@ private fun scanTar(file: File, onProgress: (Int) -> Unit): List<ArchiveEntry> {
             // 分出一个叫 `.` 的假文件夹。tar 只读，没有原样名比对的包袱（用户反馈 b10 清单）
             val name = safeInternalPath(entry.name)
             if (name != null) {
-                out += ArchiveEntry(
+                addArchiveEntry(out, ArchiveEntry(
                     path = name,
                     isDir = entry.isDirectory,
                     size = entry.size,
                     modified = entry.modTime?.time ?: 0L
-                )
+                ))
             }
             if (++i and 0x3FF == 0) onProgress(out.size)
         }
@@ -968,6 +975,14 @@ private fun scanPlain(file: File, onProgress: (Int) -> Unit): List<ArchiveEntry>
     )
     onProgress(1)
     return listOf(entry)
+}
+
+/** 扫描阶段截住超大目录，避免先把数百万条元数据装进堆再宣告超限。 */
+private fun addArchiveEntry(out: MutableList<ArchiveEntry>, entry: ArchiveEntry) {
+    if (out.size >= FileOps.MAX_ENTRIES) {
+        throw FileOps.TooLargeException(FileOps.MAX_ENTRIES)
+    }
+    out += entry
 }
 
 /**
@@ -1000,7 +1015,7 @@ private fun plainUncompressedSize(file: File): Long {
         val len = file.length()
         if (len < 4L) 0L else RandomAccessFile(file, "r").use { r ->
             r.seek(len - 4L)
-            r.readInt().toLong() and 0xFFFFFFFFL
+            Integer.reverseBytes(r.readInt()).toLong() and 0xFFFFFFFFL
         }
     } catch (_: Exception) {
         0L
@@ -1030,13 +1045,18 @@ internal fun openPlainStream(file: File): InputStream = unwrap(file, detectOuter
 /** 按已判好的 [kind] 剥外层；[openPlainStream] 与 [openTarStream] 共用这一段，别各写各的。 */
 private fun unwrap(file: File, kind: OuterCompression): InputStream {
     val raw: InputStream = BufferedInputStream(file.inputStream())
-    return when (kind) {
-        OuterCompression.GZIP -> GzipCompressorInputStream(raw, true)
-        OuterCompression.XZ -> XZCompressorInputStream(raw, true)
-        OuterCompression.BZIP2 -> BZip2CompressorInputStream(raw)
-        OuterCompression.ZSTD -> ZstdCompressorInputStream(raw)
-        OuterCompression.BROTLI -> BrotliCompressorInputStream(raw)
-        OuterCompression.NONE -> raw
+    return try {
+        when (kind) {
+            OuterCompression.GZIP -> GzipCompressorInputStream(raw, true)
+            OuterCompression.XZ -> XZCompressorInputStream(raw, true)
+            OuterCompression.BZIP2 -> BZip2CompressorInputStream(raw)
+            OuterCompression.ZSTD -> ZstdCompressorInputStream(raw)
+            OuterCompression.BROTLI -> BrotliCompressorInputStream(raw)
+            OuterCompression.NONE -> raw
+        }
+    } catch (e: Throwable) {
+        runCatching { raw.close() }
+        throw e
     }
 }
 
@@ -1046,9 +1066,8 @@ private fun unwrap(file: File, kind: OuterCompression): InputStream {
  * @return 非 null = 可直接喂 `TarArchiveInputStream`；null = 里面不是 tar，而是
  *   **一整个被压过的文件**（`a.log.gz`），调用方按单文件处理，名字用 [plainInnerName]。
  *
- * 为什么用 ustar 魔数而不是「试着按 tar 读一遍」：喂给 tar 解析器的一段普通文本有概率
- * 解析出**乱七八糟还像模像样**的条目，用户看到的是一堆鬼名字；而 ustar/GNU 两种 tar
- * 在偏移 257 处都写着 `ustar`，认不出就当单文件，错也错得可解释。
+ * 先验 ustar 魔数或 V7 头部校验和，而不是直接尝试解析任意内容，避免普通二进制
+ * 被识别成一堆假条目；V7 tar 即使套了 gzip 等外层压缩也能正确识别。
  * **纯 `.tar`（没有外层）不嗅探** —— 那条路上现有行为一个字节都不改，V7 格式的老包
  * （1988 年前、没有 ustar 魔数）也就不会被误判成单文件。
  */
@@ -1060,7 +1079,7 @@ internal fun openTarStream(file: File): InputStream? {
 }
 
 /**
- * 读出前 512 字节、**原样塞回去**，再看偏移 257 处是不是 `ustar`。
+ * 读出前 512 字节、**原样塞回去**，再用统一的 tar 头部判定。
  *
  * 不用 `mark/reset`：压出来的流（gzip/xz/…）大多不支持 mark，或支持但缓冲区不够 512；
  * 用 [PushbackInputStream] 明确把字节推回去，与底层实现无关。
@@ -1069,24 +1088,24 @@ internal fun openTarStream(file: File): InputStream? {
  * 都要记住「返回 null 的情况下我已经持有半条流」。
  */
 private fun sniffTar(inner: InputStream): InputStream? {
-    val buf = ByteArray(512)
-    var got = 0
-    while (got < buf.size) {
-        val n = inner.read(buf, got, buf.size - got)
-        if (n < 0) break
-        got += n
+    try {
+        val buf = ByteArray(512)
+        var got = 0
+        while (got < buf.size) {
+            val n = inner.read(buf, got, buf.size - got)
+            if (n < 0) break
+            got += n
+        }
+        val isTar = got == buf.size && tarLooksValid(buf)
+        val out = PushbackInputStream(inner, 512)
+        if (got > 0) out.unread(buf, 0, got)
+        if (isTar) return out
+        runCatching { out.close() }
+        return null
+    } catch (e: Throwable) {
+        runCatching { inner.close() }
+        throw e
     }
-    val isTar = got >= 262 &&
-        buf[257] == 'u'.code.toByte() &&
-        buf[258] == 's'.code.toByte() &&
-        buf[259] == 't'.code.toByte() &&
-        buf[260] == 'a'.code.toByte() &&
-        buf[261] == 'r'.code.toByte()
-    val out = PushbackInputStream(inner, 512)
-    if (got > 0) out.unread(buf, 0, got)
-    if (isTar) return out
-    runCatching { out.close() }
-    return null
 }
 
 private fun detectOuter(file: File): OuterCompression = try {

@@ -291,10 +291,12 @@ class PluginContext(
         val file = File(baseDir, fileName)
 
         return try {
-            if (file.canonicalPath.startsWith(baseDir.canonicalPath)) {
-                file
+            val basePath = baseDir.canonicalPath.trimEnd(File.separatorChar)
+            val target = file.canonicalFile
+            if (target.path.startsWith(basePath + File.separator)) {
+                target
             } else {
-                Logger.w(TAG, Str.get(R.string.path_escape_file_canonicalpath, file.canonicalPath))
+                Logger.w(TAG, Str.get(R.string.path_escape_file_canonicalpath, target.path))
                 null
             }
         } catch (e: Exception) {
@@ -317,18 +319,50 @@ class PluginContext(
         }
     }
 
+    /** 先写完同目录临时文件，再替换；覆盖 rename 不可用时保留旧文件直到新件发布。 */
+    private fun writeFileAtomically(file: File, data: ByteArray) {
+        if (file.exists() && !file.isFile) throw java.io.IOException("target is not a file: ${file.path}")
+        val parent = file.parentFile ?: throw java.io.IOException("file has no parent: ${file.path}")
+        if (!parent.isDirectory && !parent.mkdirs()) {
+            throw java.io.IOException("cannot create parent directory: ${parent.path}")
+        }
+        val temp = File(parent, ".${file.name}.${java.util.UUID.randomUUID()}.tmp")
+        try {
+            temp.writeBytes(data)
+            if (temp.length() != data.size.toLong()) throw java.io.IOException("incomplete file write")
+            if (!temp.renameTo(file)) {
+                val backup = File(parent, ".${file.name}.rollback_${java.util.UUID.randomUUID()}")
+                val hadTarget = file.exists()
+                if (hadTarget && !file.renameTo(backup)) {
+                    throw java.io.IOException("cannot preserve existing file: ${file.path}")
+                }
+                if (!temp.renameTo(file)) {
+                    if (hadTarget && !backup.renameTo(file)) {
+                        throw java.io.IOException("cannot publish file; previous copy retained at ${backup.path}")
+                    }
+                    throw java.io.IOException("cannot publish file: ${file.path}")
+                }
+                if (hadTarget && !backup.delete()) {
+                    Logger.w(TAG, "file written; previous copy retained at ${backup.absolutePath}")
+                }
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+
     fun writeFile(fileName: String, content: String): Boolean {
         synchronized(fileLock) {
             val file = getSafeFile(fileName) ?: return false
             // C-40：原先用 content.length（字符数）当字节数预检，UTF-8 中文每字 3 字节 → 严重低估
-            val requiredBytes = content.toByteArray(Charsets.UTF_8).size.toLong()
+            val data = content.toByteArray(Charsets.UTF_8)
+            val requiredBytes = data.size.toLong()
             if (!hasEnoughSpace(requiredBytes)) {
                 Logger.e(TAG, Str.get(R.string.insufficient_disk_space))
                 return false
             }
             return try {
-                file.parentFile?.mkdirs()
-                file.writeText(content)
+                writeFileAtomically(file, data)
                 Logger.d(TAG, Str.get(R.string.writing_file_filename_content_length, fileName, requiredBytes))
                 true
             } catch (e: Exception) {
@@ -346,8 +380,7 @@ class PluginContext(
                 return false
             }
             return try {
-                file.parentFile?.mkdirs()
-                file.writeBytes(data)
+                writeFileAtomically(file, data)
                 Logger.d(TAG, Str.get(R.string.writing_file_filename_data_size_byte, fileName, data.size))
                 true
             } catch (e: Exception) {

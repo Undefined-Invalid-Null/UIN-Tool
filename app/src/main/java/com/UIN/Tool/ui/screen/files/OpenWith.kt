@@ -753,7 +753,17 @@ private fun stageForPlugin(plugin: PluginInfo, file: File): File? {
     if (!dir.exists() && !dir.mkdirs()) return null
     val safe = file.name.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").trim()
         .ifEmpty { "file" }.take(120)
-    val dest = File(dir, "${System.currentTimeMillis()}_$safe")
-    file.copyTo(dest, overwrite = true)
-    return dest
+    val dest = File(dir, "${System.currentTimeMillis()}_${System.nanoTime()}_$safe")
+    val staging = File(dir, ".${dest.name}.${java.util.UUID.randomUUID()}.part")
+    return try {
+        file.inputStream().use { input ->
+            staging.outputStream().use { output -> input.copyTo(output) }
+        }
+        if (dest.exists() || !staging.renameTo(dest)) null else dest
+    } catch (e: Exception) {
+        AppLog.w(TAG, "stage file for plugin failed: ${e.message}")
+        null
+    } finally {
+        if (staging.exists()) staging.delete()
+    }
 }

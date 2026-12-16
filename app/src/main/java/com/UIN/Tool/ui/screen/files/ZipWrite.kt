@@ -330,11 +330,17 @@ object ZipWrite {
         data class Item(val src: File, val entry: String, val isDir: Boolean)
 
         val items = ArrayList<Item>()
-        fun walk(src: File, entryBase: String) {
+        suspend fun walk(src: File, entryBase: String, depth: Int = 0) {
+            currentCoroutineContext().ensureActive()
+            if (depth > 256) throw IOException("source directory nesting exceeds 256: ${src.path}")
+            if (items.size >= FileOps.MAX_ENTRIES) {
+                throw FileOps.TooLargeException(FileOps.MAX_ENTRIES)
+            }
             if (src.isDirectory) {
                 items += Item(src, entryBase, isDir = true)
-                val kids = src.listFiles() ?: return
-                for (k in kids) walk(k, "$entryBase/${k.name}")
+                val kids = src.listFiles()
+                    ?: throw IOException("cannot list directory: ${src.path}")
+                for (k in kids) walk(k, "$entryBase/${k.name}", depth + 1)
             } else {
                 items += Item(src, entryBase, isDir = false)
             }
@@ -719,19 +725,31 @@ object ZipWrite {
     suspend fun copyEntryTo(archive: File, internalPath: String, out: File) =
         withContext(Dispatchers.IO) {
             val name = stripSlash(internalPath)
-            val tmp = File(out.parentFile, out.name + ".part")
-            open(archive).use { z ->
-                val header = z.getFileHeader(name)
-                    ?: throw IOException("entry not found: $name")
-                z.getInputStream(header).use { input ->
-                    tmp.outputStream().use { outp ->
-                        input.copyTo(outp, DEFAULT_BUFFER_SIZE)
+            val parent = out.parentFile ?: throw IOException("no output parent: $out")
+            if (!parent.exists() && !parent.mkdirs()) throw IOException("cannot create ${parent.path}")
+            val tmp = File(parent, ".${out.name}.${System.nanoTime()}.part")
+            try {
+                open(archive).use { z ->
+                    val header = z.getFileHeader(name)
+                        ?: throw IOException("entry not found: $name")
+                    z.getInputStream(header).use { input ->
+                        tmp.outputStream().use { outp ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                outp.write(buffer, 0, n)
+                            }
+                        }
                     }
                 }
+                currentCoroutineContext().ensureActive()
+                // 复用同目录替换与恢复逻辑，改名失败时保留原有副本。
+                commitStaged(tmp, out)
+            } finally {
+                if (tmp.exists()) tmp.delete()
             }
-            // 覆盖已存在的旧副本：renameTo 在同目录下对已有目标是可行的，先删更稳。
-            if (out.exists() && !out.delete()) throw IOException("cannot replace: $out")
-            if (!tmp.renameTo(out)) throw IOException("cannot rename: $tmp -> $out")
         }
 
     // ==================== 内部 ====================
@@ -783,9 +801,11 @@ object ZipWrite {
                 copyForEdit(archive, staging)
                 val result = block(staging)
                 if (commitIf()) {
+                    currentCoroutineContext().ensureActive()
                     // 反馈 e18：写回前留一份可回滚副本（设置里可关）。**必须在 commit 之前** —
                     // commit 之后原包已经换成新内容了，这会儿再拷就只是新包的复制品。
                     makeBackup(archive)
+                    currentCoroutineContext().ensureActive()
                     commitStaged(staging, archive)
                     // 内容已经换过了才报；暂存件没 commit 就报，是在说谎
                     onArchiveWritten?.invoke(archive)
@@ -834,11 +854,30 @@ object ZipWrite {
     private fun makeBackup(archive: File) {
         if (!FilePrefs.archiveBackup()) return
         val bak = File(archive.parentFile, "${archive.name}.bak")
+        val staging = File(archive.parentFile, ".${bak.name}.stage_${System.nanoTime()}")
         try {
-            archive.copyTo(bak, overwrite = true)
+            archive.copyTo(staging, overwrite = false)
+            if (!staging.renameTo(bak)) {
+                val oldBackup = File(archive.parentFile, ".${bak.name}.rollback_${System.nanoTime()}")
+                val hadBackup = bak.exists()
+                if (hadBackup && !bak.renameTo(oldBackup)) {
+                    throw IOException("cannot preserve previous archive backup")
+                }
+                if (!staging.renameTo(bak)) {
+                    if (hadBackup && !oldBackup.renameTo(bak)) {
+                        throw IOException("cannot publish archive backup; previous copy retained at ${oldBackup.absolutePath}")
+                    }
+                    throw IOException("cannot publish archive backup")
+                }
+                if (hadBackup && !oldBackup.delete()) {
+                    AppLog.w(TAG, "archive backup updated; previous copy retained at ${oldBackup.absolutePath}")
+                }
+            }
         } catch (t: Throwable) {
-            runCatching { bak.delete() }   // 拷到一半的残件比没有更误导
+            runCatching { staging.delete() }
             if (t is kotlinx.coroutines.CancellationException) throw t
+        } finally {
+            if (staging.exists()) staging.delete()
         }
     }
 
@@ -852,10 +891,7 @@ object ZipWrite {
         if (!staging.exists()) throw IOException("staging disappeared: $staging")
         if (staging.renameTo(archive)) return
 
-        val rollback = File(archive.parentFile, ".${archive.name}.rollback")
-        if (rollback.exists() && !rollback.delete()) {
-            throw IOException(Str.get(R.string.files_archive_commit_failed, rollback.name))
-        }
+        val rollback = File(archive.parentFile, ".${archive.name}.rollback_${System.nanoTime()}")
         if (!archive.renameTo(rollback)) {
             // 原包还在自己那儿 —— 现状没变，只报失败、别动暂存件以外的东西
             throw IOException(Str.get(R.string.files_archive_commit_failed, archive.name))
@@ -869,7 +905,9 @@ object ZipWrite {
             // 它是这次唯一的完整副本，路径必须报给用户让他自己救
             throw IOException(Str.get(R.string.files_archive_commit_failed, rollback.path))
         }
-        rollback.delete()
+        if (!rollback.delete()) {
+            AppLog.w(TAG, "archive updated; previous file retained at ${rollback.absolutePath}")
+        }
     }
 
     /**

@@ -1,7 +1,7 @@
 # UIN Tool
 
-![Version](https://img.shields.io/badge/version-8.2.0-blue)
-![Build](https://img.shields.io/badge/build-31-green)
+![Version](https://img.shields.io/badge/version-8.3.0-blue)
+![Build](https://img.shields.io/badge/build-32-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-orange)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-purple)
@@ -19,7 +19,7 @@ UIN Tool 是一个基于 Kotlin + Jetpack Compose 重构的 Android 插件化框
 - **易用**：可视化开发向导，无需复杂配置即可创建插件
 - **灵活**：支持网格/列表视图切换，支持分类管理
 - **现代化**：基于 Jetpack Compose 构建，统一 UI 框架承载整套组件
-- **可换肤**：默认（Material 3）/ 新拟态 / Miuix（实验）三套皮肤并列，选中即整套切换
+- **可换肤**：默认（Material 3）/ 新拟态 / Miuix（实验）/ 液态玻璃四套皮肤并列，选中即整套切换
 - **强大**：内置 PRoot Linux 环境，支持 Python/Node.js/PHP 后端
 - **图形桌面**：内置 Xvfb + x11vnc + 纯 Kotlin VNC 查看器，在手机上直接操作 Linux 图形程序
 - **持久化**：插件数据独立存储，更新时自动保留用户数据
@@ -97,34 +97,37 @@ Android 11 起系统会按字面量拦截 `Android/data` 与 `Android/obb` 的�
 
 ---
 
-## UI 皮肤框架（v8.2.0）
+## UI 皮肤框架（v8.3.0）
 
-8.2.0 把页面视觉收进统一组件层，并让三套皮肤正式并列。入口：「管理」→「UI 个性化」→「风格」。
+8.2.0 把页面视觉收进统一组件层，让默认 / 新拟态 / Miuix 三套皮肤正式并列；8.3.0 新增第四套「液态玻璃」。入口：「管理」→「UI 个性化」→「风格」。
 
 | 皮肤 | 形态 | 说明 |
 |------|------|------|
 | **默认** | Material 3 | 现有组件与圆角体系，适合日常使用 |
 | **新拟态** | 柔和凹凸光影 | 与默认风格同步接入统一组件，投影与描边更干净 |
 | **Miuix（实验）** | HyperOS 形态 | 居中折叠大标题、胶囊按钮、squircle 卡片与弹窗、较大字号、按压缩放反馈、弹性回弹、快速滚动条 |
+| **液态玻璃** | Liquid Glass | 胶囊按钮、大圆角卡片与输入框、背景采样与高光边；Android 12 起支持模糊、13 起支持折射，Android 11 及以下使用半透明主题色 |
 
-- 三套皮肤**互斥**，选中哪张就整套切到哪套；每套各自保存颜色、形状、字体等配置，切换不互相覆盖
-- **Miuix 是形态皮肤，不是新调色板**：切换时保留当前主题色、深浅色、玻璃 / 涟漪 / 字体与渐变，只替换圆角、尺寸与字号，不会出现卡片突然变纯白
+- 四套皮肤**互斥**，选中哪张就整套切到哪套；每套各自保存颜色、形状、字体等配置，切换不互相覆盖
+- **Miuix 与液态玻璃都是形态皮肤，不是新调色板**：首次进入继承当前配色、玻璃 / 涟漪与字体设置，之后恢复该风格自己的配置；深浅模式与渐变等全局设置不随风格改变
 - 统一下拉刷新覆盖插件管理、仓库、日志、权限、备份、文件列表、APK 提取与 GitHub 镜像；Miuix 使用 HyperOS 指示器
 - 对话框 / 底部弹层 / Toast / 输入框 / 下拉菜单全部走统一组件：Miuix 下输入框始终有可见描边，下拉菜单不再出现白色内层
-- 系统导航栏跟随页面背景；底部导航为不透明 `surfaceVariant` 胶囊，任何风格下都不是纯白
+- 系统导航栏默认跟随页面背景（可自定义）；底部导航使用主题 `surfaceVariant` 胶囊，液态玻璃且开启玻璃效果时采样身后的页面内容，其余情况保持原有底色与新拟态效果
+
+8.3.0 同时加固插件请求/权限与安装并发、文件/归档及备份失败回滚、编辑器保存和编码、更新下载与 PRoot 生命周期。简要说明见 [发布说明](release-notes/8.3.0.md)。
 - 旧版 `enableMiuix` / `enableNeumorphism` 开关仍兼容，打开等同选择对应风格
 
 ---
 
 ## 版本信息
 
-### 当前版本：v8.2.0 (Build 31)
+### 当前版本：v8.3.0 (Build 32)
 
 | 项目 | 信息 |
 |------|------|
-| 版本号 | 8.2.0 |
-| 版本代码 | 31 |
-| 更新日期 | 2026年12月12日 |
+| 版本号 | 8.3.0 |
+| 版本代码 | 32 |
+| 更新日期 | 2026年12月13日 |
 | 最低 Android 版本 | 7.0 (API 24) |
 | 目标 Android 版本 | 9 (API 28) |
 | 编译 SDK 版本 | 37 |
@@ -144,6 +147,7 @@ Android 11 起系统会按字面量拦截 `Android/data` 与 `Android/obb` 的�
 | Jetpack Compose | BOM 2026.12.00 | 声明式 UI 框架（foundation / ui / animation 1.13.1） |
 | Compose Material 3 | 1.5.0 | Material 3 组件 |
 | miuix | 0.9.5-rc04 | 实验性第三套皮肤（`top.yukonga.miuix.kmp:miuix-ui`） |
+| Backdrop | 2.0.2 | 液态玻璃背景模糊与折射（`io.github.kyant0:backdrop`，Apache-2.0） |
 | Android SDK | API 37 | Android 框架 |
 | AGP | 9.1.1 | Android Gradle Plugin |
 | Gradle | 9.3.1 | 构建系统 |
@@ -236,8 +240,8 @@ A: 默认签名密钥只保存在本机。换设备或清除应用数据前，�
 Q: 更新插件会丢失数据吗？
 A: 不会。更新插件时会自动保留 data/ 目录，用户数据不会丢失。
 
-Q: 三套皮肤怎么切换？
-A: 「管理」→「UI 个性化」→「风格」选择默认 / 新拟态 / Miuix。三者互斥，选中即整套切换；Miuix 只替换形态与字号，颜色、玻璃、字体和渐变仍沿用当前主题，不会另换一套调色板。
+Q: 四套皮肤怎么切换？
+A: 「管理」→「UI 个性化」→「风格」选择默认 / 新拟态 / Miuix / 液态玻璃。四者互斥，选中即整套切换；Miuix 与液态玻璃首次继承当前配色和效果，之后恢复各自配置，不会强制换成另一套调色板。
 
 ---
 

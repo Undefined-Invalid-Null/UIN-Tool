@@ -51,6 +51,7 @@ import com.UIN.Tool.ui.components.unified.*
 import com.UIN.Tool.ui.screen.manage.CategoryChangeDialog
 import com.UIN.Tool.ui.screen.manage.PluginDetailDialog
 import com.UIN.Tool.ui.theme.AppColors
+import com.UIN.Tool.ui.theme.isLiquidGlassStyle
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.gradientBackgroundBrush
 import com.UIN.Tool.utils.AppToast
@@ -165,7 +166,8 @@ fun ToolsScreen() {
                     val widthPx = with(LocalDensity.current) { 280.dp.toPx() }
                     val heightPx = with(LocalDensity.current) { 600.dp.toPx() }
                     val gradientBrush = gradientBackgroundBrush(widthPx, heightPx)
-                    if (gradientBrush != null) {
+                    // 液态玻璃抽屉自己会绘制背景，内层再铺渐变会把玻璃盖死。
+                    if (gradientBrush != null && !isLiquidGlassStyle()) {
                         Box(modifier = Modifier.fillMaxSize().background(gradientBrush))
                     }
                     Box(modifier = Modifier.fillMaxHeight().navigationBarsPadding()) {
@@ -222,7 +224,7 @@ fun ToolsScreen() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(140.dp)
-                                .background(MaterialTheme.colorScheme.background)
+                                .then(if (isLiquidGlassStyle()) Modifier else Modifier.background(MaterialTheme.colorScheme.background))
                                 .padding(top = 48.dp, start = 20.dp, end = 20.dp, bottom = 20.dp)
                                 .align(Alignment.TopCenter)
                         ) {

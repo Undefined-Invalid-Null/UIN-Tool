@@ -343,7 +343,7 @@ object PluginSigningKeys {
         password: String,
         alias: String
     ): KeySummary {
-        val temp = File(context.cacheDir, "import_signing_${System.currentTimeMillis()}.jks")
+        val temp = File(context.cacheDir, "import_signing_${java.util.UUID.randomUUID()}.jks")
         try {
             openInput(context, uri)?.use { input ->
                 temp.outputStream().use { output -> input.copyTo(output) }
@@ -400,7 +400,7 @@ object PluginSigningKeys {
         if (password.size < 6) throw IllegalArgumentException("export password too short")
         val identity = loadDefault(context)
             ?: throw IllegalStateException("default signing key is unavailable")
-        val temp = File(context.cacheDir, "export_signing_${System.currentTimeMillis()}.jks")
+        val temp = File(context.cacheDir, "export_signing_${java.util.UUID.randomUUID()}.jks")
         try {
             JksKeyStore.write(
                 temp,

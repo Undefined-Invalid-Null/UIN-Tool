@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.lang.ref.WeakReference
 import com.UIN.Tool.utils.AppToast
@@ -446,10 +447,20 @@ class PluginManager private constructor(
         // 暂存目录：filesDir/tpk_staging/<pluginId>_<timestamp>/
         // 失败时整体回滚：镜像、共享目录、登记表都不留残留。
         val stagingRoot = File(context.filesDir, "tpk_staging")
-        val stagingDir = File(stagingRoot, "install_${System.currentTimeMillis()}")
+        val stagingDir = File(stagingRoot, "install_${java.util.UUID.randomUUID()}")
         stagingDir.mkdirs()
 
         var pluginId: String? = null
+        var sharedDir: File? = null
+        var sharedBackup: File? = null
+        var bundleUpdate: PluginPaths.BundleUpdate? = null
+        var sharedCandidate: File? = null
+        var sharedPublished = false
+        val originalRegisteredIds = preferenceManager.getRegisteredPluginIds()
+        var originalPluginSignature: String? = null
+        var originalIntegritySignature: String? = null
+        var originalAcceptedIntegrity: String? = null
+        var metadataSnapshotTaken = false
         return try {
             // 1. 解压到私有暂存区
             if (!fileManager.unzipFile(file, stagingDir)) {
@@ -482,6 +493,10 @@ class PluginManager private constructor(
                 return null
             }
             pluginId = info.pluginId
+            originalPluginSignature = preferenceManager.getPluginSignature(info.pluginId)
+            originalIntegritySignature = preferenceManager.getPluginSignature("integrity:${info.pluginId}")
+            originalAcceptedIntegrity = preferenceManager.getPluginIntegrityAccepted(info.pluginId)
+            metadataSnapshotTaken = true
 
             // C-25：minHostVersion 是「宿主应用版本号」
             if (info.minHostVersion > com.UIN.Tool.BuildConfig.VERSION_CODE) {
@@ -502,46 +517,64 @@ class PluginManager private constructor(
                 }
             }
 
-            // 3. 备份旧插件的 data/（如果存在）
-            val sharedDir = File(Constants.PLUGIN_DIR, pluginId)
-            var dataBackup: File? = null
-            if (sharedDir.exists()) {
-                val userDataDir = File(sharedDir, "data")
-                if (userDataDir.exists()) {
-                    dataBackup = File(Constants.TEMP_DIR, "data_backup_${pluginId}_${System.currentTimeMillis()}")
-                    dataBackup.mkdirs()
-                    fileManager.copyDirectory(userDataDir, dataBackup)
-                    Logger.d(TAG, Str.get(R.string.user_data_backed_up_userdatadir_abso, userDataDir.absolutePath))
+            // 3. 先在共享目录同一文件系统准备完整候选目录，复制失败时不触碰已安装版本。
+            val liveSharedDir = File(Constants.PLUGIN_DIR, pluginId)
+            sharedDir = liveSharedDir
+            val sharedParent = liveSharedDir.parentFile
+                ?: throw IOException("plugin shared directory has no parent")
+            if (!sharedParent.exists() && !sharedParent.mkdirs()) {
+                throw IOException("cannot create plugin directory: ${sharedParent.path}")
+            }
+            val candidate = File(sharedParent, ".${pluginId}.install_${System.nanoTime()}")
+            sharedCandidate = candidate
+            if (!candidate.mkdirs()) throw IOException("cannot create install candidate: $candidate")
+            if (!fileManager.copyDirectory(stagingDir, candidate)) {
+                throw IOException("failed to prepare plugin shared directory: $pluginId")
+            }
+
+            // 保留运行期数据、源码和未消费的分享文件；插件包中的其他内容按新版本替换。
+            listOf("data", "src", ".incoming").forEach { preservedName ->
+                val oldContent = File(liveSharedDir, preservedName)
+                if (oldContent.exists()) {
+                    val newContent = File(candidate, preservedName)
+                    val copied = if (oldContent.isDirectory) {
+                        if (!newContent.exists() && !newContent.mkdirs()) false
+                        else fileManager.copyDirectory(oldContent, newContent)
+                    } else {
+                        oldContent.copyTo(newContent, overwrite = true)
+                        true
+                    }
+                    if (!copied) throw IOException("failed to preserve plugin content: ${oldContent.path}")
+                    if (preservedName == "data") {
+                        Logger.d(TAG, Str.get(R.string.user_data_backed_up_userdatadir_abso, oldContent.absolutePath))
+                    }
                 }
-                // 先不删共享目录，等镜像建好再原子替换
             }
 
-            // 4. 从暂存区直接建私有镜像（不经过共享目录）
-            if (!PluginPaths.mirrorFromShared(pluginId, stagingDir)) {
-                Logger.e(TAG, "failed to create private plugin bundle from staging: $pluginId")
-                return null
+            // 4. 旧共享目录先改名留存，再用完整候选目录替换；提交失败可直接改名恢复。
+            if (liveSharedDir.exists()) {
+                val backup = File(sharedParent, ".${pluginId}.rollback_${System.nanoTime()}")
+                if (!liveSharedDir.renameTo(backup)) {
+                    throw IOException("cannot preserve existing plugin directory: $liveSharedDir")
+                }
+                sharedBackup = backup
             }
+            if (!candidate.renameTo(liveSharedDir)) {
+                sharedBackup?.let { backup ->
+                    if (!backup.renameTo(liveSharedDir)) {
+                        Logger.e(TAG, "plugin shared publish and rollback failed; old directory retained at ${backup.path}")
+                    } else {
+                        sharedBackup = null
+                    }
+                }
+                throw IOException("cannot publish plugin directory: $liveSharedDir")
+            }
+            sharedPublished = true
+            // 5. 构建新镜像但暂留旧镜像，登记与指纹都成功后再提交。
+            bundleUpdate = PluginPaths.publishBundle(pluginId, liveSharedDir)
+                ?: throw IOException("failed to publish private plugin bundle: $pluginId")
 
-            // 5. 发布到共享工作区（保留 data/）
-            if (!sharedDir.exists()) {
-                sharedDir.mkdirs()
-            }
-            if (!fileManager.copyDirectory(stagingDir, sharedDir)) {
-                // 发布失败：回滚镜像
-                PluginPaths.deleteBundle(pluginId)
-                Logger.e(TAG, "failed to publish plugin to shared dir: $pluginId")
-                return null
-            }
-
-            // 6. 恢复 data/
-            if (dataBackup != null && dataBackup.exists()) {
-                val userDataDir = File(sharedDir, "data")
-                fileManager.copyDirectory(dataBackup, userDataDir)
-                fileManager.deleteRecursively(dataBackup)
-                Logger.success(TAG, Str.get(R.string.user_data_restored))
-            }
-
-            // 7. 登记与指纹（全部成功才写）
+            // 6. 登记与指纹（文件发布成功后才写）
             preferenceManager.registerPluginId(pluginId)
 
             migratePluginDataVersion(info)
@@ -549,19 +582,76 @@ class PluginManager private constructor(
             SecurityUtils.savePluginSignature(pluginId, info.version, file, preferenceManager)
             PluginIntegrity.save(pluginId, preferenceManager)
 
+            bundleUpdate?.commit()
+            bundleUpdate = null
+            // A DexClassLoader keeps the old dex path and optimized code alive after replacement.
+            // Drop the cached loader so any subsequently opened instance loads the published bundle.
+            classLoaders.remove(pluginId)
+
+            sharedBackup?.let { backup ->
+                if (!fileManager.deleteRecursively(backup)) {
+                    Logger.w(TAG, "installed plugin, but could not remove rollback directory: ${backup.path}")
+                }
+                sharedBackup = null
+            }
             Logger.success(TAG, Str.get(R.string.installed_info_name_info_pluginid, info.name, pluginId))
             info
 
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.install_failed_e_message, e.message), e)
-            // 异常回滚：插件 ID 已解析出时才能回滚镜像/共享目录
-            pluginId?.let { pid ->
-                PluginPaths.deleteBundle(pid)
-                val sd = File(Constants.PLUGIN_DIR, pid)
-                if (sd.exists()) fileManager.deleteRecursively(sd)
+            // 异常时恢复旧镜像和旧共享目录；失败副本保留并记录路径，绝不先删唯一旧副本。
+            val pid = pluginId
+            if (pid != null && metadataSnapshotTaken) {
+                try {
+                    val currentIds = preferenceManager.getRegisteredPluginIds()
+                    preferenceManager.setRegisteredPluginIds(
+                        if (pid in originalRegisteredIds) currentIds + pid else currentIds - pid
+                    )
+                    val signature = originalPluginSignature
+                    if (signature == null) preferenceManager.removePluginSignature(pid)
+                    else preferenceManager.savePluginSignature(pid, signature)
+                    val integrityKey = "integrity:$pid"
+                    val integritySignature = originalIntegritySignature
+                    if (integritySignature == null) preferenceManager.removePluginSignature(integrityKey)
+                    else preferenceManager.savePluginSignature(integrityKey, integritySignature)
+                    preferenceManager.setPluginIntegrityAccepted(pid, originalAcceptedIntegrity)
+                    PluginIntegrity.invalidate(pid)
+                } catch (rollbackError: Exception) {
+                    Logger.e(TAG, "failed to restore plugin metadata for $pid", rollbackError)
+                }
+            }
+            val oldShared = sharedBackup
+            bundleUpdate?.let {
+                if (!it.rollback()) Logger.e(TAG, "private plugin bundle rollback failed for $pid")
+                bundleUpdate = null
+            }
+            if (pid != null && oldShared != null && oldShared.exists()) {
+                val live = sharedDir
+                if (live != null && live.exists() && !fileManager.deleteRecursively(live)) {
+                    Logger.e(TAG, "cannot remove failed plugin directory; previous version retained at ${oldShared.path}")
+                } else if (live == null || !oldShared.renameTo(live)) {
+                    Logger.e(TAG, "cannot restore previous plugin directory; retained at ${oldShared.path}")
+                } else {
+                    sharedBackup = null
+                }
+            } else if (pid != null && sharedBackup == null && sharedPublished) {
+                // 首次安装失败：没有旧目录可回滚，清掉已发布的新共享目录。
+                sharedDir?.let { live ->
+                    if (live.exists() && !fileManager.deleteRecursively(live)) {
+                        Logger.e(TAG, "failed first install directory retained at ${live.absolutePath}")
+                    }
+                }
             }
             null
         } finally {
+            sharedCandidate?.let { candidate ->
+                if (candidate.exists()) fileManager.deleteRecursively(candidate)
+            }
+            sharedBackup?.let { backup ->
+                if (backup.exists()) {
+                    Logger.w(TAG, "plugin rollback copy retained for recovery: ${backup.absolutePath}")
+                }
+            }
             fileManager.deleteRecursively(stagingDir)
             // 清理空的 staging 根目录
             if (stagingRoot.exists() && stagingRoot.listFiles()?.isEmpty() == true) {
@@ -895,10 +985,21 @@ class PluginManager private constructor(
     private fun stageTpkForVerification(source: File): File? {
         return try {
             val dir = File(context.cacheDir, "tpk_verify")
-            if (!dir.exists()) dir.mkdirs()
+            if (!dir.isDirectory && !dir.mkdirs()) throw java.io.IOException("cannot create TPK verification directory")
             val target = File(dir, "verify_${System.currentTimeMillis()}_${System.nanoTime()}.tpk")
-            source.inputStream().use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
+            val staging = File(dir, ".${target.name}.${java.util.UUID.randomUUID()}.part")
+            try {
+                source.inputStream().use { input ->
+                    staging.outputStream().use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                if (staging.length() != source.length() || !staging.renameTo(target)) {
+                    throw java.io.IOException("cannot publish staged TPK")
+                }
+            } finally {
+                if (staging.exists()) staging.delete()
             }
             Logger.d(TAG, "tpk staged for verification: ${target.absolutePath} (${target.length()} bytes)")
             target
@@ -1228,7 +1329,7 @@ class PluginManager private constructor(
      * 恢复备份是用户主动动作，备份里的目录视为已安装；镜像重建失败的插件
      * 不进入登记表，避免列表里出现一个加载不了的空壳。
      */
-    fun syncPluginBundlesAfterRestore() {
+    fun syncPluginBundlesAfterRestore(): Boolean {
         val root = File(Constants.PLUGIN_DIR)
         val children = try {
             root.listFiles()
@@ -1240,7 +1341,7 @@ class PluginManager private constructor(
             // 读不到目录就保持原登记表不动，避免一次失败的扫描把已装插件清空。
             Logger.w(TAG, "restored plugin dir not readable, skip bundle sync")
             refreshPlugins()
-            return
+            return false
         }
         val fromBackup = children.asSequence()
             .filter { it.isDirectory && !it.name.startsWith(".") }
@@ -1248,22 +1349,35 @@ class PluginManager private constructor(
             .filter { File(it, Constants.PLUGIN_CONFIG_FILE).isFile }
             .map { it.name }
             .toSet()
-        val candidates = preferenceManager.getRegisteredPluginIds() + fromBackup
-        val ready = mutableSetOf<String>()
-        candidates.forEach { pluginId ->
-            PluginPaths.deleteBundle(pluginId)
-            if (PluginPaths.mirrorFromShared(pluginId)) {
-                // H-4：恢复备份后不自动把共享目录当前内容写成可信基线；
-                // 清掉记录，下次加载按 UNKNOWN 让用户确认一次。
-                PluginIntegrity.invalidate(pluginId)
-                ready.add(pluginId)
+        val previouslyRegistered = preferenceManager.getRegisteredPluginIds()
+        val updates = mutableListOf<PluginPaths.BundleUpdate>()
+        try {
+            fromBackup.forEach { pluginId ->
+                val update = PluginPaths.publishBundle(pluginId, PluginPaths.sharedDir(pluginId))
+                    ?: throw IOException("failed to rebuild restored plugin bundle: $pluginId")
+                updates += update
             }
+            preferenceManager.setRegisteredPluginIds(fromBackup)
+            preferenceManager.markPluginRegistryInitialized()
+            // H-4：恢复后要求用户确认当前内容，不把恢复包自动写成可信基线。
+            fromBackup.forEach { PluginIntegrity.invalidate(it) }
+            refreshPlugins()
+            notifyWidgetsRefresh()
+            Logger.i(TAG, "restored plugin bundles: ${fromBackup.size}")
+            updates.forEach { it.commit() }
+            (previouslyRegistered - fromBackup).forEach(PluginPaths::deleteBundle)
+            return true
+        } catch (e: Exception) {
+            updates.asReversed().forEach { update ->
+                if (!update.rollback()) Logger.e(TAG, "failed to roll back a restored plugin bundle")
+            }
+            runCatching { preferenceManager.setRegisteredPluginIds(previouslyRegistered) }
+                .onFailure { Logger.e(TAG, "failed to restore previous plugin registry", it) }
+            (fromBackup + previouslyRegistered).forEach { PluginIntegrity.invalidate(it) }
+            Logger.e(TAG, "failed to synchronize restored plugin bundles", e)
+            refreshPlugins()
+            return false
         }
-        preferenceManager.setRegisteredPluginIds(ready)
-        preferenceManager.markPluginRegistryInitialized()
-        refreshPlugins()
-        notifyWidgetsRefresh()
-        Logger.i(TAG, "restored plugin bundles: ${ready.size}")
     }
 
     // ==================== 获取插件数据存储 ====================
@@ -1323,17 +1437,65 @@ class PluginManager private constructor(
         val pluginDir = PluginPaths.sharedDir(pluginId)
         val jsonFile = File(pluginDir, Constants.PLUGIN_CONFIG_FILE)
         val bundleJson = PluginPaths.manifestFile(pluginId)
+        val originalIntegritySignature = preferenceManager.getPluginSignature("integrity:$pluginId")
+        val replacements = mutableListOf<Pair<File, File?>>()
+
+        fun publishManifest(target: File) {
+            val parent = target.parentFile ?: throw java.io.IOException("manifest has no parent")
+            if (!parent.isDirectory && !parent.mkdirs()) throw java.io.IOException("cannot create manifest directory")
+            if (target.exists() && !target.isFile) throw java.io.IOException("manifest target is not a file")
+            val temp = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.tmp")
+            val backup = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.old")
+            try {
+                temp.writeText(updated.toJson())
+                val hadTarget = target.exists()
+                if (hadTarget && !target.renameTo(backup)) throw java.io.IOException("cannot preserve manifest")
+                if (!temp.renameTo(target)) {
+                    if (hadTarget && !backup.renameTo(target)) {
+                        throw java.io.IOException("cannot publish manifest; previous copy retained at ${backup.path}")
+                    }
+                    throw java.io.IOException("cannot publish manifest: ${target.path}")
+                }
+                replacements += target to backup.takeIf { hadTarget }
+            } finally {
+                if (temp.exists()) temp.delete()
+            }
+        }
+
+        fun rollbackManifest(target: File, backup: File?) {
+            if (backup == null) {
+                target.delete()
+                return
+            }
+            val failed = File(target.parentFile, ".${target.name}.${java.util.UUID.randomUUID()}.failed")
+            if (target.exists() && !target.renameTo(failed)) throw java.io.IOException("cannot move failed manifest")
+            if (!backup.renameTo(target)) {
+                if (failed.exists()) failed.renameTo(target)
+                throw java.io.IOException("cannot restore manifest: ${backup.path}")
+            }
+            failed.delete()
+        }
         return try {
             // 私有镜像是权威副本；共享副本同步一份，后端/README 读到的仍是同一份声明。
-            bundleJson.writeText(updated.toJson())
+            publishManifest(bundleJson)
             if (pluginDir.exists()) {
-                jsonFile.writeText(updated.toJson())
+                publishManifest(jsonFile)
             }
             // 分类属于宿主管理的元数据，写完要更新指纹，否则下次启动会被判成清单被改。
             PluginIntegrity.save(pluginId, preferenceManager)
+            replacements.forEach { (_, backup) -> backup?.delete() }
             refreshPlugins()
             true
         } catch (e: Exception) {
+            replacements.asReversed().forEach { (target, backup) ->
+                runCatching { rollbackManifest(target, backup) }
+                    .onFailure { Logger.e(TAG, "failed to roll back category manifest ${target.path}", it) }
+            }
+            runCatching {
+                if (originalIntegritySignature == null) preferenceManager.removePluginSignature("integrity:$pluginId")
+                else preferenceManager.savePluginSignature("integrity:$pluginId", originalIntegritySignature)
+            }.onFailure { Logger.e(TAG, "failed to restore plugin integrity signature", it) }
+            PluginIntegrity.invalidate(pluginId)
             Logger.e(TAG, Str.get(R.string.failed_to_update_category), e)
             false
         }

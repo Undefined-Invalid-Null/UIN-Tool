@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * 6.2.0 批次66追加：**语法 / 主题文件管理**的存储层（用户要求「可以新增或者删除」）。
@@ -28,8 +29,49 @@ import java.io.File
  */
 object EditorAssetsStore {
 
+    private val importLock = Any()
     private const val ROOT = "textmate"
     private const val THEMES_DIR = "$ROOT/themes"
+
+    private fun publishFile(target: File, bytes: ByteArray): File? {
+        val parent = target.parentFile ?: throw IOException("asset has no parent")
+        if (!parent.isDirectory && !parent.mkdirs()) throw IOException("cannot create asset directory")
+        if (target.exists() && !target.isFile) throw IOException("asset target is not a file: ${target.path}")
+        val temp = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.tmp")
+        val backup = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.old")
+        var hadTarget = false
+        try {
+            temp.writeBytes(bytes)
+            hadTarget = target.exists()
+            if (hadTarget && !target.renameTo(backup)) throw IOException("cannot preserve existing asset")
+            if (!temp.renameTo(target)) {
+                if (hadTarget && !backup.renameTo(target)) {
+                    throw IOException("cannot publish asset; previous file retained at ${backup.path}")
+                }
+                throw IOException("cannot publish asset: ${target.path}")
+            }
+            return backup.takeIf { hadTarget }
+        } catch (e: Exception) {
+            if (hadTarget && backup.exists() && !target.exists()) backup.renameTo(target)
+            throw e
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+
+    private fun rollbackPublishedFile(target: File, backup: File?) {
+        if (backup == null) {
+            target.delete()
+            return
+        }
+        val failed = File(target.parentFile, ".${target.name}.${java.util.UUID.randomUUID()}.failed")
+        if (target.exists() && !target.renameTo(failed)) throw IOException("cannot move invalid asset aside")
+        if (!backup.renameTo(target)) {
+            if (failed.exists()) failed.renameTo(target)
+            throw IOException("cannot restore previous asset: ${backup.path}")
+        }
+        failed.delete()
+    }
 
     /** 导入失败原因；UI 层据此翻译成用户可读文案。 */
     enum class ImportError {
@@ -150,10 +192,12 @@ object EditorAssetsStore {
                 }
                 val text = bytes.decodeToString()
                 val scope = parseScopeName(text)
-                if (scope != null) {
-                    importGrammar(context, label, bytes, scope, imported, deferred, failed)
-                } else {
-                    importTheme(context, label, text, imported, deferred, failed)
+                synchronized(importLock) {
+                    if (scope != null) {
+                        importGrammar(context, label, bytes, scope, imported, deferred, failed)
+                    } else {
+                        importTheme(context, label, text, imported, deferred, failed)
+                    }
                 }
             }
             ImportOutcome(imported, deferred, failed)
@@ -163,23 +207,27 @@ object EditorAssetsStore {
     fun deleteTheme(entry: ThemeEntry): Boolean {
         val file = entry.file ?: return false
         if (entry.builtIn) return false
-        val ok = runCatching { file.delete() }.getOrDefault(false)
-        if (ok) TextMateThemes.invalidateCache()
-        return ok
+        return synchronized(importLock) {
+            val ok = runCatching { file.delete() }.getOrDefault(false)
+            if (ok) TextMateThemes.invalidateCache()
+            ok
+        }
     }
 
     fun deleteGrammar(entry: GrammarEntry): Boolean {
         val file = entry.file ?: return false
         if (entry.builtIn) return false
-        val ok = runCatching { file.delete() }.getOrDefault(false)
-        if (ok) {
-            // 注册表没有热移除接口：摘掉登记（选择器不再出现），内存里的实例等重启释放
-            val path = file.absolutePath
-            val scope = UinApplication.grammarAssetPaths.entries
-                .firstOrNull { it.value == path }?.key
-            if (scope != null) UinApplication.forgetUserGrammar(scope)
+        return synchronized(importLock) {
+            val ok = runCatching { file.delete() }.getOrDefault(false)
+            if (ok) {
+                // 注册表没有热移除接口：摘掉登记（选择器不再出现），内存里的实例等重启释放
+                val path = file.absolutePath
+                val scope = UinApplication.grammarAssetPaths.entries
+                    .firstOrNull { it.value == path }?.key
+                if (scope != null) UinApplication.forgetUserGrammar(scope)
+            }
+            ok
         }
-        return ok
     }
 
     // ==================== 导入分支 ====================
@@ -211,7 +259,11 @@ object EditorAssetsStore {
             failed.add(label to ImportError.THEME_DUP)
             return
         }
-        val dir = userThemesDir(context).apply { mkdirs() }
+        val dir = userThemesDir(context)
+        if (!dir.isDirectory && !dir.mkdirs()) {
+            failed.add(label to ImportError.READ_FAILED)
+            return
+        }
         var stem = sanitizeStem(File(label).nameWithoutExtension).ifEmpty { "theme" }
         val own = File(dir, "$stem.json")
         // 撞已加载主题名（内置等）且不是覆盖自己的文件 → 自动加序号，避免重名
@@ -221,19 +273,25 @@ object EditorAssetsStore {
             stem = "$stem-$i"
         }
         val target = File(dir, "$stem.json")
-        runCatching { target.writeText(text, Charsets.UTF_8) }.onFailure {
+        val old = runCatching { publishFile(target, text.toByteArray(Charsets.UTF_8)) }.getOrElse {
             failed.add(label to ImportError.READ_FAILED)
             return
         }
         TextMateThemes.invalidateCache()
         val wasLoaded = stem in UinApplication.themeStems()
-        val ok = UinApplication.getInstance().registerUserTheme(stem, target)
+        val ok = runCatching { UinApplication.getInstance().registerUserTheme(stem, target) }.getOrDefault(false)
         when {
-            ok -> imported.add(stem)
-            wasLoaded -> deferred.add(stem) // 覆盖自己此前导入过的同名主题 → 重启生效
+            ok -> {
+                imported.add(stem)
+                old?.delete()
+            }
+            wasLoaded -> {
+                deferred.add(stem) // 覆盖自己此前导入过的同名主题 → 重启生效
+                old?.delete()
+            }
             else -> {
                 // 注册失败（内容不被 sora 接受等）→ 清掉刚写入的文件，不留垃圾
-                runCatching { target.delete() }
+                runCatching { rollbackPublishedFile(target, old) }
                 TextMateThemes.invalidateCache()
                 failed.add(label to ImportError.INVALID)
             }
@@ -251,7 +309,11 @@ object EditorAssetsStore {
     ) {
         val fileName = sanitizeStem(File(label).name).ifEmpty { "grammar.tmLanguage.json" }
         val stem = sanitizeStem(File(label).nameWithoutExtension).ifEmpty { "grammar" }
-        val root = userRoot(context).apply { mkdirs() }
+        val root = userRoot(context)
+        if (!root.isDirectory && !root.mkdirs()) {
+            failed.add(label to ImportError.READ_FAILED)
+            return
+        }
 
         // 1) 该 scope 已注册：只有「覆盖自己导入过的同一文件」才允许，否则会覆盖
         //    注册表里的 scope→definition 映射（sora 无热替换 → 只能等重启）。
@@ -259,10 +321,12 @@ object EditorAssetsStore {
         if (existingPath != null) {
             val underUser = existingPath.startsWith(root.absolutePath + File.separator)
             if (underUser && File(existingPath).name == fileName) {
-                runCatching { File(existingPath).writeBytes(bytes) }.onFailure {
+                val existing = File(existingPath)
+                val backup = runCatching { publishFile(existing, bytes) }.getOrElse {
                     failed.add(label to ImportError.READ_FAILED)
                     return
                 }
+                backup?.delete()
                 deferred.add(File(existingPath).nameWithoutExtension)
                 return
             }
@@ -277,18 +341,23 @@ object EditorAssetsStore {
             while (File(root, "$stem-$i").exists()) i++
             dirName = "$stem-$i"
         }
-        val syntaxes = File(File(root, dirName), "syntaxes").apply { mkdirs() }
-        val target = File(syntaxes, fileName)
-        runCatching { target.writeBytes(bytes) }.onFailure {
+        val syntaxes = File(File(root, dirName), "syntaxes")
+        if (!syntaxes.isDirectory && !syntaxes.mkdirs()) {
             failed.add(label to ImportError.READ_FAILED)
             return
         }
-        val registered = UinApplication.getInstance().registerUserGrammar(target)
+        val target = File(syntaxes, fileName)
+        val backup = runCatching { publishFile(target, bytes) }.getOrElse {
+            failed.add(label to ImportError.READ_FAILED)
+            return
+        }
+        val registered = runCatching { UinApplication.getInstance().registerUserGrammar(target) }.getOrNull()
         if (registered == null) {
-            runCatching { target.delete() } // 注册失败把半成品清掉，不留垃圾目录
+            runCatching { rollbackPublishedFile(target, backup) }
             failed.add(label to ImportError.INVALID)
             return
         }
+        backup?.delete()
         imported.add(target.nameWithoutExtension)
     }
 

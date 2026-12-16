@@ -27,6 +27,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.UIConfig
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import android.app.Activity
 
 // ==================== 自定义主色（蓝灰色系） ====================
@@ -453,10 +455,18 @@ fun UINToolTheme(
                 val uiTokens = rememberUiTokens(colorScheme, typography, shapes, resolvedDark)
                 val uiStyle = rememberUiStyle(uiTokens)
                 val uiSkin = rememberUiSkin()
+                // 液态玻璃：录制页面真实绘制内容，供页面浮层采样做模糊与折射。
+                val isLiquidGlass = uiSkin.id == "liquidglass" &&
+                    uiTokens.glass.enabled &&
+                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                val glassBackdrop = rememberLayerBackdrop()
                 CompositionLocalProvider(
                     LocalUiSkin provides uiSkin,
                     LocalUiTokens provides uiTokens,
                     LocalUiStyle provides uiStyle,
+                    // 供液态玻璃判断「当前组合是否仍在录屏窗口内」；
+                    // Dialog / Popup 的独立窗口会拿到不同的 LocalView，从而自动降级。
+                    LocalLiquidGlassHostView provides view,
                 ) {
                 // miuix 风格：在根级提供 miuix 的按压反馈 / 弹性回弹，
                 // 让页面里所有 clickable / 滚动容器都带上 HyperOS 手感。
@@ -497,16 +507,28 @@ fun UINToolTheme(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(
-                                if (fillBackground) {
-                                    if (gradientBrush != null) Modifier.background(gradientBrush)
-                                    else Modifier.background(colorScheme.background)
-                                } else {
-                                    Modifier
-                                }
-                            )
+                            .then(if (isLiquidGlass) Modifier.layerBackdrop(glassBackdrop) else Modifier)
                     ) {
-                        content()
+                        // 背景层：液态玻璃下用 layerBackdrop 录屏；其它风格只是普通绘制。
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (fillBackground) {
+                                        if (gradientBrush != null) Modifier.background(gradientBrush)
+                                        else Modifier.background(colorScheme.background)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        )
+                        CompositionLocalProvider(
+                            LocalLiquidGlassBackdrop provides if (isLiquidGlass) glassBackdrop else null
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                content()
+                            }
+                        }
                         SnackbarHost(
                             hostState = snackbarHostState,
                             modifier = Modifier

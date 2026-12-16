@@ -4,9 +4,9 @@
 
 | 项目 | 信息 |
 |------|------|
-| 文档版本 | 8.2.0 |
-| 对应应用版本 | v8.2.0 (Build 31) |
-| 最后更新 | 2026年12月12日 |
+| 文档版本 | 8.3.0 |
+| 对应应用版本 | v8.3.0 (Build 32) |
+| 最后更新 | 2026年12月13日 |
 
 > **签名变更（7.0.0 起）**：本版改用新的签名密钥。从旧版覆盖安装会被系统拒绝（提示「应用未安装」或签名不一致），请先卸载旧版再安装；卸载会清除应用数据，请提前备份。
 
@@ -1668,16 +1668,20 @@ UINPlugin.share('分享内容');                          // 同上
 | clearCache() | 清空插件 cache/ 目录 | void |
 | clearPluginCache() | 同 clearCache | void |
 
+Web 插件下载单次最多 **200 MiB**。目标为相对路径时写入插件 `data/`；绝对路径仍须满足共享存储路径限制。
+
+文件选择器通过 `callHost('pickFiles', ...)` 打开多选。多选结果使用 `uris` 数组而不是单选的 `uri` 字段，回调参数仍为 JSON 字符串：`{ok:true, uris:[...]}`；取消时为 `{ok:false, uris:[], error:"user_cancelled"}`。
+
 ### 11.4 网络请求 API
 
 ```javascript
-// HTTP 请求（均需 INTERNET 权限，回调 {"success":bool, "statusCode":..., "data":...}）
+// HTTP 请求（均需 INTERNET 权限；success 仅在最终状态码为 2xx 且响应体读取成功时为 true）
 UINPlugin.httpGet(url, callbackId);
 UINPlugin.httpPost(url, jsonBody, callbackId);   // application/json
 UINPlugin.httpPut(url, jsonBody, callbackId);
 UINPlugin.httpDelete(url, callbackId);
 
-// 下载文件到插件 data/（回调 {"success":true,"file":...,"size":...}）
+// 下载文件（单次最多 200 MiB；相对路径写入插件 data/，绝对路径受共享存储路径限制）
 UINPlugin.downloadFile(url, fileName, callbackId);
 
 // Ping（线程内 ping -c 1 -W 5，失败回退 isReachable；回调含 host/ip/time）
@@ -1698,6 +1702,8 @@ const wifi = JSON.parse(UINPlugin.getWifiInfo());    // ssid/bssid/rssi/linkSpee
 UINPlugin.getSignalStrength();                       // WiFi RSSI，无连接 -100
 const op = JSON.parse(UINPlugin.getOperatorInfo());  // 运营商/Sim 信息
 ```
+
+HTTP 非 2xx 响应仍包含 `statusCode` 和 `data`。网络错误、响应体读取失败或响应体超过 **20 MiB** 时返回 `{"success":false,"error":"..."}`；这些错误不保证包含状态码或响应体字段。
 
 ### 11.5 设备信息 API
 
@@ -1857,12 +1863,14 @@ UINPlugin.getBackendStatus();       // "running:{port}" / "starting" / "unknown"
 UINPlugin.checkPermission('android.permission.CAMERA');
 
 // 请求单个系统权限（回调 {"success":bool, ...}）
-// 特殊权限（悬浮窗/无障碍/安装未知应用等）弹对话框引导去系统设置页
+// 单个未授权的特殊权限会直接打开系统设置，并立即返回 success:false；返回后用 checkPermission 重查
 UINPlugin.requestPermission('android.permission.CAMERA', callbackId);
 
-// 批量请求系统权限（JSON 数组字符串，回调 {"success","allGranted","results":{perm:bool}}）
+// 批量请求系统权限（JSON 数组字符串；特殊权限先显示引导，宿主恢复后重查）
 UINPlugin.requestPermissions('["android.permission.CAMERA","android.permission.RECORD_AUDIO"]', callbackId);
 ```
+
+批量权限已经全部获准时，回调可能仅含 `success` 与 `message`；需要请求时，`results` 只列出本轮处理的权限。
 
 > 插件没有在 `plugin.json` 中声明权限也不会被拒绝；存储类探测按宿主实际能力回答，剪贴板伪权限恒为可用。
 
@@ -2044,7 +2052,7 @@ plugin.tpk
     └── script.js    # 可选
 ```
 
-> ✅ **v5.2.0 起打包器递归整包项目目录**：`web/`、`scripts/`、`scripts/backend/server.py`、`start.sh`、`res/`、`src/` 及任意资源全部打入 TPK（跳过隐藏文件与 `.tpk` 输出物）。Web 插件不存在 `web/index.html` 时自动生成默认页兜底。
+> ✅ **v5.2.0 起打包器递归整包项目目录**：`web/`、`scripts/`、`scripts/backend/server.py`、`start.sh`、`res/`、`src/` 及任意资源全部打入 TPK（跳过隐藏文件与 `.tpk` 输出物）。参与打包的文件和目录不得为符号链接，检测到时打包失败，请先复制为真实文件或目录。Web 插件不存在 `web/index.html` 时自动生成默认页兜底。
 >
 > ℹ️ Web 插件的 `entry` 必须指向 HTML 页面（`web/index.html`）。v5.1.0 起向导创建「WebView + 后端」插件时已正确生成 `entry: "web/index.html"`，无需手动修改（旧版本向导曾误写为后端脚本路径，升级后生成的新插件不再有此问题）。
 
@@ -2317,6 +2325,7 @@ plugin.tpk
 | 索引文件 | 仓库根目录的 `source.json`（宿主按源配置的 owner/repo/branch 拉取，约 5 分钟缓存） |
 | 插件条目 | `plugins` 数组，至少包含 `pluginId`、`name`、`version`、`versionName`、`tpkPath` |
 | TPK 位置 | `tpkPath` 为相对仓库根目录的路径；下载地址 = 源 base URL + `tpkPath` |
+| 下载大小 | 仓库下载包含 512 MiB 大小检查；未知响应长度的续传尚不保证最终合并文件统一受此总量限制 |
 | 图标 | `iconPath` 指向图标（PNG）；推荐同时提供 `iconSha256`（小写 hex）。宿主下载后按摘要校验，不一致就不显示也不写缓存 |
 | 仓库可见性 | 必须是公开仓库 |
 
@@ -2414,23 +2423,25 @@ uiConfig.updateShape("cardCornerRadius", 16)
 uiConfig.updateShape("buttonCornerRadius", 12)
 ```
 
-### 15.4 特效与皮肤配置（v8.2.0 更新）
+### 15.4 特效与皮肤配置（v8.3.0 更新）
 
 | 特效 | 说明 |
 |------|------|
-| 皮肤 | 默认（Material 3）/ 新拟态 / Miuix（实验）三套并列，选择即整套切换；Miuix 只换形态，配色与效果沿用当前主题（v8.2.0 新增） |
+| 皮肤 | 默认（Material 3）/ 新拟态 / Miuix（实验）/ 液态玻璃四套并列，选择即整套切换；Miuix 与液态玻璃首次进入时继承当前配色和效果，之后独立保存（v8.3.0 新增液态玻璃） |
 | 渐变背景 | 全局渐变背景，支持单选/多选模式与 6 方向设置（v5.3.0 新增） |
 | 玻璃效果 | 毛玻璃质感的 UI 组件（半透明背景、无边框、无阴影） |
 | 新拟态风格 | 柔和凹凸光影效果的 UI 组件（v5.6.0 新增，与玻璃效果互斥） |
 | 波纹效果 | 点击波纹反馈开关 |
 | 半透明效果透明度 | 玻璃效果 / 新拟态效果的 alpha 透明度调节（v5.6.0 新增） |
 
-**皮肤切换（v8.2.0 新增）**：
+**皮肤切换（v8.3.0 更新）**：
 
-- 入口在「管理」→「UI 个性化」→「风格」，三张样式卡并列，选中哪张就整套切到哪套，三者互斥
-- 默认 / 新拟态 / Miuix 各自保存一份配置（颜色、形状、字体等），切换时不互相覆盖；语言、导航顺序、小部件与渐变属于全局设置，会跟随切换
-- **Miuix 是形态皮肤，不是调色板**：切换时保留当前主题色、深浅色、玻璃 / 涟漪 / 字体与渐变，只替换圆角、尺寸与字号，因此不会出现卡片突然变纯白
+- 入口在「管理」→「UI 个性化」→「风格」，四张样式卡并列，选中哪张就整套切到哪套，四者互斥
+- 默认 / 新拟态 / Miuix / 液态玻璃各自保存一份配置（颜色、形状、字体等），切换时不互相覆盖；语言、导航顺序、小部件与渐变属于全局设置，会跟随切换
+- **Miuix 与液态玻璃都是形态皮肤，不是固定调色板**：首次进入时继承当前配色和效果，后续切换恢复各自配置；深浅模式与渐变等全局设置保持共享
 - Miuix 形态包括：居中大标题顶栏（上滑折叠）、胶囊按钮、squircle 卡片与弹窗、较大字号、按压缩放反馈、弹性回弹、下拉刷新与快速滚动条
+- 液态玻璃形态包括：页面背景采样、胶囊按钮、24dp 卡片、28dp 弹窗、16dp 输入框与 1dp 高光边；Android 12 起支持模糊，Android 13 起支持折射，Android 11 及以下使用半透明主题色；关闭玻璃效果时不采样背景
+- 首次进入液态玻璃时使用带版本号的形态预设；后续预设升级可迁移形态配置
 - 旧版 `enableMiuix` / `enableNeumorphism` 开关仍兼容：打开开关等同于选择对应风格，设置页会互斥同步
 - 系统导航栏默认跟随页面背景色；只有用户显式改过 `navigation_bar` 时才使用自定义颜色
 
@@ -2799,9 +2810,9 @@ window.UINPluginCallbacks['x11-1'] = function (json) {
 
 | 项目 | 信息 |
 |------|------|
-| 文档版本 | 8.2.0 |
-| 对应应用版本 | v8.2.0 (Build 31) |
-| 最后更新 | 2026年12月12日 |
+| 文档版本 | 8.3.0 |
+| 对应应用版本 | v8.3.0 (Build 32) |
+| 最后更新 | 2026年12月13日 |
 
 ---
 

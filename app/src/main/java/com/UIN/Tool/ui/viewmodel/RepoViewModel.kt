@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,6 +31,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 class RepoViewModel : ViewModel() {
 
@@ -69,22 +71,26 @@ class RepoViewModel : ViewModel() {
 
     // ==================== 7.txt 第 4 条：下载暂停 / 取消 ====================
     /** 每个插件正在跑的安装协程。取消时要把整个流程掐掉。 */
-    private val installJobs = mutableMapOf<String, Job>()
+    private val installJobs = ConcurrentHashMap<String, Job>()
     /** 正在阻塞下载的 OkHttp Call。暂停/取消必须 cancel 它，光取消协程停在 IO 上不生效。 */
-    private val downloadCalls = mutableMapOf<String, Call>()
+    private val downloadCalls = ConcurrentHashMap<String, Call>()
     /** 每个插件的临时下载文件（固定路径，暂停后按 Range 续传）。 */
-    private val partialFiles = mutableMapOf<String, File>()
+    private val partialFiles = ConcurrentHashMap<String, File>()
     /**
      * 已请求暂停的插件。
      *
      * Call.cancel() 会让 `execute()` 抛 IOException；那个异常不能当成失败弹 Toast，
      * 得在 finally 里看这张表决定「保留进度并置为 PAUSED」。
      */
-    private val pausedInstalls = mutableSetOf<String>()
+    private val pausedInstalls = ConcurrentHashMap.newKeySet<String>()
     /** 已请求取消的插件：finally 里删临时文件并清掉状态。 */
-    private val cancelledInstalls = mutableSetOf<String>()
+    private val cancelledInstalls = ConcurrentHashMap.newKeySet<String>()
     /** 每轮下载的序号：续传/取消会把它加一，旧协程收尾时据此判断自己是否已过期。 */
-    private val installSeq = mutableMapOf<String, Int>()
+    private val installSeq = ConcurrentHashMap<String, Int>()
+    private val installLocks = ConcurrentHashMap<String, Any>()
+    private val maxPluginArchiveBytes = 512L * 1024 * 1024
+
+    private fun installLock(pluginId: String): Any = installLocks.computeIfAbsent(pluginId) { Any() }
 
     fun init(context: Context) {
         this.context = context
@@ -201,12 +207,6 @@ class RepoViewModel : ViewModel() {
         // 同一插件的下载/安装正在进行时重复点击直接丢弃；不同插件可以同时进行。
         // 7.txt 第 2/4 条：FAILED 与 PAUSED 都必须允许再次点击 —— 原先只看
         // 「map 里有没有这个 pluginId」，失败态残留会让安装按钮永久失效。
-        val current = _installStates.value[plugin.pluginId]
-        if (current?.phase == InstallPhase.DOWNLOADING ||
-            current?.phase == InstallPhase.INSTALLING
-        ) {
-            return
-        }
         val url = plugin.downloadUrl.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             // 明确告知，而不是让按钮看起来点了没反应。
@@ -214,26 +214,22 @@ class RepoViewModel : ViewModel() {
             return
         }
 
-        pausedInstalls.remove(plugin.pluginId)
-        cancelledInstalls.remove(plugin.pluginId)
-        val seq = (installSeq[plugin.pluginId] ?: 0) + 1
-        installSeq[plugin.pluginId] = seq
-
-        // 暂停后续传：保留已经下载的进度；全新安装从 0 开始。
-        val base = current?.takeIf { it.phase == InstallPhase.PAUSED } ?: InstallState()
-        _installStates.update {
-            it + (plugin.pluginId to base.copy(phase = InstallPhase.DOWNLOADING))
-        }
-
-        // 暂停后立刻续传时，上一轮协程可能还卡在关闭临时文件上。先等它收尾，
-        // 避免两个 FileOutputStream 同时写同一个 .part 文件。
-        val previousJob = installJobs[plugin.pluginId]
-        installJobs[plugin.pluginId] = viewModelScope.launch {
+        synchronized(installLock(plugin.pluginId)) {
+            val current = _installStates.value[plugin.pluginId]
+            if (current?.phase == InstallPhase.DOWNLOADING || current?.phase == InstallPhase.INSTALLING) return
+            pausedInstalls.remove(plugin.pluginId)
+            cancelledInstalls.remove(plugin.pluginId)
+            val seq = installSeq.merge(plugin.pluginId, 1, Int::plus) ?: 1
+            val base = current?.takeIf { it.phase == InstallPhase.PAUSED } ?: InstallState()
+            _installStates.update { it + (plugin.pluginId to base.copy(phase = InstallPhase.DOWNLOADING)) }
+            val previousJob = installJobs[plugin.pluginId]
+            val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             previousJob?.join()
             var failure: String? = null
             try {
                 val download = withContext(Dispatchers.IO) {
-                    downloadFile(plugin.pluginId, url) { progress, downloaded, total ->
+                    downloadFile(plugin.pluginId, url, seq) { progress, downloaded, total ->
+                        if (installSeq[plugin.pluginId] != seq) return@downloadFile
                         _installStates.update { states ->
                             val state = states[plugin.pluginId] ?: return@update states
                             states + (plugin.pluginId to state.copy(
@@ -261,27 +257,36 @@ class RepoViewModel : ViewModel() {
                         failure = error?.message ?: Str.get(R.string.download_failed)
                     }
                 } else {
-                    _installStates.update { states ->
-                        val state = states[plugin.pluginId] ?: return@update states
-                        states + (plugin.pluginId to state.copy(
-                            phase = InstallPhase.INSTALLING,
-                            progress = 100
-                        ))
+                    val mayInstall = synchronized(installLock(plugin.pluginId)) {
+                        if (installSeq[plugin.pluginId] != seq || pausedInstalls.contains(plugin.pluginId) || cancelledInstalls.contains(plugin.pluginId)) {
+                            false
+                        } else {
+                            _installStates.update { states ->
+                                val state = states[plugin.pluginId] ?: return@update states
+                                states + (plugin.pluginId to state.copy(
+                                    phase = InstallPhase.INSTALLING,
+                                    progress = 100
+                                ))
+                            }
+                            true
+                        }
                     }
 
-                    val installedInfo = withContext(Dispatchers.IO) {
-                        pluginRepository.installPlugin(file.absolutePath)
-                    }
-                    if (installedInfo != null) {
-                        Logger.success(
-                            TAG,
-                            Str.get(R.string.installed_info_name, installedInfo.name)
-                        )
-                        pluginRepository.refreshPlugins()
-                        _installedMeta.value = buildInstalledMeta(allPlugins)
-                    } else {
-                        // 用户取消确认时没有错误记录，不弹 Toast；真实失败带上具体原因。
-                        failure = pluginManager.lastInstallError(plugin.pluginId)
+                    if (mayInstall) {
+                        val installedInfo = withContext(Dispatchers.IO) {
+                            pluginRepository.installPlugin(file.absolutePath)
+                        }
+                        if (installedInfo != null) {
+                            Logger.success(
+                                TAG,
+                                Str.get(R.string.installed_info_name, installedInfo.name)
+                            )
+                            pluginRepository.refreshPlugins()
+                            _installedMeta.value = buildInstalledMeta(allPlugins)
+                        } else {
+                            // 用户取消确认时没有错误记录，不弹 Toast；真实失败带上具体原因。
+                            failure = pluginManager.lastInstallError(plugin.pluginId)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -324,70 +329,137 @@ class RepoViewModel : ViewModel() {
                             }
                         }
                     }
+                } else {
+                    // Cancellation invalidates state writes, but retain the old Job identity until
+                    // it fully exits so an immediate retry can join it before reusing the .part file.
+                    installJobs.remove(plugin.pluginId, coroutineContext[Job])
                 }
             }
+            }
+            installJobs[plugin.pluginId] = job
+            job.start()
         }
     }
 
     /** 7.txt 第 4 条：暂停下载（保留已下载部分，之后可续传）。 */
     fun pauseDownload(pluginId: String) {
-        val state = _installStates.value[pluginId] ?: return
-        if (state.phase != InstallPhase.DOWNLOADING) return
-        pausedInstalls.add(pluginId)
-        _installStates.update { states ->
-            val current = states[pluginId] ?: return@update states
-            states + (pluginId to current.copy(phase = InstallPhase.PAUSED))
+        val paused = synchronized(installLock(pluginId)) {
+            val state = _installStates.value[pluginId] ?: return
+            if (state.phase != InstallPhase.DOWNLOADING) return
+            pausedInstalls.add(pluginId)
+            _installStates.update { states ->
+                val current = states[pluginId] ?: return@update states
+                states + (pluginId to current.copy(phase = InstallPhase.PAUSED))
+            }
+            true
         }
+        if (!paused) return
         // 阻塞在 execute() 上的下载只认 Call.cancel()。
         downloadCalls.remove(pluginId)?.cancel()
     }
 
     /** 7.txt 第 4 条：取消下载/安装，清掉进度与临时文件。 */
     fun cancelDownload(pluginId: String) {
-        // 让旧协程的 finally 失效，避免它把新一轮状态改坏。
-        installSeq[pluginId] = (installSeq[pluginId] ?: 0) + 1
-        pausedInstalls.remove(pluginId)
-        // 标记为「用户主动取消」：阻塞读被中断时不要记成失败日志。
-        cancelledInstalls.add(pluginId)
-        downloadCalls.remove(pluginId)?.cancel()
-        installJobs.remove(pluginId)?.cancel()
-        partialFiles.remove(pluginId)?.delete()
-        _installStates.update { it - pluginId }
+        val (call, job, partial) = synchronized(installLock(pluginId)) {
+            // 让旧协程的 finally 失效，避免它把新一轮状态改坏；同时与新任务登记互斥。
+            installSeq.merge(pluginId, 1, Int::plus)
+            pausedInstalls.remove(pluginId)
+            // 标记为「用户主动取消」：阻塞读被中断时不要记成失败日志。
+            cancelledInstalls.add(pluginId)
+            val activeCall = downloadCalls.remove(pluginId)
+            val activeJob = installJobs[pluginId]
+            val partialFile = partialFiles.remove(pluginId)
+            _installStates.update { it - pluginId }
+            Triple(activeCall, activeJob, partialFile)
+        }
+        call?.cancel()
+        job?.cancel()
+        partial?.delete()
     }
 
     private suspend fun downloadFile(
         pluginId: String,
         url: String,
+        seq: Int,
         onProgress: (progress: Int, downloaded: Long, total: Long) -> Unit
     ): Result<File> {
         return withContext(Dispatchers.IO) {
             // 固定文件名：暂停后按 Range 续传；没有任何插件数据，仅临时缓存。
             val safeId = pluginId.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val tempFile = partialFiles.getOrPut(pluginId) {
+            val tempFile = partialFiles.computeIfAbsent(pluginId) {
                 File(Constants.TEMP_DIR, "repo_$safeId.tpk.part").also { it.parentFile?.mkdirs() }
             }
             val existing = if (tempFile.isFile) tempFile.length() else 0L
+            if (existing > maxPluginArchiveBytes) {
+                tempFile.delete()
+                throw java.io.IOException("partial plugin archive exceeds $maxPluginArchiveBytes bytes")
+            }
             val requestBuilder = Request.Builder()
                 .url(url)
                 .header("User-Agent", "UIN-Tool-Android")
             if (existing > 0) requestBuilder.header("Range", "bytes=$existing-")
             val call = ServiceLocator.getOkHttpClient().newCall(requestBuilder.build())
             downloadCalls[pluginId] = call
+            // pause may win before the IO coroutine registered its Call.
+            if (installSeq[pluginId] != seq || pausedInstalls.contains(pluginId) || cancelledInstalls.contains(pluginId)) call.cancel()
             try {
                 val response = call.execute()
                 if (response.code == 416 && existing > 0) {
-                    // 服务端认为临时文件已经完整；直接交给安装流程校验。
-                    return@withContext Result.success(tempFile)
+                    val total = Regex("bytes \\*/(\\d+)", RegexOption.IGNORE_CASE)
+                        .matchEntire(response.header("Content-Range").orEmpty())
+                        ?.groupValues?.get(1)?.toLongOrNull()
+                    response.close()
+                    if (total != null && total == existing) return@withContext Result.success(tempFile)
+                    tempFile.delete()
+                    throw java.io.IOException("server rejected resume with a mismatched partial length")
                 }
                 if (!response.isSuccessful) {
+                    response.close()
                     throw Exception(Str.get(R.string.download_failed_response_code, response.code))
                 }
 
-                val body = response.body ?: throw Exception(Str.get(R.string.response_body_is_empty))
+                val body = response.body ?: run {
+                    response.close()
+                    throw Exception(Str.get(R.string.response_body_is_empty))
+                }
+                if (existing == 0L && response.code == 206) {
+                    response.close()
+                    throw java.io.IOException("server returned partial content without a resume request")
+                }
                 val append = existing > 0 && response.code == 206
+                var rangeLength: Long? = null
+                var rangeTotal: Long? = null
+                if (append) {
+                    val contentRange = response.header("Content-Range").orEmpty()
+                    val match = Regex("bytes (\\d+)-(\\d+)/(\\d+)", RegexOption.IGNORE_CASE)
+                        .matchEntire(contentRange)
+                    val start = match?.groupValues?.get(1)?.toLongOrNull()
+                    val end = match?.groupValues?.get(2)?.toLongOrNull()
+                    val totalLength = match?.groupValues?.get(3)?.toLongOrNull()
+                    if (start != existing || end == null || totalLength == null || end < start ||
+                        end != totalLength - 1
+                    ) {
+                        response.close()
+                        tempFile.delete()
+                        throw java.io.IOException("server returned an invalid resume range")
+                    }
+                    rangeLength = end - start + 1
+                    rangeTotal = totalLength
+                }
                 val remaining = body.contentLength()
+                if (remaining > maxPluginArchiveBytes || (append && existing > maxPluginArchiveBytes - remaining.coerceAtLeast(0L))) {
+                    response.close()
+                    tempFile.delete()
+                    throw java.io.IOException("plugin archive exceeds $maxPluginArchiveBytes bytes")
+                }
+                if (rangeLength != null && remaining >= 0 && remaining != rangeLength) {
+                    response.close()
+                    tempFile.delete()
+                    throw java.io.IOException("server range length does not match response body")
+                }
                 val total = if (append && remaining > 0) existing + remaining else remaining
                 var downloaded = if (append) existing else 0L
+                var received = 0L
 
                 FileOutputStream(tempFile, append).use { fos ->
                     body.byteStream().use { inputStream ->
@@ -396,8 +468,15 @@ class RepoViewModel : ViewModel() {
                         var lastProgress = -1
 
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                            if (installSeq[pluginId] != seq || pausedInstalls.contains(pluginId) || cancelledInstalls.contains(pluginId)) {
+                                throw kotlinx.coroutines.CancellationException("download no longer active")
+                            }
+                            if (received > maxPluginArchiveBytes - bytesRead) {
+                                throw java.io.IOException("plugin archive exceeds $maxPluginArchiveBytes bytes")
+                            }
                             fos.write(buffer, 0, bytesRead)
                             downloaded += bytesRead
+                            received += bytesRead
                             val progress = if (total > 0) {
                                 (downloaded * 100 / total).toInt().coerceIn(0, 100)
                             } else {
@@ -411,14 +490,23 @@ class RepoViewModel : ViewModel() {
                     }
                 }
 
+                val expectedBytes = rangeLength ?: remaining.takeIf { it >= 0 }
+                if (expectedBytes != null && received != expectedBytes) {
+                    throw java.io.IOException("incomplete download response: $received/$expectedBytes bytes")
+                }
+                if (rangeTotal != null && existing + received != rangeTotal) {
+                    throw java.io.IOException("resume response did not complete the advertised file")
+                }
+
                 Result.success(tempFile)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Logger.e(TAG, Str.get(R.string.failed_to_download_file), e)
                 Result.failure(e)
             } finally {
                 // 只清理自己那一条：暂停后立刻续传时，新 Call 可能已经登记进来，
                 // 不能把新一轮的句柄删掉（否则再次暂停就 cancel 不到了）。
-                if (downloadCalls[pluginId] === call) downloadCalls.remove(pluginId)
+                downloadCalls.remove(pluginId, call)
             }
         }
     }

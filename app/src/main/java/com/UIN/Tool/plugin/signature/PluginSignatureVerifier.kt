@@ -152,6 +152,9 @@ object PluginSignatureVerifier {
         ZipFile(tpk).use { zip ->
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
+                if (names.size >= MAX_ENTRY_COUNT) {
+                    throw IllegalArgumentException("too many ZIP entries: more than $MAX_ENTRY_COUNT")
+                }
                 names.add(entries.nextElement().name)
             }
         }

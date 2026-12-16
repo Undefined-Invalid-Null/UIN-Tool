@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 8.2.0 |
-| Corresponding App Version | v8.2.0 (Build 31) |
-| Last Updated | December 12, 2026 |
+| Document Version | 8.3.0 |
+| Corresponding App Version | v8.3.0 (Build 32) |
+| Last Updated | December 13, 2026 |
 
 ---
 
@@ -249,7 +249,7 @@ How to use:
 
 ### 3.1 Bottom Navigation Bar
 
-The bottom navigation is a **floating capsule**: it uses the theme `surfaceVariant` (light grey-blue in light mode, dark grey in dark mode), is never pure white in any style, and never lets scrolled content show through in glass mode. Non-neumorphic styles add a 1dp theme border and no shadow, while Neumorphism keeps its raised look. It covers content, and scrolling cards show from the surrounding transparent whitespace without clipping. Clicking has press-to-scale feedback, the selected icon enlarges, and there is no ripple.
+The bottom navigation is a **floating capsule** tinted with the theme `surfaceVariant`. In Liquid Glass with the glass effect enabled it samples the page content behind it (blur on Android 12+); other modes keep their existing fill and Neumorphism treatment. Non-neumorphic styles add a 1dp theme border and no shadow. It overlays content; clicking has press-to-scale feedback, the selected icon enlarges, and there is no ripple.
 
 | Tab | Page | Function |
 |-----|------|----------|
@@ -510,7 +510,7 @@ Force update characteristics:
 
 | Option | Description |
 |---|---|
-| Auto Download | Download the APK in-app **via a foreground service** (persistent notification shows progress, survives backgrounding), install directly when complete |
+| Auto Download | Download the APK in-app **via a foreground service** (persistent notification shows progress, survives backgrounding), capped at 1 GiB; install directly when complete |
 | Manual Download | Open browser to GitHub Releases page |
 | Skip Update | Close dialog (available for normal updates) |
 | Ignore This Version | Record the ignored version, no longer prompt next time |
@@ -1065,7 +1065,7 @@ These three measures only protect the **origin of the distributed package** and 
 
 - If any program file changes after installation (including `plugin.json`), loading shows a risk prompt with Ignore, Uninstall and Exit. Ignore records the current fingerprint and loads the plugin; another change prompts again.
 - The plugin detail page also shows a "Modified" badge and a "Load anyway" shortcut, which is equivalent to Ignore.
-- After restoring a backup, installed plugins are re-registered and missing private mirrors are rebuilt with a fresh baseline.
+- After restoring a backup, plugins are re-registered and private mirrors rebuilt, but the restored contents are not automatically saved as a new trusted baseline; unverifiable or mismatched contents still require confirmation before loading.
 
 ### 14.5 Shizuku/Dhizuku Permissions
 
@@ -1215,7 +1215,7 @@ The left side is a **navigation drawer** (open it via the top-bar menu button or
 
 | Group | Sub-items |
 |---|---|
-| Style | Default (Material 3), Neumorphism and Miuix (experimental) are three peers (v8.2.0). Colours / shapes etc. keep separate configs and caches, switching never overwrites another style; Miuix replaces only the form and keeps the current palette and effects; the gradient background is global and does not follow the style |
+| Style | Default (Material 3), Neumorphism, Miuix (experimental) and Liquid Glass are four peers (v8.3.0). Miuix / Liquid Glass inherit the current palette and effects on first entry, then restore their own settings on later switches; gradient remains global |
 | Appearance | Colors; Shapes (corner radius / width-height / border thickness); Material (shadow / translucency); Background (gradient / solid / image) |
 | Content | Text (size / font / weight / language), image |
 | Interaction | Click effect, animation speed |
@@ -1287,17 +1287,19 @@ Click any color configuration item to open the color picker:
 | Glass Effect | Frosted glass texture UI components |
 | Neumorphism Style | Soft concave-convex light-shadow effect UI components (new in v5.6.0, mutually exclusive with glass effect) |
 | Miuix Skin | HyperOS form language: centred large-title top bar, capsule buttons, squircle cards / dialogs, larger type, press-to-sink and elastic overscroll (new in v8.2.0, experimental) |
+| Liquid Glass Skin | Live background blur and rounded refraction, capsule buttons, large rounded cards / fields and a 1dp highlight edge; degrades gracefully below Android 12 (new in v8.3.0) |
 | Ripple Effect | Click ripple feedback |
 | Translucent Effect Transparency | Glass effect / Neumorphism effect alpha transparency adjustment (new in v5.6.0) |
 
-**Skin switching** (new in v8.2.0):
+**Skin switching** (updated in v8.3.0):
 
-- The entry is "UI Personalization" > "Style". Three style cards are shown side by side: Default (Material 3), Neumorphism and Miuix (experimental)
-- Selecting one switches the whole app and the three are mutually exclusive; the legacy "Neumorphism / Miuix" switches remain compatible, and turning one on is the same as selecting that style
+- The entry is "UI Personalization" > "Style". Four style cards are shown side by side: Default (Material 3), Neumorphism, Miuix (experimental) and Liquid Glass
+- Selecting one switches the whole app and the four are mutually exclusive; the legacy "Neumorphism / Miuix" switches remain compatible, and turning one on is the same as selecting that style
 - Each style keeps its own colours, shapes, fonts and other settings, so switching never overwrites another style; language, tab order, widgets and gradient are global settings
-- **Miuix is a form skin, not a palette**: switching keeps the current theme colours, light/dark mode, glass / ripple / font and gradient, replacing only corner radii, sizes and type sizes, so cards never suddenly turn opaque white
+- **Miuix and Liquid Glass are form skins, not fixed palettes**: they inherit the current palette, glass / ripple and font settings on first entry, then restore their own saved configuration; global light/dark mode and gradient remain shared
 - Under Miuix text fields always show a visible border, pull-to-refresh uses the HyperOS indicator, long lists gain a draggable fast scrollbar on the right, and dialogs enter with a 0.92 → 1.0 spring scale
 - Existing miuix configurations migrate automatically to the new preset (preset version 4), while user-modified colours are preserved
+- Liquid Glass uses a versioned shape preset for future preset migrations
 
 **Gradient Background** (new in v5.3.0):
 
@@ -1312,7 +1314,7 @@ Click any color configuration item to open the color picker:
 - Gradient configuration participates in **save/reset/export/import**
 - All gradient configuration (toggle/mode/direction/colors) **merged into a single card**, more centralized configuration
 - Section navigation now lives in the **left drawer** (see the navigation table at the start of this chapter); the top bar only keeps the menu button and title, which also follow the background color (transparent when the gradient is on, no bottom border)
-- Main interface **bottom navigation** is a floating capsule: it uses the theme `surfaceVariant`, is never pure white in any style, and never lets scrolled content show through in glass mode; non-neumorphic styles add a 1dp theme border and no shadow, while Neumorphism keeps its raised look. It covers content, and scrolling cards show from the surrounding transparent whitespace without clipping; clicking has press-to-scale feedback, the selected icon enlarges, and there is no ripple
+- Main interface **bottom navigation** is a floating capsule tinted with the theme `surfaceVariant`; Liquid Glass with the glass effect enabled samples the page content behind it, while other modes retain their existing fill and Neumorphism treatment. Non-neumorphic styles add a 1dp theme border without shadow; press / selection feedback remains unchanged
 - Development wizard bottom "Next" action bar is **floating pure transparent**: covers content without clipping cards, **background completely transparent, no card background color or shadow**, only the "Previous / Next" buttons provide height, tight to buttons, no extra white background
 - Code editor **file list background follows main background** (transparent when gradient is enabled, showing global gradient)
 - Plugin management page **checkboxes only show in selection mode** (top bar list icon enters/exits selection mode); batch delete supports **deleting all selected plugins at once** (with quantity confirmation dialog)
@@ -1402,7 +1404,7 @@ When no file is open, the editor shows a "No file open" empty state whose button
 
 **Auto-detect**: when a file is opened its bytes are inspected — BOM first, then a strict UTF-8 validation, then a GBK/GB18030 heuristic (legacy Chinese files), with ISO-8859-1 as the last resort. Through 6.1 every file was decoded as UTF-8, so GBK files came out as `锟斤拷`-style mojibake; 6.2.0 both detects them correctly and gives you a manual override.
 
-**Size limit**: files over 16 MB now always open in **windowed mode** automatically (real pagination, 2000 lines per page — see 19.12); any other file that fits in the available memory can be opened, and a **memory pre-check runs before reading** (3.25× the file size plus a force-collected heap **whose concurrent sweep is allowed to finish before measuring** — ART returns from `System.gc()` early, and measuring mid-collection used to misjudge files that actually fit; the slack prevents passing the check and then dying halfway through the read, while the GC stops a document that was closed a moment ago from being mistaken for "file too large"). An oversized file reports "file too large, out of memory" right away instead of freezing the UI for ten-plus seconds (repeated GC triggered by an OOM) and only then failing. Re-opening the same file through "open with" **no longer re-reads it either** — the editor reuses the same instance and just switches back to the already-open tab, so a second attempt can never be judged "file too large". Keep **Large-file mode** on (see 19.8) when opening very large files so highlighting and sticky scroll do not slow down scrolling.
+**Size limit**: files over 16 MB now always open in **windowed mode** automatically (up to 2000 lines and about 1 MiB per page — see 19.12); any other file that fits in the available memory can be opened, and a **memory pre-check runs before reading** (3.25× the file size plus a force-collected heap **whose concurrent sweep is allowed to finish before measuring** — ART returns from `System.gc()` early, and measuring mid-collection used to misjudge files that actually fit; the slack prevents passing the check and then dying halfway through the read, while the GC stops a document that was closed a moment ago from being mistaken for "file too large"). An oversized file reports "file too large, out of memory" right away instead of freezing the UI for ten-plus seconds (repeated GC triggered by an OOM) and only then failing. Re-opening the same file through "open with" **no longer re-reads it either** — the editor reuses the same instance and just switches back to the already-open tab, so a second attempt can never be judged "file too large". Keep **Large-file mode** on (see 19.8) when opening very large files so highlighting and sticky scroll do not slow down scrolling.
 
 **Session restore**: if the system kills the process, coming back through the recents screen re-opens the last document instead of dropping you on the "No file open" empty state; plugin-wizard mode restores its whole draft set. If restoring fails (file deleted, out of memory, the sender's grant already revoked), the empty state **shows the actual failure reason** instead of a generic "No file open".
 
@@ -1538,10 +1540,10 @@ Open the settings panel from ⚙ at the bottom-right of the status bar. All 29 s
 
 Files over 16 MB (as well as files rejected by the memory pre-check because the whole file does not fit in the heap) are no longer rejected with "File too large". Instead they are opened in **windowed mode** automatically — an Android-scaled take on EmEditor's "spill to disk + section window" architecture:
 
-- **The whole file never enters memory**: opening streams one scan to build a tiny index of "byte offset of each page start + total line count" (only tens of KB even for 10 GB files); the editor only loads the **current page** (2000 lines) at a time;
-- The info bar labels the character count with **"this page"** (that figure is the current page's characters, not the whole file); line numbers there are **absolute** (page × 2000 + in-page line). The editor's own gutter numbers are **page-relative** (each page restarts at 1);
+- **The whole file never enters memory**: opening streams one scan to build a tiny index of "byte offset of each page start + total line count" (only tens of KB even for 10 GB files); the editor only loads the **current page** (up to 2000 lines, with an approximately 1 MiB byte limit that may end a page earlier; an overlong single line can occupy one page);
+- The info bar labels the character count with **"this page"** (that figure is the current page's characters, not the whole file); line numbers there are **absolute**, calculated from the actual line counts of preceding pages. The editor's own gutter numbers are **page-relative** (each page restarts at 1);
 - **The pager really switches pages**: edits on the current page go into a spool first, then the new page is read from disk. "Go to line" takes an **absolute line number** and jumps to the target page automatically;
-- **Undo/redo and formatting apply to the current page only** (the undo stack resets on page switch). Find/replace **always operates on the whole file** regardless of paging: pages are scanned one by one with visible, cancellable progress, results are listed as `absolute line:column` and tapping one jumps to that page with the match highlighted. "Replace all (whole file)" rewrites page by page into an **on-disk spool** (memory stays at one page) that is streamed into the file on save; matches spanning the 2000-line page boundary are detected, **skipped and reported**, never half-replaced across the seam;
+- **Undo/redo and formatting apply to the current page only** (the undo stack resets on page switch). Find/replace **always operates on the whole file** regardless of paging: pages are scanned one by one with visible, cancellable progress, results are listed as `absolute line:column` and tapping one jumps to that page with the match highlighted. "Replace all (whole file)" rewrites page by page into an **on-disk spool** (memory stays at one page) that is streamed into the file on save; matches spanning an actual page boundary are detected, **skipped and reported**, never half-replaced across the seam;
 - **Switching tabs does not cancel a running replace**: it keeps going in the background — while it runs, the replaced tab is read-only and saving/page-switching/starting another replace are blocked (other tabs are unaffected); once it finishes, returning to the original tab shows the "replace finished" result banner. Only closing the replaced tab aborts the replace (the original file was never touched by it, so it stays intact);
 - **Saving = original file + edited pages**, streamed together: unmodified pages are **byte-copied verbatim** (no decode round-trip), edited pages are re-encoded with the file's charset; the result is written to a temp file and atomically swapped in, then the page index is rebuilt. Saving runs on a background thread and survives leaving the editor ("save and exit" loses nothing);
 - Changing the charset **rebuilds the index** with the new encoding and returns to page 1 (same semantics as a full reload, edits are overwritten);
@@ -1833,7 +1835,10 @@ Q36: Installing a new version fails with "App not installed" or a signature mism
 A: From 7.0.0 on the app uses a new signing key, which differs from older builds, so the system refuses to install over them. Uninstall the old version first; uninstalling clears app data, so back it up beforehand.
 
 Q37: What is the Miuix skin, and why does the theme colour stay the same after switching?
-A: Miuix is the experimental third skin added in 8.2.0, with a HyperOS-like form: a centred large-title top bar, capsule buttons, squircle cards and dialogs, larger type, press-to-sink feedback and elastic overscroll. It is a **form skin**, not a new palette: switching keeps the current theme colours, light/dark mode, glass / ripple / font and gradient, replacing only corner radii, sizes and type sizes, so the colours do not change. To change colours, use "UI Personalization" > "Colors" as before.
+A: Miuix is the experimental third skin added in 8.2.0, with HyperOS-like forms. It inherits the current palette and effects on first entry, then saves its own settings; returning restores that configuration. Light/dark mode and gradient remain global. Colours can still be changed under "UI Personalization" > "Colors".
+
+Q38: What is the Liquid Glass skin, and why is there no blur on older Android versions?
+A: Liquid Glass is the fourth skin added in 8.3.0. With the glass effect enabled, navigation and drawers sample the page content behind them; cards, buttons and fields sample the theme background. Android 12 adds blur, Android 13 adds lens refraction, and Android 11 or below uses translucent theme colours. Disabling the glass effect stops backdrop sampling. Separate windows do not sample across windows: dialogs retain the theme background and dropdowns use opaque `surfaceVariant` with a thin outline. First entry inherits the current palette; later switches restore this style's settings, while light/dark mode and gradient remain global.
 
 ---
 
@@ -1852,9 +1857,9 @@ A: Miuix is the experimental third skin added in 8.2.0, with a HyperOS-like form
 
 | Item | Info |
 |---|---|
-| Document Version | 8.2.0 |
-| Last Updated | December 12, 2026 |
-| Corresponding App Version | v8.2.0 (Build 31) |
+| Document Version | 8.3.0 |
+| Last Updated | December 13, 2026 |
+| Corresponding App Version | v8.3.0 (Build 32) |
 
 ---
 

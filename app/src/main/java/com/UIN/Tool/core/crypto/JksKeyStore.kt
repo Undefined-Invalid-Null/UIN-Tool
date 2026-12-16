@@ -273,12 +273,37 @@ object JksKeyStore {
         out.write(digest.digest())
 
         val bytes = out.toByteArray()
-        val temp = File(file.parentFile, "${file.name}.tmp")
+        val parent = file.absoluteFile.parentFile
+            ?: throw java.io.IOException("keystore has no parent directory")
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw java.io.IOException("cannot create keystore directory: ${parent.absolutePath}")
+        }
+        if (file.exists() && !file.isFile) throw java.io.IOException("keystore target is not a file")
+        val temp = File(parent, ".${file.name}.tmp_${java.util.UUID.randomUUID()}")
         try {
-            temp.writeBytes(bytes)
+            java.io.FileOutputStream(temp).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            if (temp.length() != bytes.size.toLong()) {
+                throw java.io.IOException("incomplete keystore staging file")
+            }
             if (!temp.renameTo(file)) {
-                file.writeBytes(bytes)
-                temp.delete()
+                // 有些文件系统不能用 rename 覆盖现有文件；先保留旧库，再发布新库。
+                val backup = File(parent, ".${file.name}.rollback_${java.util.UUID.randomUUID()}")
+                val hadFile = file.exists()
+                if (hadFile && !file.renameTo(backup)) {
+                    throw java.io.IOException("cannot preserve existing keystore")
+                }
+                if (!temp.renameTo(file)) {
+                    if (hadFile && !backup.renameTo(file)) {
+                        throw java.io.IOException("cannot publish keystore or restore original; original retained at ${backup.absolutePath}")
+                    }
+                    throw java.io.IOException("cannot publish keystore")
+                }
+                if (hadFile && !backup.delete()) {
+                    com.UIN.Tool.log.Logger.w("JksKeyStore", "keystore written; previous keystore retained at ${backup.absolutePath}")
+                }
             }
         } finally {
             if (temp.exists()) temp.delete()

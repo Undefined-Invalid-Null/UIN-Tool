@@ -80,6 +80,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.FileInputStream
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
@@ -333,10 +334,14 @@ private fun loadHexFile(file: File): HexLoad {
  * 顺带保住可执行位：rename 出来的新文件是按 umask 新建的，`./script.sh` 这类
  * 文件会被抹掉 `+x`。读写位不用管 —— 能编辑就说明本来就可写。
  */
-private fun writeAtomic(target: File, overrides: Map<Long, Byte>): Boolean {
+private data class HexWriteResult(val success: Boolean, val recoveryFile: File? = null)
+
+private fun writeAtomic(target: File, overrides: Map<Long, Byte>): HexWriteResult {
     val dir = target.parentFile
     val keepExec = target.canExecute()
-    val tmp = File(dir ?: return false, ".${target.name}.hexedit")
+    val parent = dir ?: return HexWriteResult(false)
+    val tmp = File(parent, ".${target.name}.hexedit_${System.nanoTime()}")
+    var recoveryFile: File? = null
     // n.txt 第 14 条：**流式改写**，不再把整份文件复制进堆（大文件那份副本本身就是
     // 一次 OOM）。改动按偏移排序后逐块贴回读到的缓冲区，内存只有一个 1MB 块。
     return try {
@@ -363,21 +368,34 @@ private fun writeAtomic(target: File, overrides: Map<Long, Byte>): Boolean {
         }
         val renamed = tmp.renameTo(target)
         if (!renamed) {
-            // 个别文件系统 rename 不覆盖目标，退回覆盖写（此时临时文件已完整）。
-            val ok = runCatching {
-                tmp.inputStream().use { ins -> target.outputStream().use { os -> ins.copyTo(os) } }
-            }.isSuccess
-            tmp.delete()
-            if (ok && keepExec) target.setExecutable(true)
-            ok
+            // 不直接覆盖写目标：发布失败时原文件必须保持完整。
+            val backup = File(parent, ".${target.name}.rollback_${System.nanoTime()}")
+            if (!target.renameTo(backup)) throw java.io.IOException("cannot preserve original file")
+            if (!tmp.renameTo(target)) {
+                if (!backup.renameTo(target)) {
+                    val recovery = File(parent, "${target.name}.recovery_${java.util.UUID.randomUUID()}")
+                    recoveryFile = backup
+                    if (!backup.renameTo(recovery)) {
+                        throw java.io.IOException("cannot publish edited file; original retained at ${backup.absolutePath}")
+                    }
+                    recoveryFile = recovery
+                    throw java.io.IOException("cannot publish edited file; recover the original from ${recovery.absolutePath}")
+                }
+                HexWriteResult(false)
+            } else {
+                if (keepExec) target.setExecutable(true)
+                if (!backup.delete()) AppLog.w("HexEditor", "edited file saved; previous copy retained at ${backup.absolutePath}")
+                HexWriteResult(true)
+            }
         } else {
             if (keepExec) target.setExecutable(true)
-            true
+            HexWriteResult(true)
         }
     } catch (e: Throwable) {
         AppLog.w("HexEditor", "save failed: ${target.absolutePath} (${e.message})")
-        tmp.delete()
-        false
+        HexWriteResult(false, recoveryFile)
+    } finally {
+        if (tmp.exists()) tmp.delete()
     }
 }
 
@@ -423,10 +441,10 @@ private fun HexEditorRoot(path: String, onExit: () -> Unit) {
                             onClick = {
                                 scope.launch {
                                     val snapshot = HashMap(overrides)
-                                    val ok = withContext(Dispatchers.IO) {
+                                    val writeResult = withContext(Dispatchers.IO) {
                                         writeAtomic(file, snapshot)
                                     }
-                                    if (ok) {
+                                    if (writeResult.success) {
                                         // 保存成功：改动已落盘，重开一份页读取器再把 overlay 清掉，
                                         // 否则界面会继续显示旧 inode 的内容（改过的字节像是弹回去了）。
                                         val reloaded = withContext(Dispatchers.IO) { loadHexFile(file) }
@@ -436,7 +454,8 @@ private fun HexEditorRoot(path: String, onExit: () -> Unit) {
                                         overrides.clear()
                                         AppToast.success(context, Str.get(R.string.saved))
                                     } else {
-                                        AppToast.error(context, Str.get(R.string.hex_save_failed))
+                                        val recovery = writeResult.recoveryFile?.let { "\n${it.absolutePath}" }.orEmpty()
+                                        AppToast.error(context, Str.get(R.string.hex_save_failed) + recovery)
                                     }
                                 }
                             },

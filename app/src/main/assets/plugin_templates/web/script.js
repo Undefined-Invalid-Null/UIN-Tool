@@ -410,7 +410,7 @@ function pickFile(mime, callback) {
 
 /**
  * 选择多个文件。mimes 例如 ["任意类型", "application/zip"]。
- * callback(res: {ok: boolean, uri: string|null, error?: string})
+ * callback(res: {ok: boolean, uris: string[], error?: string})
  */
 function pickFiles(mimes, callback) {
     var done = callback;

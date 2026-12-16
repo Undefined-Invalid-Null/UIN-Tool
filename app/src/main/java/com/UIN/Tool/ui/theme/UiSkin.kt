@@ -280,8 +280,9 @@ interface UiSkin {
 val LocalUiSkin = staticCompositionLocalOf<UiSkin> { Material3Skin }
 
 /**
- * 三种皮肤**完全并列**：默认 / 新拟态 / miuix，由当前风格（[StyleManager]）选择，
- * 切换方式与「默认 / 新拟态」一致 —— 选哪个风格就整套换成哪个。
+ * 四套皮肤**完全并列**：默认 / 新拟态 / miuix / 液态玻璃，由当前风格
+ * （[StyleManager]）选择，切换方式与「默认 / 新拟态」一致 —— 选哪个风格就
+ * 整套换成哪个。
  *
  * 兼容旧配置：风格仍是 default 但单独开了 enableNeumorphism / enableMiuix 的，
  * 仍按那个皮肤处理；风格本身已指明皮肤时不看旧开关。
@@ -291,6 +292,7 @@ fun rememberUiSkin(): UiSkin {
     val styleName = StyleManager.getCurrentStyleName()
     return when {
         styleName == "miuix" -> MiuixSkin
+        styleName == "liquidglass" -> LiquidGlassSkin
         styleName == "neumorphism" -> NeumorphicSkin
         // 旧配置兜底：风格没变（default），但开了第三套/新拟态开关。
         UIConfig.isInitialized() && UIConfig.isMiuixEnabled() -> MiuixSkin

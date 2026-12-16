@@ -98,12 +98,11 @@ class BackupRepositoryImpl(
                     "UIN_Tool_Backup_${plugins.size}_$timestamp.zip"
                 )
                 backupFile.parentFile?.mkdirs()
-                if (backupFile.exists()) backupFile.delete()
 
                 // 统一格式：stage/<plugins/...> + stage/backup_info.json 再整体压缩
-                stageDir = File(Constants.TEMP_DIR, "backup_stage_${System.currentTimeMillis()}")
+                stageDir = File(Constants.TEMP_DIR, "backup_stage_${java.util.UUID.randomUUID()}")
                 val pluginsStage = File(stageDir, BACKUP_PLUGINS_DIR)
-                pluginsStage.mkdirs()
+                if (!pluginsStage.mkdirs()) throw java.io.IOException("cannot create backup staging directory")
 
                 progress(Str.get(R.string.backing_up_plugins_plugins_size, plugins.size))
                 val pluginDir = File(Constants.PLUGIN_DIR)
@@ -131,7 +130,7 @@ class BackupRepositoryImpl(
                         date = backupFile.lastModified(),
                         pluginCount = plugins.size
                     )
-                    _backups.value = (_backups.value + backupInfo).sortedByDescending { it.date }
+                    _backups.value = (_backups.value.filterNot { it.file == backupFile } + backupInfo).sortedByDescending { it.date }
                     Logger.success(TAG, "Backup created: ${backupFile.name}")
                     progress(Str.get(R.string.backup_complete))
                     return@withContext backupInfo
@@ -159,8 +158,8 @@ class BackupRepositoryImpl(
             try {
                 progress(Str.get(R.string.preparing_restore))
 
-                tempDir = File(Constants.TEMP_DIR, "restore_${System.currentTimeMillis()}")
-                tempDir.mkdirs()
+                tempDir = File(Constants.TEMP_DIR, "restore_${java.util.UUID.randomUUID()}")
+                if (!tempDir.mkdirs()) throw java.io.IOException("cannot create restore staging directory")
 
                 progress(Str.get(R.string.extracting_backup_file))
                 if (!fileManager.unzipFile(backup.file, tempDir)) {
@@ -182,8 +181,8 @@ class BackupRepositoryImpl(
 
                 // 暂存到 stage，原子替换前先确认已完整复制
                 progress(Str.get(R.string.restoring_plugins_2))
-                stageDir = File(Constants.TEMP_DIR, "restore_stage_${System.currentTimeMillis()}")
-                stageDir.mkdirs()
+                stageDir = File(Constants.TEMP_DIR, "restore_stage_${java.util.UUID.randomUUID()}")
+                if (!stageDir.mkdirs()) throw java.io.IOException("cannot create plugin restore stage")
                 if (!fileManager.copyDirectory(pluginsRoot, stageDir)) {
                     Logger.e(TAG, "Failed to stage backup content")
                     return@withContext false
@@ -191,7 +190,7 @@ class BackupRepositoryImpl(
 
                 // 原子替换：现目录改名为 .old，stage 顶替为现目录
                 val pluginDir = File(Constants.PLUGIN_DIR)
-                val oldName = "${Constants.PLUGIN_DIR}.old.${System.currentTimeMillis()}"
+                val oldName = "${Constants.PLUGIN_DIR}.old.${java.util.UUID.randomUUID()}"
                 oldDir = File(oldName)
                 if (pluginDir.exists()) {
                     if (!pluginDir.renameTo(oldDir)) {
@@ -203,8 +202,11 @@ class BackupRepositoryImpl(
                 if (!stageDir.renameTo(pluginDir)) {
                     // 顶替失败：回滚旧目录
                     Logger.e(TAG, "Failed to atomically replace plugin directory")
-                    if (oldDir.exists()) oldDir.renameTo(pluginDir)
-                    oldDir = null
+                    if (oldDir.exists() && !oldDir.renameTo(pluginDir)) {
+                        Logger.e(TAG, "Failed to restore previous plugin directory; retained at ${oldDir.absolutePath}")
+                    } else {
+                        oldDir = null
+                    }
                     return@withContext false
                 }
                 stageDir = null
@@ -213,7 +215,9 @@ class BackupRepositoryImpl(
 
                 progress(Str.get(R.string.refreshing_plugin_list))
                 // P0-3：共享目录被整份替换后，私有镜像必须跟着重建，指纹也要重写。
-                pluginManager.syncPluginBundlesAfterRestore()
+                if (!pluginManager.syncPluginBundlesAfterRestore()) {
+                    throw java.io.IOException("failed to rebuild plugin bundles from backup")
+                }
 
                 progress(Str.get(R.string.cleaning_up_temporary_files))
                 fileManager.deleteRecursively(tempDir)
@@ -222,7 +226,11 @@ class BackupRepositoryImpl(
                 loadBackups()
 
                 // 恢复全流程成功 → 才回收被顶替的旧目录
-                oldDir?.let { fileManager.deleteRecursively(it) }
+                oldDir?.let {
+                    if (!fileManager.deleteRecursively(it)) {
+                        Logger.w(TAG, "restore succeeded; previous plugin directory retained at ${it.absolutePath}")
+                    }
+                }
                 oldDir = null
 
                 Logger.success(TAG, "Backup restore successful")
@@ -230,16 +238,36 @@ class BackupRepositoryImpl(
                 return@withContext true
             } catch (e: Exception) {
                 Logger.e(TAG, "Failed to restore backup", e)
-                // G-03：状态机回滚 —— 已顶替且旧目录仍在时，删除新目录并把旧目录改名还原
+                // 回滚先挪开失败目录，旧目录恢复后才清理，避免删除中途失败破坏现场。
                 try {
                     if (swapped && oldDir != null && oldDir.exists()) {
                         val pluginDir = File(Constants.PLUGIN_DIR)
-                        fileManager.deleteRecursively(pluginDir)
-                        if (oldDir.renameTo(pluginDir)) {
+                        val failedDir = File(pluginDir.parentFile, ".${pluginDir.name}.failed_${java.util.UUID.randomUUID()}")
+                        val movedFailed = !pluginDir.exists() || pluginDir.renameTo(failedDir)
+                        if (!movedFailed) {
+                            Logger.e(TAG, "cannot move failed restore directory; old plugins retained at ${oldDir.absolutePath}")
+                        } else if (oldDir.renameTo(pluginDir)) {
                             Logger.i(TAG, "restore: rollback succeeded, previous plugin dir restored")
                             oldDir = null
+                            fileManager.deleteRecursively(failedDir)
+                            if (!pluginManager.syncPluginBundlesAfterRestore()) {
+                                Logger.e(TAG, "restore rollback completed but previous plugin bundles could not all be rebuilt")
+                            }
                         } else {
+                            if (failedDir.exists() && !failedDir.renameTo(pluginDir)) {
+                                Logger.e(TAG, "failed restore content retained at ${failedDir.absolutePath}")
+                            }
                             Logger.e(TAG, "Failed to rollback restore")
+                        }
+                    } else if (swapped && oldDir != null) {
+                        // 恢复前没有共享插件目录：失败时把新目录移出正式位置，回到原先的空状态。
+                        // 保留失败内容供人工恢复，不能把失败的备份继续当成已安装插件使用。
+                        val pluginDir = File(Constants.PLUGIN_DIR)
+                        val failedDir = File(pluginDir.parentFile, ".${pluginDir.name}.failed_${java.util.UUID.randomUUID()}")
+                        if (pluginDir.exists() && !pluginDir.renameTo(failedDir)) {
+                            Logger.e(TAG, "cannot move failed restore directory; content remains at ${pluginDir.absolutePath}")
+                        } else if (failedDir.exists()) {
+                            Logger.e(TAG, "failed restore content retained at ${failedDir.absolutePath}; no previous plugin directory existed")
                         }
                     }
                 } catch (rollback: Exception) {

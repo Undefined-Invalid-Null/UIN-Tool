@@ -2692,6 +2692,8 @@ Continue?</string>
     <string name="style_neumorphism_subtitle">Soft shadows and embossed effects</string>
     <string name="style_miuix_title">Miuix</string>
     <string name="style_miuix_subtitle">HyperOS style: centered top bar, capsule buttons, squircle cards, larger type and elastic scrolling</string>
+    <string name="style_liquidglass_title">Liquid Glass</string>
+    <string name="style_liquidglass_subtitle">Translucent glass over the page background: blur, refraction edges, capsule buttons and large rounded cards</string>
     <string name="current_style">Current style: %1$s</string>
     <string name="border_settings">Border thickness settings</string>
     <string name="border_settings_coming_soon">Border thickness settings coming soon</string>

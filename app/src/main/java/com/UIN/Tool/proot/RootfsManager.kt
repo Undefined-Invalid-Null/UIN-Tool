@@ -54,11 +54,26 @@ object RootfsManager {
     @Volatile
     private var listCacheKey: Long = Long.MIN_VALUE
 
+    private fun requireSafeContainerName(name: String) {
+        require(
+            name.isNotBlank() && name == name.trim() && name != "." && name != ".." &&
+                '/' !in name && '\\' !in name && '\u0000' !in name
+        ) { "invalid container name" }
+    }
+
     fun containersDir(context: Context): File =
         File(context.filesDir, CONTAINERS_DIR)
 
-    fun containerDir(context: Context, name: String): File =
-        File(containersDir(context), name)
+    fun containerDir(context: Context, name: String): File {
+        requireSafeContainerName(name)
+        val root = containersDir(context).canonicalFile
+        if (File(root, name).exists() && java.nio.file.Files.isSymbolicLink(File(root, name).toPath())) {
+            throw IllegalArgumentException("container directory cannot be a symbolic link")
+        }
+        val dir = File(root, name).canonicalFile
+        require(dir.parentFile == root) { "container path escapes container root" }
+        return dir
+    }
 
     fun rootfsDir(context: Context, name: String): File =
         File(containerDir(context, name), "rootfs")
@@ -137,30 +152,40 @@ object RootfsManager {
     }
 
     /**
-     * D-03/D-04：安装事务收尾。
-     * 顺序：删除旧目录 → staging 原子改名 → 全部成功后才写 .setup-complete 标记。
-     * 任一步返回 false/抛异常都清理 staging 并返回 failure，
-     * 杜绝原先「deleteRecursively/renameTo 返回值被忽略 → 无条件写标记 →
-     * 把被部分删除的旧 rootfs 判成就绪」的问题。
+     * 安装事务收尾：旧目录先改名留存，staging 发布并写好标记后才清理备份。
+     * 发布或标记失败时恢复旧目录，避免替换失败后丢失原 rootfs。
      */
     private fun finalizeInstall(stagingDir: File, destDir: File, label: String): Result<Unit> {
+        val backupDir = File(destDir.parentFile, ".${destDir.name}.rollback_${System.nanoTime()}")
+        var oldMoved = false
+        var newPublished = false
         try {
-            if (destDir.exists() && !destDir.deleteRecursively()) {
-                Logger.e(TAG, "RootfsManager: $label failed to delete old container dir: ${destDir.absolutePath}")
-                stagingDir.deleteRecursively()
-                return Result.failure(java.io.IOException("failed to clean old container dir: ${destDir.name}"))
+            if (destDir.exists()) {
+                if (!destDir.renameTo(backupDir)) {
+                    throw java.io.IOException("failed to preserve old container dir: ${destDir.name}")
+                }
+                oldMoved = true
             }
             if (!stagingDir.renameTo(destDir)) {
-                Logger.e(TAG, "RootfsManager: $label staging rename failed: ${stagingDir.name} -> ${destDir.name}")
-                stagingDir.deleteRecursively()
-                return Result.failure(java.io.IOException("failed to rename staged container dir: ${destDir.name}"))
+                throw java.io.IOException("failed to rename staged container dir: ${destDir.name}")
             }
-            if (!File(destDir, SETUP_MARKER).createNewFile()) {
-                Logger.w(TAG, "RootfsManager: $label failed to create ready marker (file may already exist)")
+            newPublished = true
+            val marker = File(destDir, SETUP_MARKER)
+            if (!marker.exists() && !marker.createNewFile()) {
+                throw java.io.IOException("failed to create ready marker: ${destDir.name}")
+            }
+            if (oldMoved && !backupDir.deleteRecursively()) {
+                Logger.w(TAG, "RootfsManager: $label installed; old container backup retained at ${backupDir.absolutePath}")
             }
             return Result.success(Unit)
         } catch (e: Exception) {
             Logger.e(TAG, "RootfsManager: $label finalize failed", e)
+            if (newPublished && destDir.exists() && !destDir.deleteRecursively()) {
+                Logger.e(TAG, "RootfsManager: failed to remove incomplete replacement: ${destDir.absolutePath}")
+            }
+            if (oldMoved && backupDir.exists() && !backupDir.renameTo(destDir)) {
+                Logger.e(TAG, "RootfsManager: old container retained for manual recovery at ${backupDir.absolutePath}")
+            }
             if (stagingDir.exists()) stagingDir.deleteRecursively()
             return Result.failure(e)
         }
@@ -217,11 +242,12 @@ object RootfsManager {
         context: Context,
         containerName: String,
         assetName: String,
+        forceReplace: Boolean = false,
         onProgress: ((entryCount: Int, entryName: String) -> Unit)? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val lock = lockFor(containerName)
         lock.withLock {
-            if (isContainerReady(context, containerName)) {
+            if (!forceReplace && isContainerReady(context, containerName)) {
                 Logger.i(TAG, "RootfsManager: container '$containerName' already ready, skip install")
                 return@withContext Result.success(Unit)
             }
@@ -232,7 +258,9 @@ object RootfsManager {
                 // D-04：先清理上次失败残留的 staging（原为仅解压前清理，异常路径会永久残留）
                 if (stagingDir.exists()) {
                     Logger.i(TAG, "RootfsManager: cleaning leftover staging dir")
-                    stagingDir.deleteRecursively()
+                    if (!stagingDir.deleteRecursively()) {
+                        throw java.io.IOException("failed to clean leftover staging dir: ${stagingDir.name}")
+                    }
                 }
 
                 // D-04：解压前预检可用空间，避免解到一半 ENOSPC 留下残缺 rootfs。
@@ -251,7 +279,9 @@ object RootfsManager {
                 }
 
                 val rootfsDest = File(stagingDir, "rootfs")
-                rootfsDest.mkdirs()
+                if (!rootfsDest.mkdirs() && !rootfsDest.isDirectory) {
+                    throw java.io.IOException("failed to create rootfs staging directory")
+                }
 
                 Logger.i(TAG, "RootfsManager: extracting rootfs...")
                 var entryCount = 0
@@ -332,7 +362,9 @@ object RootfsManager {
             val destDir = containerDir(context, containerName)
             val stagingDir = File(destDir.parent, "${containerName}.staging")
             try {
-                if (stagingDir.exists()) stagingDir.deleteRecursively()
+                if (stagingDir.exists() && !stagingDir.deleteRecursively()) {
+                    throw java.io.IOException("failed to clean leftover staging dir: ${stagingDir.name}")
+                }
 
                 // D-04：解压前预检可用空间（merged-usr rootfs 解压物约为压缩包 8 倍）
                 val compressedBytes = tarFile.length()
@@ -347,7 +379,9 @@ object RootfsManager {
                 }
 
                 val rootfsDest = File(stagingDir, "rootfs")
-                rootfsDest.mkdirs()
+                if (!rootfsDest.mkdirs() && !rootfsDest.isDirectory) {
+                    throw java.io.IOException("failed to create rootfs staging directory")
+                }
 
                 val totalBytes = tarFile.length()
                 var entryCount = 0
@@ -404,10 +438,9 @@ object RootfsManager {
 
     suspend fun resetContainer(context: Context, name: String): Result<Unit> {
         Logger.i(TAG, "RootfsManager: resetting container '$name'")
-        deleteContainer(context, name)
         val assetName = com.UIN.Tool.plugin.ProotContainerManager.findRootfsAsset(context, name)
             ?: return Result.failure(IllegalStateException("No rootfs asset found for container '$name'"))
-        return installFromAsset(context, name, assetName)
+        return installFromAsset(context, name, assetName, forceReplace = true)
     }
 
     fun getContainerInfo(context: Context, name: String): ContainerInfo? {
@@ -445,6 +478,7 @@ object RootfsManager {
     ): Result<File> = withContext(Dispatchers.IO) {
         // D-10：导出与安装/删除互斥（否则可能导出到一半目录被换掉）
         lockFor(name).withLock {
+            var exportStaging: File? = null
             try {
                 // Cap compression level based on available memory to prevent OOM
                 val runtime = Runtime.getRuntime()
@@ -462,8 +496,16 @@ object RootfsManager {
                 if (!rootfs.exists() || !rootfs.isDirectory) {
                     return@withContext Result.failure(IllegalStateException("Rootfs not found for '$name'"))
                 }
-                outputDir.mkdirs()
+                if (!outputDir.isDirectory && !outputDir.mkdirs()) throw java.io.IOException("cannot create export directory")
+                val exportPath = outputDir.canonicalPath
+                val rootfsPath = rootfs.canonicalPath
+                if (exportPath == rootfsPath || exportPath.startsWith(rootfsPath + File.separator)) {
+                    throw java.io.IOException("export directory is inside container rootfs")
+                }
                 val outFile = File(outputDir, "${name}-rootfs.tar.zst")
+                val staging = File(outputDir, ".${outFile.name}.${java.util.UUID.randomUUID()}.part")
+                exportStaging = staging
+                if (outFile.exists() && !outFile.isFile) throw java.io.IOException("export target is not a file")
 
                 val excludeDirs = setOf("tmp", "proc", "sys", "dev", "run")
                 val excludeFiles = setOf(".setup-complete")
@@ -477,24 +519,26 @@ object RootfsManager {
                 val items = mutableListOf<ExportItem>()
                 val hardLinkSeen = HashMap<Any, String>()
                 var totalBytes = 0L
-                rootfs.walkTopDown().forEach { file ->
+                fun collectExport(file: File) {
                     val relPath = file.toRelativeString(rootfs)
-                    if (relPath.isBlank()) return@forEach
-                    val topDir = relPath.split("/").firstOrNull() ?: return@forEach
-                    if (topDir in excludeDirs) return@forEach
-                    if (file.name in excludeFiles) return@forEach
+                    val topDir = relPath.substringBefore('/')
+                    if (topDir in excludeDirs || file.name in excludeFiles) return
                     val attrs = try {
                         Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
                     } catch (ex: Exception) {
-                        Logger.w(TAG, "RootfsManager: failed to read attributes $relPath: ${ex.message}")
-                        null
-                    } ?: return@forEach
+                        throw java.io.IOException("failed to read export attributes: $relPath", ex)
+                    }
                     when {
                         attrs.isSymbolicLink -> {
-                            val target = runCatching { Files.readSymbolicLink(file.toPath()).toString() }.getOrNull()
+                            val target = Files.readSymbolicLink(file.toPath()).toString()
                             items.add(ExportItem(file, relPath, TarArchiveEntry.LF_SYMLINK, target))
                         }
-                        attrs.isDirectory -> items.add(ExportItem(file, relPath, TarArchiveEntry.LF_DIR, null))
+                        attrs.isDirectory -> {
+                            if (relPath.isNotBlank()) items.add(ExportItem(file, relPath, TarArchiveEntry.LF_DIR, null))
+                            val children = file.listFiles()
+                                ?: throw java.io.IOException("cannot list export directory: ${file.path}")
+                            children.forEach { collectExport(it) }
+                        }
                         attrs.isRegularFile -> {
                             val key = attrs.fileKey()
                             val first = key?.let { hardLinkSeen[it] }
@@ -509,11 +553,12 @@ object RootfsManager {
                         else -> Logger.d(TAG, "RootfsManager: skipping special type $relPath")
                     }
                 }
+                collectExport(rootfs)
                 val totalFiles = items.size
                 var fileCount = 0
                 var bytesWritten = 0L
 
-                FileOutputStream(outFile).use { fos ->
+                FileOutputStream(staging).use { fos ->
                     ZstdOutputStream(fos, safeLevel).use { zstOut ->
                         TarArchiveOutputStream(zstOut).use { tar ->
                             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
@@ -566,6 +611,18 @@ object RootfsManager {
                     }
                 }
 
+                if (!staging.renameTo(outFile)) {
+                    val rollback = File(outputDir, ".${outFile.name}.rollback_${java.util.UUID.randomUUID()}")
+                    val hadTarget = outFile.exists()
+                    if (hadTarget && !outFile.renameTo(rollback)) throw java.io.IOException("cannot preserve previous export")
+                    if (!staging.renameTo(outFile)) {
+                        if (hadTarget && !rollback.renameTo(outFile)) {
+                            throw java.io.IOException("export publish failed; original retained at ${rollback.path}")
+                        }
+                        throw java.io.IOException("cannot publish container export")
+                    }
+                    if (hadTarget && !rollback.delete()) Logger.w(TAG, "previous export retained at ${rollback.path}")
+                }
                 val elapsed = System.currentTimeMillis() - startTime
                 val sizeMB = outFile.length() / (1024.0 * 1024.0)
                 Logger.i(TAG, "RootfsManager: export done '$name' -> %.1f MB, took %dms".format(java.util.Locale.US, sizeMB, elapsed))
@@ -573,6 +630,8 @@ object RootfsManager {
             } catch (e: Exception) {
                 Logger.e(TAG, "RootfsManager: export container '$name' failed", e)
                 Result.failure(e)
+            } finally {
+                exportStaging?.let { if (it.exists()) it.delete() }
             }
             }
     }
@@ -603,11 +662,18 @@ object RootfsManager {
 
                 when {
                     e.isDirectory -> {
-                        outFile.mkdirs()
+                        if (java.nio.file.Files.isSymbolicLink(outFile.toPath()) ||
+                            (outFile.exists() && !outFile.isDirectory)
+                        ) deleteIfExists(outFile)
+                        if (!outFile.isDirectory && !outFile.mkdirs()) {
+                            throw java.io.IOException("cannot create rootfs directory: $normalized")
+                        }
                         setFilePermissions(outFile, e.mode)
                     }
                     e.isSymbolicLink -> {
-                        outFile.parentFile?.mkdirs()
+                        val parent = outFile.parentFile
+                            ?: throw java.io.IOException("symlink has no parent: $normalized")
+                        if (!parent.isDirectory && !parent.mkdirs()) throw java.io.IOException("cannot create symlink parent: $normalized")
                         deleteIfExists(outFile)
                         try {
                             val linkName = e.linkName.orEmpty()
@@ -632,13 +698,15 @@ object RootfsManager {
                                 Logger.w(TAG, "RootfsManager: rejected escaping symlink: $normalized -> $linkName")
                             }
                         } catch (ex: Exception) {
-                            Logger.w(TAG, "RootfsManager: cannot create symlink $normalized: ${ex.message}")
+                            throw java.io.IOException("cannot create rootfs symlink $normalized", ex)
                         }
                     }
                     e.isLink -> {
                         // Hard link → copy file content (Android doesn't support Os.link)
                         // Matches proot-distro behavior: materializes hard links as regular files
-                        outFile.parentFile?.mkdirs()
+                        val parent = outFile.parentFile
+                            ?: throw java.io.IOException("hardlink has no parent: $normalized")
+                        if (!parent.isDirectory && !parent.mkdirs()) throw java.io.IOException("cannot create hardlink parent: $normalized")
                         deleteIfExists(outFile)
                         try {
                             val linkName = e.linkName.orEmpty()
@@ -647,7 +715,7 @@ object RootfsManager {
                                 // H-5：目标必须 canonical 后仍在 rootfs 内，否则可能把宿主文件复制进容器。
                                 val targetFile = resolveLinkTarget(destDir, rootCanonical, normalizedTarget)
                                 if (targetFile == null) {
-                                    Logger.w(TAG, "RootfsManager: rejected escaping hardlink: $normalized -> $linkName")
+                                    throw java.io.IOException("rejected escaping rootfs hardlink: $normalized -> $linkName")
                                 } else if (targetFile.exists() && targetFile.isFile) {
                                     targetFile.copyTo(outFile, overwrite = true)
                                     // Use target file's permissions if link entry mode is 0
@@ -662,12 +730,16 @@ object RootfsManager {
                                 }
                             }
                         } catch (ex: Exception) {
-                            Logger.w(TAG, "RootfsManager: failed to copy hardlink $normalized: ${ex.message}")
+                            throw java.io.IOException("failed to materialize rootfs hardlink $normalized", ex)
                         }
                     }
                     e.isFile -> {
-                        outFile.parentFile?.mkdirs()
-                        if (outFile.exists() && outFile.isDirectory) outFile.deleteRecursively()
+                        val parent = outFile.parentFile
+                            ?: throw java.io.IOException("file entry has no parent: $normalized")
+                        if (!parent.isDirectory && !parent.mkdirs()) throw java.io.IOException("cannot create file parent: $normalized")
+                        if (java.nio.file.Files.isSymbolicLink(outFile.toPath()) ||
+                            (outFile.exists() && outFile.isDirectory)
+                        ) deleteIfExists(outFile)
                         FileOutputStream(outFile).use { out ->
                             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                             var read: Int
@@ -692,8 +764,7 @@ object RootfsManager {
             for ((entryPath, targetPath, mode) in pending) {
                 val targetFile = resolveLinkTarget(destDir, rootCanonical, targetPath)
                 if (targetFile == null) {
-                    Logger.w(TAG, "RootfsManager: rejected escaping deferred hardlink: $entryPath -> $targetPath")
-                    continue
+                    throw java.io.IOException("rejected escaping deferred rootfs hardlink: $entryPath -> $targetPath")
                 }
                 if (!targetFile.exists() || !targetFile.isFile) {
                     unresolved.add(Triple(entryPath, targetPath, mode))
@@ -701,7 +772,9 @@ object RootfsManager {
                 }
                 try {
                     val outFile = File(destDir, entryPath)
-                    outFile.parentFile?.mkdirs()
+                    val parent = outFile.parentFile
+                        ?: throw java.io.IOException("deferred hardlink has no parent: $entryPath")
+                    if (!parent.isDirectory && !parent.mkdirs()) throw java.io.IOException("cannot create deferred hardlink parent: $entryPath")
                     deleteIfExists(outFile)
                     targetFile.copyTo(outFile, overwrite = true)
                     val resolvedMode = if (mode != 0) mode else {
@@ -710,14 +783,12 @@ object RootfsManager {
                     setFilePermissions(outFile, resolvedMode)
                     Logger.d(TAG, "RootfsManager: hardlink->copy (deferred): $entryPath <- $targetPath")
                 } catch (ex: Exception) {
-                    Logger.w(TAG, "RootfsManager: deferred hardlink failed $entryPath: ${ex.message}")
+                    throw java.io.IOException("failed to materialize deferred rootfs hardlink $entryPath", ex)
                 }
             }
             if (unresolved.size == pending.size) {
-                unresolved.forEach { (p, t) ->
-                    Logger.w(TAG, "RootfsManager: hard link target not found: $t for $p")
-                }
-                break
+                val (path, target) = unresolved.first()
+                throw java.io.IOException("rootfs hardlink target not found: $target for $path")
             }
             pending = unresolved
         }
@@ -753,9 +824,10 @@ object RootfsManager {
     }
 
     private fun deleteIfExists(file: File) {
-        if (file.exists()) {
-            if (file.isDirectory) file.deleteRecursively() else file.delete()
-        }
+        val isSymlink = java.nio.file.Files.isSymbolicLink(file.toPath())
+        if (!file.exists() && !isSymlink) return
+        val deleted = if (isSymlink || !file.isDirectory) file.delete() else file.deleteRecursively()
+        if (!deleted) throw java.io.IOException("cannot replace rootfs entry: ${file.path}")
     }
 
     private fun setFilePermissions(file: File, mode: Int) {
@@ -778,12 +850,22 @@ object RootfsManager {
      * 且目标不存在 → FileNotFoundException → 整个安装在 rename 之前失败，只剩 staging 残留。
      * 现在先判 isSymbolicLink（是则删掉链接本身，绝不跟随写到容器外），失败也不影响后续步骤。
      */
-    private fun writeHostFile(target: File, content: String) {
+    private fun writeHostFile(rootfs: File, target: File, content: String) {
         runCatching {
-            target.parentFile?.mkdirs()
+            val rootPath = rootfs.canonicalPath
+            val parent = target.parentFile ?: throw java.io.IOException("${target.name} has no parent")
+            if (!parent.isDirectory && !parent.mkdirs()) throw java.io.IOException("cannot create ${target.name} parent")
+            val parentPath = parent.canonicalPath
+            if (!parentPath.startsWith(rootPath + File.separator)) {
+                throw java.io.IOException("${target.name} parent escapes rootfs")
+            }
             if (java.nio.file.Files.isSymbolicLink(target.toPath())) {
                 Logger.w(TAG, "RootfsManager: ${target.name} is a symlink, deleting and recreating")
-                target.delete()
+                if (!target.delete()) throw java.io.IOException("cannot remove ${target.name} symlink")
+            }
+            val targetPath = target.canonicalPath
+            if (!targetPath.startsWith(rootPath + File.separator)) {
+                throw java.io.IOException("${target.name} escapes rootfs")
             }
             target.writeText(content)
         }.onFailure { e ->
@@ -793,7 +875,7 @@ object RootfsManager {
 
     private fun generateResolvConf(rootfs: File) {
         val resolv = File(rootfs, "etc/resolv.conf")
-        writeHostFile(resolv, 
+        writeHostFile(rootfs, resolv,
             """
             |nameserver 8.8.8.8
             |nameserver 1.1.1.1
@@ -804,17 +886,17 @@ object RootfsManager {
 
     private fun generateEtcHosts(rootfs: File) {
         val hosts = File(rootfs, "etc/hosts")
-        writeHostFile(hosts, "127.0.0.1 localhost\n")
+        writeHostFile(rootfs, hosts, "127.0.0.1 localhost\n")
     }
 
     private fun generateAptConfig(rootfs: File) {
         val aptConf = File(rootfs, "etc/apt/apt.conf.d/99proot-nosandbox")
-        writeHostFile(aptConf, "APT::Sandbox::User \"root\";\n")
+        writeHostFile(rootfs, aptConf, "APT::Sandbox::User \"root\";\n")
     }
 
     private fun generateDpkgConfig(rootfs: File) {
         val dpkgConf = File(rootfs, "etc/dpkg/dpkg.cfg.d/force-unsafe-io")
-        writeHostFile(dpkgConf, "force-unsafe-io\n")
+        writeHostFile(rootfs, dpkgConf, "force-unsafe-io\n")
     }
 
     private fun calculateDirSize(dir: File): Long {

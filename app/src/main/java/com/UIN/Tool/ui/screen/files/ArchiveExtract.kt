@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import com.UIN.Tool.R
+import com.UIN.Tool.utils.AppLog
 import com.UIN.Tool.utils.Str
 import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.io.inputstream.ZipInputStream
@@ -44,8 +45,10 @@ import java.io.InputStream
  */
 object ArchiveExtract {
 
+    private const val TAG = "ArchiveExtract"
     private const val BUFFER = 64 * 1024
     private const val REPORT_INTERVAL_MS = 60L
+    private class StorageBudgetException : IOException("archive output exceeds available storage budget")
 
     /**
      * @param sources 虚拟路径（`x.zip!/src/Main.kt`）包成的 [File]；只取其 path 字符串用。
@@ -121,6 +124,23 @@ object ArchiveExtract {
 
         return try {
             withContext(Dispatchers.IO) {
+                val targetRoot = targetDir.canonicalFile
+                // Leave a small reserve for filesystem metadata and app state; abort before an
+                // archive can consume the device's remaining storage through expansion.
+                val outputBudget = (targetRoot.usableSpace - 32L * 1024 * 1024).coerceAtLeast(0L)
+                var actualOutputBytes = 0L
+                val targetPrefix = targetRoot.path.let {
+                    if (it.endsWith(File.separator)) it else "$it${File.separator}"
+                }
+                // 规范化条目名只能挡住字面上的 ../；目标中已有的符号链接
+                // 仍可能指向目录外。映射与实际写入前都检查真实落点。
+                fun checkedDestination(dest: File): File {
+                    val canonical = dest.canonicalFile
+                    if (!canonical.path.startsWith(targetPrefix) || canonical == targetRoot) {
+                        throw IOException("extraction path escapes target directory: ${dest.path}")
+                    }
+                    return dest
+                }
                 // ── 1. 先读条目表 ──
                 // 一举两得：算得出总字节（进度条第 5 层的分母），也量得准源大小 ——
                 // 撞名框里那句「已存在且相同，跳过？」靠的就是 sourceSize/sourceModified，
@@ -206,17 +226,17 @@ object ArchiveExtract {
                 val rootOf = LinkedHashMap<String, Root>()
                 for (r in roots) {
                     if (r.skip) continue
-                    if (rootIsDir[r.internalRoot] == true) ensureDir(r.destRoot, created)
+                    checkedDestination(r.destRoot)
                 }
                 for (e in all) {
                     if (e.isDir) continue
                     val r = roots.firstOrNull { !it.skip && e.path.matches(it.internalRoot) } ?: continue
-                    wanted[e.path] = if (e.path == r.internalRoot) {
+                    wanted[e.path] = checkedDestination(if (e.path == r.internalRoot) {
                         // 根本身就是个文件：落点的文件名 = 目标目录里那个名字
                         r.destRoot
                     } else {
                         File(r.destRoot, e.path.removePrefix("${r.internalRoot}/"))
-                    }
+                    })
                     rootOf[e.path] = r
                 }
                 // 目录条目单独收一份：原来只建「根是目录」那一个，嵌套目录全靠
@@ -227,8 +247,14 @@ object ArchiveExtract {
                     if (!e.isDir) continue
                     val r = roots.firstOrNull { !it.skip && e.path.matches(it.internalRoot) } ?: continue
                     if (e.path == r.internalRoot) continue
-                    dirs[e.path] = File(r.destRoot, e.path.removePrefix("${r.internalRoot}/"))
+                    dirs[e.path] = checkedDestination(File(r.destRoot, e.path.removePrefix("${r.internalRoot}/")))
                     rootOf[e.path] = r
+                }
+                // 所有落点确认未越界后才创建目录，避免校验半途失败留下新目录。
+                for (r in roots) {
+                    if (!r.skip && rootIsDir[r.internalRoot] == true) {
+                        ensureDir(checkedDestination(r.destRoot), created)
+                    }
                 }
 
                 val activeRoots = roots.filter { !it.skip }
@@ -282,7 +308,7 @@ object ArchiveExtract {
                         val dir = dirs[name] ?: return@extractPass
                         val r = rootOf[name] ?: return@extractPass
                         try {
-                            ensureDir(dir, created)
+                            ensureDir(checkedDestination(dir), created)
                             report(name)
                         } catch (e: CancellationException) {
                             throw e
@@ -295,32 +321,60 @@ object ArchiveExtract {
                     val dst = wanted[name] ?: return@extractPass
                     val r = rootOf[name] ?: return@extractPass
                     try {
+                        checkedDestination(dst)
+                        if (dst.exists() && !dst.isFile) throw IOException("target is not a file: ${dst.path}")
                         ensureParent(dst, created)
-                        // 用户反馈 e15 P0-1：同 FileOps —— 就地覆盖之前先把旧文件的副本
-                        // 送进回收站。原文件仍在原地，下面那条记账照常按「是否已存在」判。
-                        if (dst.exists()) RecycleBin.preserve(dst)
-                        // 只给**本次新建**的文件记账：覆盖掉的那几个要是也记了，
-                        // 取消时会连用户原有的数据一起删 —— 那是拿「取消」毁文件。
-                        if (!dst.exists()) created.add(dst)
-                        FileOutputStream(dst).use { outs ->
-                            data.use { ins ->
-                                val buf = ByteArray(BUFFER)
-                                while (true) {
-                                    currentCoroutineContext().ensureActive()
-                                    val n = ins.read(buf)
-                                    if (n < 0) break
-                                    outs.write(buf, 0, n)
-                                    doneBytes += n
-                                    report(name)
+                        val parent = dst.parentFile ?: throw IOException("destination has no parent: ${dst.path}")
+                        val staging = File(parent, ".${dst.name}.extract_${java.util.UUID.randomUUID()}")
+                        try {
+                            FileOutputStream(staging).use { outs ->
+                                data.use { ins ->
+                                    val buf = ByteArray(BUFFER)
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val n = ins.read(buf)
+                                        if (n < 0) break
+                                        if (Long.MAX_VALUE - actualOutputBytes < n ||
+                                            actualOutputBytes + n > outputBudget
+                                        ) throw StorageBudgetException()
+                                        actualOutputBytes += n
+                                        outs.write(buf, 0, n)
+                                        doneBytes += n
+                                        report(name)
+                                    }
+                                    outs.fd.sync()
                                 }
-                                outs.fd.sync()
                             }
+                            currentCoroutineContext().ensureActive()
+                            // 旧内容先复制到回收站；写入暂存件失败时目标一直保留原样。
+                            val hadTarget = dst.exists()
+                            if (hadTarget) RecycleBin.preserve(dst)
+                            if (!staging.renameTo(dst)) {
+                                val rollback = File(parent, ".${dst.name}.rollback_${java.util.UUID.randomUUID()}")
+                                if (hadTarget && !dst.renameTo(rollback)) {
+                                    throw IOException("cannot preserve existing file: ${dst.path}")
+                                }
+                                if (!staging.renameTo(dst)) {
+                                    if (hadTarget && !rollback.renameTo(dst)) {
+                                        throw IOException("cannot publish extracted file; original retained at ${rollback.path}")
+                                    }
+                                    throw IOException("cannot publish extracted file: ${dst.path}")
+                                }
+                                if (hadTarget && !rollback.delete()) {
+                                    AppLog.w(TAG, "extracted file saved; previous copy retained at ${rollback.absolutePath}")
+                                }
+                            }
+                            if (!hadTarget) created.add(dst)
+                        } finally {
+                            if (staging.exists()) staging.delete()
                         }
                         if (restoreTimestamps && modified > 0) dst.setLastModified(modified)
                         written += name
                         rootDone[r.internalRoot] = (rootDone[r.internalRoot] ?: 0) + 1
                         report(name)
                     } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: StorageBudgetException) {
                         throw e
                     } catch (e: Exception) {
                         // 单条失败不中断整批，但**这条根算失败**，收尾必须报出来 —— 不做静默失败
@@ -357,6 +411,10 @@ object ArchiveExtract {
                 )
             }
             OpResult(true, 0, 0, null)
+        } catch (e: Exception) {
+            withContext(NonCancellable) { cleanup(created) }
+            AppLog.e(TAG, "archive extraction failed: $archivePath", e)
+            OpResult(false, 0, sources.size, e.message ?: e.javaClass.simpleName)
         }
     }
 
@@ -591,7 +649,11 @@ object ArchiveExtract {
                     val lfh = z.getNextEntry() ?: break
                     val rawName = lfh.fileName ?: break
                     val name = rawName.removeSuffix("/")
-                    if (name.isEmpty()) continue
+                    if (name.isEmpty()) {
+                        // 空名字/根目录也必须消费当前 entry，否则后续条目会从正文中间读取。
+                        drainQuietly(z)
+                        continue
+                    }
                     // 必须走 Epoch 那个 getter：zip4j 在 header 里存的是**原始 DOS 时间**
                     // （读进来直接塞进去，没换算过），直接拿会得到一个 1980 年附近的「毫秒数」，
                     // 还原时间戳时整批文件的日期就全歪了。≤0 的由 body 那侧的 `> 0` 挡掉。

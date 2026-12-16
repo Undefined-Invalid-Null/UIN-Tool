@@ -165,10 +165,11 @@ fun RepoScreen() {
                         containerColor = MaterialTheme.colorScheme.background,
                         autoFocus = false
                     )
-                    ExposedDropdownMenu(
+                    // 形态与其它下拉菜单一致（surface_variant + 皮肤圆角 + 细描边），
+                    // 不再用页面底色，避免液态玻璃 / miuix 下出现另一种白底浮层。
+                    UnifiedExposedDropdownMenu(
                         expanded = sourceDropdownExpanded,
-                        onDismissRequest = { sourceDropdownExpanded = false },
-                        containerColor = MaterialTheme.colorScheme.background
+                        onDismissRequest = { sourceDropdownExpanded = false }
                     ) {
                         UnifiedDropdownMenuItem(
                             text = { Text(Str.get(R.string.all_sources), color = MaterialTheme.colorScheme.onSurface) },

@@ -207,16 +207,21 @@ object PluginBackendManager {
 
             if (!isPortOpen(port)) {
                 // 端口已关：后端已死（supervisor 空闲回收 / 进程崩溃），清理宿主侧状态
-                runningProcesses.remove(pluginId)
-                runningPorts.remove(pluginId)
-                startTimes.remove(pluginId)
-                processPids.remove(pluginId)
-                lastRequestTimes.remove(pluginId)
-                keyToPluginIds.remove(pluginId)
-                if (isRealTermux) {
-                    SharedSupervisor.clearBackendRecord(pluginId)
+                synchronized(processLocks.computeIfAbsent(pluginId) { Any() }) {
+                    // 启动/停止与这里共用同一把锁；再次确认端口仍是本轮看到的端口。
+                    if (runningPorts[pluginId] != port) return@synchronized
+                    if (isPortOpen(port)) return@synchronized
+                    // 内置模式可能仍在等待健康检查，进程活着不代表端口已经监听。
+                    if (runningProcesses[pluginId]?.isAlive == true) return@synchronized
+                    runningProcesses.remove(pluginId)
+                    runningPorts.remove(pluginId, port)
+                    startTimes.remove(pluginId)
+                    processPids.remove(pluginId)
+                    lastRequestTimes.remove(pluginId)
+                    keyToPluginIds.remove(pluginId)
+                    if (isRealTermux) SharedSupervisor.clearBackendRecord(pluginId)
+                    Logger.w(TAG, Str.get(R.string.backend_dead_idle_recycled_pluginid, pluginId))
                 }
-                Logger.w(TAG, Str.get(R.string.backend_dead_idle_recycled_pluginid, pluginId))
             } else if (!isRealTermux) {
                 // 内置 Termux：宿主直接杀
                 // CUI 终端直接请求后端，宿主看不到这些请求，lastRequestTimes 不会更新。
@@ -860,8 +865,11 @@ object PluginBackendManager {
                 } else {
                     Logger.e(TAG, Str.get(R.string.backend_process_exited))
                     process.destroy()
-                    runningProcesses.remove(key)
-                    runningPorts.remove(key)
+                    if (runningProcesses.remove(key, process)) {
+                        runningPorts.remove(key)
+                        startTimes.remove(key)
+                        processPids.remove(key)
+                    }
                     return false
                 }
             }
@@ -1094,20 +1102,22 @@ object PluginBackendManager {
     private fun monitorOutput(pluginId: String, process: Process, isProot: Boolean) {
         Thread {
             try {
-                val reader = process.inputStream.bufferedReader()
-                reader.lineSequence().forEach { line ->
+                process.inputStream.bufferedReader().use { reader ->
+                    reader.lineSequence().forEach { line ->
                     // proot 容器内后端输出日志级别提到 INFO，便于定位容器内启动/报错
-                    if (isProot) Logger.i("Backend[$pluginId]", "[stdout] $line")
-                    else Logger.d("Backend[$pluginId]", "[stdout] $line")
+                        if (isProot) Logger.i("Backend[$pluginId]", "[stdout] $line")
+                        else Logger.d("Backend[$pluginId]", "[stdout] $line")
+                    }
                 }
             } catch (_: Exception) { }
         }.start()
 
         Thread {
             try {
-                val reader = process.errorStream.bufferedReader()
-                reader.lineSequence().forEach { line ->
-                    Logger.e("Backend[$pluginId]", "[stderr] $line")
+                process.errorStream.bufferedReader().use { reader ->
+                    reader.lineSequence().forEach { line ->
+                        Logger.e("Backend[$pluginId]", "[stderr] $line")
+                    }
                 }
             } catch (_: Exception) { }
         }.start()
@@ -1116,13 +1126,19 @@ object PluginBackendManager {
             try {
                 val exitCode = process.waitFor()
                 Logger.d("Backend[$pluginId]", Str.get(R.string.process_exited_code_exitcode, exitCode))
-                val duration = System.currentTimeMillis() - (startTimes[pluginId] ?: System.currentTimeMillis())
-                Logger.d("Backend[$pluginId]", Str.get(R.string.runtime_duration_ms, duration))
-                runningProcesses.remove(pluginId)
-                runningPorts.remove(pluginId)
-                startTimes.remove(pluginId)
-                processPids.remove(pluginId)
-                keyToPluginIds.remove(pluginId)
+                synchronized(processLocks.computeIfAbsent(pluginId) { Any() }) {
+                    // 退出回调可能晚于同键重启，只能清理仍登记为当前的这一代进程。
+                    if (runningProcesses[pluginId] !== process) return@synchronized
+                    val duration = System.currentTimeMillis() -
+                        (startTimes[pluginId] ?: System.currentTimeMillis())
+                    Logger.d("Backend[$pluginId]", Str.get(R.string.runtime_duration_ms, duration))
+                    runningProcesses.remove(pluginId, process)
+                    runningPorts.remove(pluginId)
+                    startTimes.remove(pluginId)
+                    processPids.remove(pluginId)
+                    lastRequestTimes.remove(pluginId)
+                    keyToPluginIds.remove(pluginId)
+                }
             } catch (_: Exception) { }
         }.start()
     }
@@ -1270,9 +1286,9 @@ object PluginBackendManager {
     private fun isPortOpen(port: Int): Boolean {
         if (port <= 0) return false
         return try {
-            val socket = Socket()
-            socket.connect(InetSocketAddress("127.0.0.1", port), 500)
-            socket.close()
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", port), 500)
+            }
             true
         } catch (_: Exception) {
             false

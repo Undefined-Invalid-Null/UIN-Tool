@@ -5,6 +5,8 @@ import com.UIN.Tool.utils.AppLog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * 批次56：编辑器**会话缓存** —— 关闭软件后再次打开，恢复上次的标签与未保存修改。
@@ -32,7 +34,9 @@ class EditorSessionStore(private val dir: File) {
         val edited: Boolean,
         /** 批次56 复查修：文件指纹 —— 恢复时与磁盘比对，防外部改过的文件被按旧页码写坏。 */
         val size: Long = -1L,
-        val mtime: Long = -1L
+        val mtime: Long = -1L,
+        /** 每次保存快照独立命名；旧清单在新快照发布前始终指向旧正文。 */
+        val snapshot: String? = null
     )
 
     data class Loaded(
@@ -44,8 +48,37 @@ class EditorSessionStore(private val dir: File) {
     )
 
     private val sessionFile = File(dir, "session.json")
-    private fun draftFile(id: String) = File(dir, "draft_$id.txt")
-    private fun overlayFile(id: String, page: Int) = File(dir, "ov_${id}_$page.txt")
+
+    private fun writeAtomically(target: File, text: String) {
+        val parent = target.parentFile ?: throw IOException("session file has no parent")
+        val temp = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.tmp")
+        val backup = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.old")
+        try {
+            FileOutputStream(temp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (!temp.renameTo(target)) {
+                val hadTarget = target.exists()
+                if (hadTarget && !target.renameTo(backup)) throw IOException("cannot preserve session file: ${target.path}")
+                if (!temp.renameTo(target)) {
+                    if (hadTarget && !backup.renameTo(target)) {
+                        throw IOException("cannot publish session file; old copy retained at ${backup.path}")
+                    }
+                    throw IOException("cannot publish session file: ${target.path}")
+                }
+                if (hadTarget && !backup.delete()) AppLog.w(TAG, "previous session file retained at ${backup.path}")
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+    private fun draftFile(id: String, snapshot: String? = null) =
+        File(dir, if (snapshot.isNullOrEmpty()) "draft_$id.txt" else "draft_${id}_$snapshot.txt")
+    private fun overlayFile(id: String, page: Int, snapshot: String? = null) =
+        File(dir, if (snapshot.isNullOrEmpty()) "ov_${id}_$page.txt" else "ov_${id}_${snapshot}_$page.txt")
+    private fun isSafeId(id: String): Boolean = id.matches(Regex("[A-Za-z0-9_-]{1,64}"))
+    private fun isSafeSnapshot(snapshot: String): Boolean = snapshot.matches(Regex("[A-Za-z0-9_-]{1,64}"))
 
     @Synchronized
     fun load(): List<Loaded> {
@@ -56,7 +89,8 @@ class EditorSessionStore(private val dir: File) {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val id = o.optString("id")
-                if (id.isEmpty()) continue
+                if (!isSafeId(id)) continue
+                val snapshot = o.optString("snapshot").takeIf { isSafeSnapshot(it) }
                 val e = Entry(
                     id = id,
                     file = o.optString("file").takeIf { it.isNotEmpty() },
@@ -68,12 +102,13 @@ class EditorSessionStore(private val dir: File) {
                     page = o.optInt("page", 1).coerceAtLeast(1),
                     edited = o.optBoolean("edited"),
                     size = o.optLong("size", -1L),
-                    mtime = o.optLong("mtime", -1L)
+                    mtime = o.optLong("mtime", -1L),
+                    snapshot = snapshot
                 )
                 val draft = if (!e.windowed && e.edited) {
-                    draftFile(id).takeIf { it.isFile }?.readText()
+                    draftFile(id, snapshot).takeIf { it.isFile }?.readText()
                 } else null
-                val overlays = if (e.windowed && e.edited) readOverlays(id) else null
+                val overlays = if (e.windowed && e.edited) readOverlays(id, snapshot) else null
                 out.add(Loaded(e, draft, overlays))
             }
             out
@@ -83,14 +118,24 @@ class EditorSessionStore(private val dir: File) {
         }
     }
 
-    private fun readOverlays(id: String): Map<Int, String>? {
+    private fun readOverlays(id: String, snapshot: String?): Map<Int, String>? {
         val files = dir.listFiles { f ->
-            f.name.startsWith("ov_${id}_") && f.name.endsWith(".txt")
+            if (snapshot.isNullOrEmpty()) {
+                f.name.startsWith("ov_${id}_") && f.name.endsWith(".txt") &&
+                    f.name.removePrefix("ov_${id}_").removeSuffix(".txt").toIntOrNull() != null
+            } else {
+                f.name.startsWith("ov_${id}_${snapshot}_") && f.name.endsWith(".txt")
+            }
         } ?: return null
         if (files.isEmpty()) return null
         val out = HashMap<Int, String>(files.size)
         files.forEach { f ->
-            val page = f.name.removePrefix("ov_${id}_").removeSuffix(".txt").toIntOrNull()
+            val pagePart = if (snapshot.isNullOrEmpty()) {
+                f.name.removePrefix("ov_${id}_").removeSuffix(".txt")
+            } else {
+                f.name.removePrefix("ov_${id}_${snapshot}_").removeSuffix(".txt")
+            }
+            val page = pagePart.toIntOrNull()
             if (page != null) runCatching { out[page] = f.readText() }
         }
         return if (out.isEmpty()) null else out
@@ -112,10 +157,12 @@ class EditorSessionStore(private val dir: File) {
         drafts: Map<String, String>,
         overlays: Map<String, Map<Int, String>>
     ) {
-        dir.mkdirs()
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("cannot create editor session directory")
         val keep = HashSet<String>().apply { add(sessionFile.name) }
         val arr = JSONArray()
+        val snapshot = java.util.UUID.randomUUID().toString()
         entries.forEach { e ->
+            if (!isSafeId(e.id)) throw IOException("invalid editor session id")
             val o = JSONObject()
             o.put("id", e.id)
             e.file?.let { o.put("file", it) }
@@ -128,22 +175,20 @@ class EditorSessionStore(private val dir: File) {
             o.put("edited", e.edited)
             o.put("size", e.size)
             o.put("mtime", e.mtime)
+            o.put("snapshot", snapshot)
             arr.put(o)
             drafts[e.id]?.let { text ->
-                draftFile(e.id).writeText(text)
-                keep.add(draftFile(e.id).name)
+                val file = draftFile(e.id, snapshot)
+                writeAtomically(file, text)
+                keep.add(file.name)
             }
             overlays[e.id]?.forEach { (page, text) ->
-                overlayFile(e.id, page).writeText(text)
-                keep.add(overlayFile(e.id, page).name)
+                val file = overlayFile(e.id, page, snapshot)
+                writeAtomically(file, text)
+                keep.add(file.name)
             }
         }
-        val tmp = File(dir, "session.json.tmp")
-        tmp.writeText(arr.toString())
-        if (!tmp.renameTo(sessionFile)) {
-            sessionFile.writeText(arr.toString())
-            tmp.delete()
-        }
+        writeAtomically(sessionFile, arr.toString())
         // 清孤儿：已关闭标签 / 改动已保存清脏的旧草稿与改动页。
         dir.listFiles()?.forEach { f -> if (f.name !in keep) f.delete() }
     }

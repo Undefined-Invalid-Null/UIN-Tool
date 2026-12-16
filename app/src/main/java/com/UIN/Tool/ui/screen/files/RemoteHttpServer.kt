@@ -263,14 +263,43 @@ class HttpServer : RemoteServer {
                             // 回 411 说清楚，别当「0 字节」处理完再把连接丢掉
                             isChunked(headers) -> writeSimple(output, 411, "Length Required")
                             target == null -> writeSimple(output, 403, "Forbidden")
+                            target.isDirectory -> writeSimple(output, 409, "Target is a directory")
                             len == null -> writeSimple(output, 400, "Content-Length required")
                             len < 0 -> writeSimple(output, 400, "Bad Content-Length")
                             len > MAX_UPLOAD_BYTES -> writeSimple(output, 413, "Payload Too Large")
                             else -> {
                                 // 流式落盘：PUT 是给 curl 传大文件用的，整块进内存必 OOM
-                                target.parentFile?.mkdirs()
-                                target.outputStream().use { copyN(input, it, len) }
-                                writeSimple(output, 201, "Created")
+                                val parent = target.parentFile
+                                if (parent == null || (!parent.isDirectory && !parent.mkdirs())) {
+                                    writeSimple(output, 500, "Cannot create parent directory")
+                                } else {
+                                    // 先写同目录临时文件，确认请求体完整后再替换目标；客户端
+                                    // 中途断开时不能把已有文件截断后仍返回成功。
+                                    val temp = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.part")
+                                    val backup = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.old")
+                                    try {
+                                        val copied = temp.outputStream().use { copyN(input, it, len) }
+                                        if (copied != len) {
+                                            writeSimple(output, 400, "Incomplete request body")
+                                        } else {
+                                            val hadTarget = target.exists()
+                                            val backedUp = !hadTarget || target.renameTo(backup)
+                                            if (!backedUp) {
+                                                writeSimple(output, 500, "Cannot preserve existing target")
+                                            } else if (!temp.renameTo(target)) {
+                                                if (hadTarget && !backup.renameTo(target)) {
+                                                    appendLog("[$peer] 上传回滚失败，旧文件保留于 ${backup.absolutePath}")
+                                                }
+                                                writeSimple(output, 500, "Cannot publish uploaded file")
+                                            } else {
+                                                backup.delete()
+                                                writeSimple(output, 201, "Created")
+                                            }
+                                        }
+                                    } finally {
+                                        temp.delete()
+                                    }
+                                }
                             }
                         }
                     }
@@ -292,6 +321,10 @@ class HttpServer : RemoteServer {
                             return
                         }
                         val body = if (len > 0) readN(input, len) else ByteArray(0)
+                        if (body.size.toLong() != len) {
+                            writeSimple(output, 400, "Incomplete request body")
+                            return
+                        }
                         val ct = headers["Content-Type"] ?: ""
                         // 表单里藏的 action（新建文件夹用的普通 urlencoded 表单）
                         val form = if (ct.startsWith("application/x-www-form-urlencoded")) {
@@ -303,9 +336,9 @@ class HttpServer : RemoteServer {
 
                         when {
                             act == "mkdir" -> {
-                                val dir = resolveWithin(root, pathPart) ?: root
+                                val dir = target
                                 val name = (form["name"]?.firstOrNull() ?: "").trim()
-                                val dest = if (dir.isDirectory) File(dir, name) else null
+                                val dest = if (dir?.isDirectory == true) File(dir, name) else null
                                 // 名字里出现分隔符或 `..` 就会逃到别处去，`resolveWithin`
                                 // 管不到这一层（它只看整条路径），所以名字本身得自己验
                                 val legal = name.isNotEmpty() &&
@@ -313,6 +346,7 @@ class HttpServer : RemoteServer {
                                     !name.contains('/') && !name.contains('\\')
                                 // 分支顺序即智能转换：先判空，后面几支才能直接用 dest
                                 when {
+                                    dir == null -> writeSimple(output, 403, "Forbidden")
                                     dest == null || !legal -> writeSimple(output, 400, "Invalid name")
                                     dest.exists() -> writeSimple(output, 409, "Already exists")
                                     dest.mkdir() -> {
@@ -327,10 +361,16 @@ class HttpServer : RemoteServer {
                             ct.startsWith("multipart/form-data") -> {
                                 val boundary = ct.substringAfter("boundary=", "")
                                     .trim().trim('"')
-                                val targetDir = resolveWithin(root, pathPart) ?: root
-                                val saved = saveMultipart(body, boundary, targetDir)
-                                appendLog("[$peer] 上传 ${saved.size} 个文件")
-                                writeRedirect(output, pathPart)
+                                val targetDir = target
+                                when {
+                                    targetDir == null -> writeSimple(output, 403, "Forbidden")
+                                    !targetDir.isDirectory -> writeSimple(output, 404, "Not a directory")
+                                    else -> {
+                                        val saved = saveMultipart(body, boundary, targetDir)
+                                        appendLog("[$peer] 上传 ${saved.size} 个文件")
+                                        writeRedirect(output, pathPart)
+                                    }
+                                }
                             }
 
                             else -> writeSimple(output, 400, "Unsupported POST")
@@ -750,7 +790,7 @@ up(e.dataTransfer.files)});
         val saved = mutableListOf<String>()
         dir.mkdirs()
 
-        var idx = indexOf(body, marker, 0)
+        var idx = findMultipartBoundary(body, marker, 0)
         while (idx >= 0) {
             var start = idx + marker.size
             // 结束标记 `--boundary--`
@@ -762,7 +802,7 @@ up(e.dataTransfer.files)});
                 body[start + 1] == '\n'.code.toByte()
             ) start += 2
 
-            val next = indexOf(body, marker, start)
+            val next = findMultipartBoundary(body, marker, start)
             var end = if (next >= 0) next else body.size
             // 本段尾部的 CRLF 属于分隔符，不属于内容
             if (end >= 2 && body[end - 2] == '\r'.code.toByte() && body[end - 1] == '\n'.code.toByte()) {
@@ -787,7 +827,26 @@ up(e.dataTransfer.files)});
                             // 提前 continue 会让同一个 marker 反复命中，直接死循环。
                             val dest = resolveWithin(dir, safe)
                             if (dest != null) {
-                                dest.outputStream().use { it.write(body, dataStart, end - dataStart) }
+                                if (dest.isDirectory) throw java.io.IOException("upload target is a directory")
+                                val parent = dest.parentFile ?: throw java.io.IOException("upload target has no parent")
+                                val staging = File(parent, ".${dest.name}.${java.util.UUID.randomUUID()}.part")
+                                try {
+                                    staging.outputStream().use { it.write(body, dataStart, end - dataStart) }
+                                    if (!staging.renameTo(dest)) {
+                                        val backup = File(parent, ".${dest.name}.rollback_${java.util.UUID.randomUUID()}")
+                                        val hadTarget = dest.exists()
+                                        if (hadTarget && !dest.renameTo(backup)) throw java.io.IOException("cannot preserve existing upload target")
+                                        if (!staging.renameTo(dest)) {
+                                            if (hadTarget && !backup.renameTo(dest)) {
+                                                throw java.io.IOException("upload publish failed; original retained at ${backup.path}")
+                                            }
+                                            throw java.io.IOException("cannot publish uploaded file")
+                                        }
+                                        if (hadTarget && !backup.delete()) appendLog("旧上传文件保留于 ${backup.absolutePath}")
+                                    }
+                                } finally {
+                                    staging.delete()
+                                }
                                 saved += safe
                             }
                         }
@@ -797,6 +856,23 @@ up(e.dataTransfer.files)});
             idx = if (next >= 0) next else -1
         }
         return saved
+    }
+
+    /** 只把位于行首且后接 CRLF 或结束标记的 boundary 当作分隔符。 */
+    private fun findMultipartBoundary(body: ByteArray, marker: ByteArray, from: Int): Int {
+        var candidate = indexOf(body, marker, from)
+        while (candidate >= 0) {
+            val atLineStart = candidate == 0 ||
+                (candidate >= 2 && body[candidate - 2] == '\r'.code.toByte() &&
+                    body[candidate - 1] == '\n'.code.toByte())
+            val after = candidate + marker.size
+            val followedByDelimiter = after + 1 < body.size &&
+                ((body[after] == '\r'.code.toByte() && body[after + 1] == '\n'.code.toByte()) ||
+                    (body[after] == '-'.code.toByte() && body[after + 1] == '-'.code.toByte()))
+            if (atLineStart && followedByDelimiter) return candidate
+            candidate = indexOf(body, marker, candidate + 1)
+        }
+        return -1
     }
 
     // ==================== 查询串 / 打包下载 ====================
@@ -935,15 +1011,18 @@ up(e.dataTransfer.files)});
     }
 
     /** 从输入流搬 [n] 字节到文件，**边读边写**（大文件不能整块进内存）。 */
-    private fun copyN(input: BufferedInputStream, out: OutputStream, n: Long) {
+    private fun copyN(input: BufferedInputStream, out: OutputStream, n: Long): Long {
         val buf = ByteArray(DOWNLOAD_BUF)
         var remaining = n
+        var copied = 0L
         while (remaining > 0) {
             val r = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
             if (r < 0) break
             out.write(buf, 0, r)
             remaining -= r
+            copied += r
         }
+        return copied
     }
 
     private fun writeSimple(out: OutputStream, code: Int, message: String) {

@@ -34,8 +34,17 @@ by Jack Palevich and are now maintained by the Termux project.
 
 Full license text: https://www.apache.org/licenses/LICENSE-2.0
 
+## Backdrop / Android Liquid Glass (Apache License, Version 2.0)
+
+The Liquid Glass skin uses the CMP **Backdrop** library
+(`io.github.kyant0:backdrop:2.0.2`) from the AndroidLiquidGlass project,
+licensed under the Apache License, Version 2.0.
+
+Source: https://github.com/Kyant0/AndroidLiquidGlass
+License: https://github.com/Kyant0/AndroidLiquidGlass/blob/main/LICENSE
+
 ## MIT License
 
 The UIN Tool application code (excluding the above) is licensed under the MIT License.
 
-Full license text: See LICENSE.md in the project root.
+MIT license text: https://opensource.org/license/mit

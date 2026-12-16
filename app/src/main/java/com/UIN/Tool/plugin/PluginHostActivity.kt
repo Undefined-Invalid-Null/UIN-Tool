@@ -83,6 +83,10 @@ class PluginHostActivity : AppCompatActivity() {
         private const val KEY_PLUGIN_ID = "plugin_id"
         private const val KEY_INSTANCE_ID = "instance_id"
         private const val KEY_WEBVIEW_STATE = "webview_state"
+        private const val KEY_PICK_SINGLE_CALLBACK = "pick_single_callback"
+        private const val KEY_PICK_MULTIPLE_CALLBACK = "pick_multiple_callback"
+        private const val KEY_PICK_DIRECTORY_CALLBACK = "pick_directory_callback"
+        private const val KEY_SAVE_FILE_CALLBACK = "save_file_callback"
         private const val BACKEND_START_TIMEOUT = 15000L
         private const val BACKEND_START_TIMEOUT_PROOT = 90000L
         private const val REQUEST_CODE_PERMISSIONS = 1001
@@ -233,6 +237,11 @@ private val backendKey: String
         saveFileLauncher.launch(suggestedName)
     }
 
+    private fun persistPickerPermission(uri: Uri, flags: Int) {
+        runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
+            .onFailure { Logger.w(TAG, "cannot persist picker permission for $uri: ${it.message}") }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -265,25 +274,41 @@ private val backendKey: String
         pickSingleFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             pickSingleFileCallbackId?.let { cbId ->
                 pickSingleFileCallbackId = null
+                uri?.let { persistPickerPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 injectedJsInterface?.sendFilePickerResult(cbId, uri?.toString())
             }
         }
         pickMultipleFilesLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             pickMultipleFilesCallbackId?.let { cbId ->
                 pickMultipleFilesCallbackId = null
-                val json = uris.map { it.toString() }.toTypedArray().joinToString(separator = ",", prefix = "[", postfix = "]")
-                injectedJsInterface?.sendFilePickerResult(cbId, json)
+                uris.forEach { persistPickerPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                injectedJsInterface?.sendFilePickerResults(
+                    cbId,
+                    uris.map { it.toString() }.takeIf { it.isNotEmpty() }
+                )
             }
         }
         pickDirectoryLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             pickDirectoryCallbackId?.let { cbId ->
                 pickDirectoryCallbackId = null
+                uri?.let {
+                    persistPickerPermission(
+                        it,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                }
                 injectedJsInterface?.sendFilePickerResult(cbId, uri?.toString())
             }
         }
         saveFileLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument()) { uri ->
             saveFileCallbackId?.let { cbId ->
                 saveFileCallbackId = null
+                uri?.let {
+                    persistPickerPermission(
+                        it,
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                }
                 injectedJsInterface?.sendFilePickerResult(cbId, uri?.toString())
             }
         }
@@ -291,6 +316,10 @@ private val backendKey: String
         if (savedInstanceState != null) {
             currentPluginId = savedInstanceState.getString(KEY_PLUGIN_ID) ?: ""
             currentInstanceId = savedInstanceState.getString(KEY_INSTANCE_ID) ?: ""
+            pickSingleFileCallbackId = savedInstanceState.getString(KEY_PICK_SINGLE_CALLBACK)
+            pickMultipleFilesCallbackId = savedInstanceState.getString(KEY_PICK_MULTIPLE_CALLBACK)
+            pickDirectoryCallbackId = savedInstanceState.getString(KEY_PICK_DIRECTORY_CALLBACK)
+            saveFileCallbackId = savedInstanceState.getString(KEY_SAVE_FILE_CALLBACK)
         }
         if (currentPluginId.isEmpty()) {
             currentPluginId = intent.getStringExtra(EXTRA_PLUGIN_ID) ?: ""
@@ -2233,6 +2262,7 @@ private val backendKey: String
 
     override fun onResume() {
         super.onResume()
+        injectedJsInterface?.onHostResumed()
         if (!isDestroyed) {
             // C-02：生命周期按「实例键」隔离，原先传 currentPluginId 必 miss，
             // WebView onResume/resumeTimers 与 resume 事件、原生 onResume 从未触发
@@ -2413,9 +2443,20 @@ private val backendKey: String
         super.onSaveInstanceState(outState)
         outState.putString(KEY_PLUGIN_ID, currentPluginId)
         outState.putString(KEY_INSTANCE_ID, currentInstanceId)
+        outState.putString(KEY_PICK_SINGLE_CALLBACK, pickSingleFileCallbackId)
+        outState.putString(KEY_PICK_MULTIPLE_CALLBACK, pickMultipleFilesCallbackId)
+        outState.putString(KEY_PICK_DIRECTORY_CALLBACK, pickDirectoryCallbackId)
+        outState.putString(KEY_SAVE_FILE_CALLBACK, saveFileCallbackId)
         webView?.saveState(outState.getBundle(KEY_WEBVIEW_STATE) ?: Bundle().also {
             outState.putBundle(KEY_WEBVIEW_STATE, it)
         })
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Keep the WebView and its JS bridge alive during rotation so an in-flight Android
+        // permission request can still deliver its callback to the same plugin page.
+        webView?.requestLayout()
     }
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {

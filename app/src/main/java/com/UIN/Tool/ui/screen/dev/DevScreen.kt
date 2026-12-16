@@ -354,6 +354,30 @@ private fun navigateToWizard(context: android.content.Context, uiType: String, b
     }
 }
 
+private fun publishTemplateFile(target: File, write: (File) -> Unit) {
+    val parent = target.parentFile ?: throw java.io.IOException("template target has no parent")
+    if (!parent.isDirectory && !parent.mkdirs()) throw java.io.IOException("cannot create template directory")
+    if (target.exists() && !target.isFile) throw java.io.IOException("template target is not a file")
+    val staging = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.part")
+    try {
+        write(staging)
+        if (!staging.renameTo(target)) {
+            val backup = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.old")
+            val hadTarget = target.exists()
+            if (hadTarget && !target.renameTo(backup)) throw java.io.IOException("cannot preserve previous template")
+            if (!staging.renameTo(target)) {
+                if (hadTarget && !backup.renameTo(target)) {
+                    throw java.io.IOException("cannot publish template; previous file retained at ${backup.path}")
+                }
+                throw java.io.IOException("cannot publish template: ${target.path}")
+            }
+            if (hadTarget && !backup.delete()) AppLog.w(TAG, "previous template retained at ${backup.path}")
+        }
+    } finally {
+        if (staging.exists()) staging.delete()
+    }
+}
+
 // ============================================================
 // 导出模板（从 assets/test_plugins 复制打包好的插件作为模板）
 // 下61（用户拍板）：该目录回 app/src/main/assets/ —— release 与 debug 均内置，
@@ -375,9 +399,7 @@ private fun exportTemplates(
         }
 
         val templateDir = File(Constants.WORK_DIR, "templates")
-        if (!templateDir.exists()) {
-            templateDir.mkdirs()
-        }
+        if (!templateDir.isDirectory && !templateDir.mkdirs()) throw java.io.IOException("cannot create template directory")
 
         var successCount = 0
         var failCount = 0
@@ -386,9 +408,9 @@ private fun exportTemplates(
         for (name in tpkNames) {
             try {
                 val destFile = File(templateDir, name)
-                context.assets.open("$assetDir/$name").use { input ->
-                    java.io.FileOutputStream(destFile).use { output ->
-                        input.copyTo(output)
+                publishTemplateFile(destFile) { staging ->
+                    context.assets.open("$assetDir/$name").use { input ->
+                        java.io.FileOutputStream(staging).use { output -> input.copyTo(output) }
                     }
                 }
                 successCount++
@@ -401,7 +423,7 @@ private fun exportTemplates(
         }
 
         val readmeFile = File(templateDir, "README.txt")
-        readmeFile.writeText(buildTemplateReadme(exportedNames))
+        publishTemplateFile(readmeFile) { it.writeText(buildTemplateReadme(exportedNames)) }
 
         val message = if (failCount == 0) {
             Str.get(R.string.exported_successcount_plugin_templat, successCount, templateDir.absolutePath)

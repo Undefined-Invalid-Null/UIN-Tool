@@ -298,6 +298,7 @@
             android:name=".plugin.PluginHostActivity"
             android:exported="false"
             android:documentLaunchMode="always"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.UIN.Tool" />
 
         <!-- 安装确认：透明页，由 PluginManager 的安装协程拉起并等待结果。 -->

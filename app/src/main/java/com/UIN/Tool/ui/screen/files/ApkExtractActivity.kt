@@ -360,7 +360,7 @@ private fun copyFile(
     // 先写 `name.part`，整份写完才替换目标。原来的写法直接 `dst.outputStream()`：
     // 同名目标在写入的一瞬间就被截断，随后若取消/磁盘满/读失败，**旧文件也没了** ——
     // 用户只是重提一次包，却把上一份好包弄坏。
-    val tmp = File(dst.parentFile, dst.name + ".part")
+    val tmp = File(dst.parentFile, ".${dst.name}.${System.nanoTime()}.part")
     var moved = false
     try {
         src.inputStream().use { input ->
@@ -375,10 +375,23 @@ private fun copyFile(
                 }
             }
         }
-        // 保留「重名覆盖」的原语义：先删旧目标再改名。窗口只有一次 rename，
-        // 且此时新内容已完整落盘。
-        if (dst.exists() && !dst.delete()) throw java.io.IOException("cannot replace ${dst.name}")
-        if (!tmp.renameTo(dst)) throw java.io.IOException("cannot rename ${tmp.name}")
+        if (cancel.get()) return null
+        if (!tmp.renameTo(dst)) {
+            val backup = File(dst.parentFile, ".${dst.name}.rollback_${System.nanoTime()}")
+            val hadTarget = dst.exists()
+            if (hadTarget && !dst.renameTo(backup)) {
+                throw java.io.IOException("cannot preserve existing ${dst.name}")
+            }
+            if (!tmp.renameTo(dst)) {
+                if (hadTarget && !backup.renameTo(dst)) {
+                    throw java.io.IOException("cannot publish ${dst.name}; original retained at ${backup.absolutePath}")
+                }
+                throw java.io.IOException("cannot rename ${tmp.name}")
+            }
+            if (hadTarget && !backup.delete()) {
+                AppLog.w(TAG, "extracted file published; previous copy retained at ${backup.absolutePath}")
+            }
+        }
         moved = true
         return true
     } catch (e: Exception) {
@@ -508,11 +521,14 @@ private fun extractPartsZip(
 ): Int {
     if (parts.isEmpty()) return 0
     val outFile = File(dest.trim(), "${app.packageName}-parts.zip")
-    outFile.parentFile?.mkdirs()
+    val parent = outFile.parentFile ?: return 0
+    if (!parent.isDirectory && !parent.mkdirs()) return 0
+    if (outFile.exists() && !outFile.isFile) return 0
+    val staging = File(parent, ".${outFile.name}.${java.util.UUID.randomUUID()}.part")
     var n = 0
     try {
         java.util.zip.ZipOutputStream(
-            java.io.BufferedOutputStream(outFile.outputStream())
+            java.io.BufferedOutputStream(staging.outputStream())
         ).use { zos ->
             fun put(name: String, bytes: ByteArray) {
                 val entry = java.util.zip.ZipEntry(name)
@@ -527,7 +543,9 @@ private fun extractPartsZip(
                 if (drawable != null) {
                     val bitmap = drawable.toBitmap(ICON_PX * 2, ICON_PX * 2)
                     val baos = java.io.ByteArrayOutputStream()
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)) {
+                        throw java.io.IOException("PNG encoder failed")
+                    }
                     put("${app.packageName}/${app.packageName}.png", baos.toByteArray())
                 }
             }
@@ -584,11 +602,23 @@ private fun extractPartsZip(
                 }
             }
         }
+        if (!staging.renameTo(outFile)) {
+            val backup = File(parent, ".${outFile.name}.${java.util.UUID.randomUUID()}.old")
+            val hadTarget = outFile.exists()
+            if (hadTarget && !outFile.renameTo(backup)) throw java.io.IOException("cannot preserve existing parts archive")
+            if (!staging.renameTo(outFile)) {
+                if (hadTarget && !backup.renameTo(outFile)) {
+                    throw java.io.IOException("cannot publish parts archive; previous archive retained at ${backup.path}")
+                }
+                throw java.io.IOException("cannot publish parts archive")
+            }
+            if (hadTarget && !backup.delete()) AppLog.w(TAG, "old parts archive retained at ${backup.path}")
+        }
     } catch (e: Exception) {
         AppLog.w(TAG, "extractPartsZip failed for ${app.packageName}: ${e.message}")
-        // 半个 zip 比没有更糟：失败直接删掉
-        outFile.delete()
         return 0
+    } finally {
+        if (staging.exists()) staging.delete()
     }
     return n
 }

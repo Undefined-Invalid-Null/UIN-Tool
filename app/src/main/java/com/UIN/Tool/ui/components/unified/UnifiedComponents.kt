@@ -500,7 +500,7 @@ fun UnifiedDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val neu = LocalUiStyle.current.neuEnabled
-    val isMiuix = LocalUiSkin.current.id == "miuix"
+    val menuSurface = unifiedMenuSurface()
     val menuModifier = if (neu) {
         val isDark = UIConfig.shouldUseDarkTheme()
         val surfaceColor = if (AppColors.glassEnabled()) {
@@ -525,34 +525,105 @@ fun UnifiedDropdownMenu(
         onDismissRequest = onDismissRequest,
         modifier = menuModifier,
         offset = offset,
-        // miuix：HyperOS 的浮层是「大圆角 + 无色调叠加 + 柔和投影」，与 Material 默认的
-        // 4dp 圆角 + tonal elevation 差别很明显。定位/关闭/键盘处理仍交给 Material 的
-        // DropdownMenu —— 自己重写 Popup 定位会把「贴锚点、越界翻转」丢掉。
-        shape = if (isMiuix) RoundedCornerShape(20.dp) else MenuDefaults.shape,
-        containerColor = if (isMiuix) {
-            // 浮层必须是一整块均匀的底色，这里有两个坑：
-            //
-            // 1) 不能把带 alpha 的颜色直接交给 DropdownMenu。它内部给 Surface 加了
-            //    投影（graphicsLayer.shadowElevation），而投影画在半透明底色**下面** ——
-            //    会从中间透出来，形成「中间发白、四周一圈灰」的脏边，正是用户看到的
-            //    「中间白色（文字区）、四周灰色玻璃」。
-            // 2) 也不能用 glass_background / surfaceContainer：前者默认是 70% 白，
-            //    合成后仍是一块近白板；后者是写死的浅色，不随软件调色板走。
-            //
-            // 菜单直接用软件主题里的 surface_variant：浅色下是浅灰蓝、深色下是深灰，
-            // 永远不是纯白，并且会跟着用户在设置里改的主题色一起变。
+        // 定位/关闭/键盘处理仍交给 Material 的 DropdownMenu —— 自己重写 Popup
+        // 定位会把「贴锚点、越界翻转」丢掉；形态交给 [unifiedMenuSurface]。
+        shape = menuSurface.shape,
+        containerColor = menuSurface.containerColor,
+        tonalElevation = menuSurface.tonalElevation,
+        shadowElevation = menuSurface.shadowElevation,
+        border = menuSurface.border,
+        content = content
+    )
+}
+
+/**
+ * 下拉浮层的统一形态，[UnifiedDropdownMenu] 与
+ * [UnifiedExposedDropdownMenu] 共用。
+ *
+ * 液态玻璃与 miuix 共用「一整块不透明主题浮层」：DropdownMenu 的投影画在
+ * 半透明底色下面，直接给 alpha 会从中间透出一圈脏边。这里用 surfaceVariant
+ * （浅色不是纯白、深色不是纯黑）保证没有「白色内层 + 灰色玻璃环」。
+ */
+@Immutable
+internal data class UnifiedMenuSurface(
+    val shape: Shape,
+    val containerColor: Color,
+    val tonalElevation: Dp,
+    val shadowElevation: Dp,
+    val border: BorderStroke?,
+)
+
+@Composable
+internal fun unifiedMenuSurface(): UnifiedMenuSurface {
+    val isMiuix = LocalUiSkin.current.id == "miuix"
+    val isLiquidGlass = LocalUiSkin.current.id == "liquidglass"
+    val glassMenu = isMiuix || isLiquidGlass
+    // miuix：HyperOS 的浮层是「大圆角 + 无色调叠加 + 柔和投影」，与 Material 默认的
+    // 4dp 圆角 + tonal elevation 差别很明显。
+    return UnifiedMenuSurface(
+        shape = when {
+            isMiuix -> RoundedCornerShape(20.dp)
+            isLiquidGlass -> RoundedCornerShape(AppDimens.cardCornerRadius)
+            else -> MenuDefaults.shape
+        },
+        // 浮层必须是一整块均匀的底色，这里有两个坑：
+        //
+        // 1) 不能把带 alpha 的颜色直接交给 DropdownMenu。它内部给 Surface 加了
+        //    投影（graphicsLayer.shadowElevation），而投影画在半透明底色**下面** ——
+        //    会从中间透出来，形成「中间发白、四周一圈灰」的脏边，正是用户看到的
+        //    「中间白色（文字区）、四周灰色玻璃」。
+        // 2) 也不能用 glass_background / surfaceContainer：前者默认是 70% 白，
+        //    合成后仍是一块近白板；后者是写死的浅色，不随软件调色板走。
+        //
+        // 菜单直接用软件主题里的 surface_variant：浅色下是浅灰蓝、深色下是深灰，
+        // 永远不是纯白，并且会跟着用户在设置里改的主题色一起变。
+        containerColor = if (glassMenu) {
             MaterialTheme.colorScheme.surfaceVariant
         } else {
             MenuDefaults.containerColor
         },
-        tonalElevation = if (isMiuix) 0.dp else MenuDefaults.TonalElevation,
-        shadowElevation = if (isMiuix) 10.dp else MenuDefaults.ShadowElevation,
-        border = if (isMiuix) {
-            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        tonalElevation = if (glassMenu) 0.dp else MenuDefaults.TonalElevation,
+        shadowElevation = when {
+            isLiquidGlass -> 6.dp
+            isMiuix -> 10.dp
+            else -> MenuDefaults.ShadowElevation
+        },
+        border = if (glassMenu) {
+            BorderStroke(
+                width = if (isLiquidGlass) 1.dp else 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
         } else {
             null
         },
-        content = content
+    )
+}
+
+/**
+ * 组合框（ExposedDropdownMenu）专用浮层：定位与宽度由 Material 的
+ * [ExposedDropdownMenuBoxScope] 负责，形态与 [UnifiedDropdownMenu] 完全一致。
+ *
+ * 之前 RepoScreen 直接调 Material 的 `ExposedDropdownMenu(containerColor = background)`，
+ * 液态玻璃 / miuix 下会变成「4dp 直角 + 页面底色」的另一套浮层，与其它下拉菜单对不上。
+ */
+@Composable
+fun ExposedDropdownMenuBoxScope.UnifiedExposedDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val menuSurface = unifiedMenuSurface()
+    ExposedDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        shape = menuSurface.shape,
+        containerColor = menuSurface.containerColor,
+        tonalElevation = menuSurface.tonalElevation,
+        shadowElevation = menuSurface.shadowElevation,
+        border = menuSurface.border,
+        content = content,
     )
 }
 

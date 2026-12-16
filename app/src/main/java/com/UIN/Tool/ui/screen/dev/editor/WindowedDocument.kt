@@ -4,6 +4,7 @@ package com.UIN.Tool.ui.screen.dev.editor
 import com.UIN.Tool.utils.AppLog
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
 
@@ -39,7 +40,8 @@ class WindowedDocument(
     private val pageLines: IntArray,
     /** 全文行数（字节级扫描所得）。 */
     val totalLines: Int,
-    private val fileLength: Long
+    private val fileLength: Long,
+    private val sourceLastModified: Long
 ) {
     /** 页数 = 偏移条目数（每条即一页的起点；末页终点 = 文件长度）。 */
     val totalPages: Int get() = pageOffsets.size
@@ -140,16 +142,20 @@ class WindowedDocument(
         /** f18：写回前把原文件留成 `<原名>.bak`（与归档写回共用一个开关）。 */
         backup: Boolean = false
     ): WriteResult? {
-        val tmp = File(file.parentFile, ".${file.name}.uin_tmp")
+        val tmp = File(file.parentFile, ".${file.name}.uin_tmp_${System.nanoTime()}")
         val bak = File(file.parentFile, "${file.name}.bak")
         // 原文件是否已经被挪去当 .bak 了 —— 失败路径要据此把它放回来
         var movedToBak = false
+        var previousBak: File? = null
         val changedPages = ArrayList<Int>()
         val deltas = ArrayList<Long>()
         var midValid = true
         var lastChanged = false
         var lastBoundaries = 0
         try {
+            if (file.length() != fileLength || file.lastModified() != sourceLastModified) {
+                throw IOException("source file changed since indexing: ${file.path}")
+            }
             tmp.delete()
             RandomAccessFile(file, "r").use { raf ->
                 FileOutputStream(tmp).use { out ->
@@ -161,7 +167,23 @@ class WindowedDocument(
                     for (i in 0 until totalPages) {
                         val overlay = overlayFor(i)
                         if (overlay != null) {
-                            val bytes = overlay.toByteArray(charset)
+                            // Generic UTF-16 emits a BOM for every independent encoding call.
+                            // Encode overlays in the source byte order so page boundaries never
+                            // gain an in-band BOM or silently switch endianness.
+                            val outputCharset = if (charset.name().equals("UTF-16", ignoreCase = true)) {
+                                Charset.forName(if (littleEndian) "UTF-16LE" else "UTF-16BE")
+                            } else charset
+                            var bytes = overlay.toByteArray(outputCharset)
+                            if (i == 0 && charset.name().equals("UTF-16", ignoreCase = true) && file.length() >= 2) {
+                                raf.seek(0)
+                                val bom = ByteArray(2)
+                                if (raf.read(bom) == 2 &&
+                                    ((bom[0] == 0xFE.toByte() && bom[1] == 0xFF.toByte()) ||
+                                        (bom[0] == 0xFF.toByte() && bom[1] == 0xFE.toByte()))
+                                ) {
+                                    bytes = bom + bytes
+                                }
+                            }
                             out.write(bytes)
                             // 批次53：簿记 —— 字节增量 + 行界特征（快速重建索引的全部依据）。
                             val oldLen = pageEnd(i).coerceAtMost(fileLength) - pageOffsets[i]
@@ -183,7 +205,7 @@ class WindowedDocument(
                             var remaining = end - start
                             while (remaining > 0) {
                                 val n = raf.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-                                if (n <= 0) break
+                                if (n <= 0) throw IOException("source file ended before page was copied: ${file.path}")
                                 out.write(buf, 0, n)
                                 remaining -= n
                             }
@@ -198,20 +220,41 @@ class WindowedDocument(
                     }
                 }
             }
+            if (file.length() != fileLength || file.lastModified() != sourceLastModified) {
+                throw IOException("source file changed during save: ${file.path}")
+            }
             // f18「编辑文件后原文件改为 .bak」：新内容此刻已完整落在 tmp 上，
             // 正式覆盖之前把原文件**改名**留档 —— 改名是 O(1)，拷贝一份 GB 级文件
-            // 等于把保存时间翻倍。先删旧 .bak（只留最近一份，免得把磁盘吃光），
-            // 改名失败就跳过备份：原文件一个字节还没动，少一层保险比拦住保存强。
+            // 等于把保存时间翻倍。旧 .bak 暂存到唯一文件，发布失败时一起恢复。
             if (backup && file.isFile) {
-                runCatching { bak.delete() }
+                if (bak.exists()) {
+                    val previous = File(file.parentFile, ".${bak.name}.previous_${System.nanoTime()}")
+                    if (!bak.renameTo(previous)) throw IOException("cannot preserve previous backup: ${bak.path}")
+                    previousBak = previous
+                }
                 movedToBak = runCatching { file.renameTo(bak) }.getOrDefault(false)
+                if (!movedToBak) {
+                    throw IOException("cannot preserve original file as backup: ${file.path}")
+                }
             }
             if (!tmp.renameTo(file)) {
-                // 极少数文件系统不支持覆盖式改名：回退为拷贝覆盖（仍先有完整临时文件）。
-                tmp.inputStream().use { input ->
-                    FileOutputStream(file).use { input.copyTo(it) }
+                if (movedToBak) {
+                    throw IOException("cannot publish saved file: ${file.path}")
                 }
-                tmp.delete()
+                val rollback = File(file.parentFile, ".${file.name}.rollback_${System.nanoTime()}")
+                if (!file.renameTo(rollback)) throw IOException("cannot preserve original file: ${file.path}")
+                if (!tmp.renameTo(file)) {
+                    if (!rollback.renameTo(file)) {
+                        throw IOException("cannot publish saved file; original retained at ${rollback.absolutePath}")
+                    }
+                    throw IOException("cannot publish saved file: ${file.path}")
+                }
+                if (!rollback.delete()) {
+                    AppLog.w(TAG, "file saved; previous copy retained at ${rollback.absolutePath}")
+                }
+            }
+            previousBak?.let { old ->
+                if (old.exists() && !old.delete()) AppLog.w(TAG, "older backup retained at ${old.absolutePath}")
             }
             return WriteResult(
                 changedPages.toIntArray(),
@@ -220,16 +263,36 @@ class WindowedDocument(
                 lastChanged,
                 lastBoundaries
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            AppLog.d(TAG, "writeWithOverlays cancelled: ${file.absolutePath}")
+            tmp.delete()
+            if (movedToBak && !file.exists() && bak.exists() && !bak.renameTo(file)) {
+                AppLog.e(TAG, "cannot restore original file after cancellation; retained at ${bak.absolutePath}")
+            }
+            if (previousBak?.exists() == true && !bak.exists() && !previousBak!!.renameTo(bak)) {
+                AppLog.e(TAG, "cannot restore previous backup after cancellation; retained at ${previousBak!!.absolutePath}")
+            }
+            throw e
         } catch (e: Exception) {
             AppLog.e(TAG, "writeWithOverlays failed: ${file.absolutePath}", e)
             tmp.delete()
             // 备份已经挪走、新文件又没落成 → 必须放回去，不能留下「文件没了只剩 .bak」
-            if (movedToBak && !file.exists() && bak.exists()) runCatching { bak.renameTo(file) }
+            if (movedToBak && !file.exists() && bak.exists() && !bak.renameTo(file)) {
+                AppLog.e(TAG, "cannot restore original file; retained at ${bak.absolutePath}")
+            }
+            if (previousBak?.exists() == true && !bak.exists() && !previousBak!!.renameTo(bak)) {
+                AppLog.e(TAG, "cannot restore previous backup; retained at ${previousBak!!.absolutePath}")
+            }
             return null
         } catch (e: OutOfMemoryError) {
             AppLog.e(TAG, "writeWithOverlays OOM: ${file.absolutePath}")
             tmp.delete()
-            if (movedToBak && !file.exists() && bak.exists()) runCatching { bak.renameTo(file) }
+            if (movedToBak && !file.exists() && bak.exists() && !bak.renameTo(file)) {
+                AppLog.e(TAG, "cannot restore original file after OOM; retained at ${bak.absolutePath}")
+            }
+            if (previousBak?.exists() == true && !bak.exists() && !previousBak!!.renameTo(bak)) {
+                AppLog.e(TAG, "cannot restore previous backup after OOM; retained at ${previousBak!!.absolutePath}")
+            }
             return null
         }
     }
@@ -294,7 +357,8 @@ class WindowedDocument(
             pageOffsets = newOffsets,
             pageLines = newPageLines,
             totalLines = newTotalLines,
-            fileLength = newLength
+            fileLength = newLength,
+            sourceLastModified = file.lastModified()
         )
     }
 
@@ -345,6 +409,8 @@ class WindowedDocument(
                 return null
             }
             return try {
+                val initialLength = file.length()
+                val initialLastModified = file.lastModified()
                 val offsets = ArrayList<Long>(16)
                 offsets.add(0L)
                 // 批次56：与 offsets 一一对应的每页行数 + 分页累计器（行数/字节先到者断页）。
@@ -361,7 +427,7 @@ class WindowedDocument(
                     val buf = ByteArray(SCAN_BUF)
                     var carry = ByteArray(0)   // UTF-16/32 对齐残余（< unit 字节）
                     var filePos = 0L           // 已读到的文件位置
-                    val totalBytes = file.length()
+                    val totalBytes = initialLength
                     var lastPercent = -1
                     while (true) {
                         val n = raf.read(buf)
@@ -485,6 +551,9 @@ class WindowedDocument(
                         curPageLines += 1
                     }
                     val length = filePos
+                    if (file.length() != length || file.lastModified() != initialLastModified) {
+                        throw IOException("source file changed while indexing: ${file.path}")
+                    }
                     // 悬空页界：文件恰好以页界行的行界收尾（下一行 = 末尾空行，起点即文件尾）
                     // —— 补记该页起点，页数与整读模式 ceil(总行数/页宽) 对齐。
                     if (pendingRec && filePos > 0) offsets.add(filePos)
@@ -502,7 +571,8 @@ class WindowedDocument(
                         pageOffsets = offsets.toLongArray(),
                         pageLines = pageLines.toIntArray(),
                         totalLines = lineCount,
-                        fileLength = length
+                        fileLength = length,
+                        sourceLastModified = initialLastModified
                     )
                 }
             } catch (e: Exception) {
@@ -530,7 +600,7 @@ class WindowedDocument(
                     val head = ByteArray(2)
                     val got = raf.read(head, 0, 2)
                     raf.seek(0)
-                    !(got == 2 && head[0] == 0xFF.toByte() && head[1] == 0xFE.toByte())
+                    got == 2 && head[0] == 0xFF.toByte() && head[1] == 0xFE.toByte()
                 }
                 else -> false
             }

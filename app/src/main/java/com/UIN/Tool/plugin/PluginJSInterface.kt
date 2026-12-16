@@ -104,12 +104,24 @@ class PluginJSInterface(
         // 桥方法只按宿主实际持有的 Android 权限决定能否返回真实数据。
     }
 
-    private val pendingPermissionCallbacks = mutableMapOf<String, String>()
+    private data class PendingPermission(
+        val callbackId: String,
+        val bulk: Boolean,
+        val specialPermissions: List<String> = emptyList()
+    )
+    private val pendingPermissionCallbacks = mutableMapOf<Int, PendingPermission>()
+    private val pendingSpecialPermissionChecks = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
+    private val activeHttpCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<Call>()
+    private val downloadWorkers = java.util.concurrent.ConcurrentHashMap.newKeySet<Thread>()
+    private val workerCalls = java.util.concurrent.ConcurrentHashMap<Thread, Call>()
+    private var nextPermissionRequestCode = 1100
     private var isMigrated = false
     private var notificationManager: NotificationManager? = null
     private var activeSensorListener: SensorEventListener? = null
     private var activeSensorType = ""
     private var activeSensorCallbackId = ""
+    @Volatile private var activeGuiOpenThread: Thread? = null
+    @Volatile private var bridgeDestroyed = false
 
     /**
      * 每插件实例缓存一个 PluginContext，避免每次存储/文件调用都新建
@@ -157,6 +169,70 @@ class PluginJSInterface(
     private fun getActivity(): Activity? = context as? Activity
 
     private fun hostActivity(): PluginHostActivity? = getActivity() as? PluginHostActivity
+
+    private fun enqueueTracked(request: Request, callback: Callback) {
+        if (bridgeDestroyed) {
+            callback.onFailure(httpClient.newCall(request), java.io.IOException("plugin bridge destroyed"))
+            return
+        }
+        val call = httpClient.newCall(request)
+        activeHttpCalls.add(call)
+        if (bridgeDestroyed) {
+            activeHttpCalls.remove(call)
+            call.cancel()
+            return
+        }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: java.io.IOException) {
+                activeHttpCalls.remove(call)
+                callback.onFailure(call, e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    callback.onResponse(call, response)
+                } finally {
+                    activeHttpCalls.remove(call)
+                }
+            }
+        })
+    }
+
+    private fun executeTracked(request: Request): Response {
+        if (bridgeDestroyed) throw java.io.IOException("plugin bridge destroyed")
+        val call = httpClient.newCall(request)
+        activeHttpCalls.add(call)
+        if (bridgeDestroyed) {
+            activeHttpCalls.remove(call)
+            call.cancel()
+            throw java.io.IOException("plugin bridge destroyed")
+        }
+        return try {
+            val response = call.execute()
+            workerCalls[Thread.currentThread()] = call
+            response
+        } catch (e: Exception) {
+            activeHttpCalls.remove(call)
+            throw e
+        }
+    }
+
+    private fun startTrackedWorker(name: String, block: () -> Unit) {
+        if (bridgeDestroyed) return
+        val worker = Thread({
+            try {
+                if (!bridgeDestroyed) block()
+            } finally {
+                downloadWorkers.remove(Thread.currentThread())
+            }
+        }, name).apply { isDaemon = true }
+        downloadWorkers.add(worker)
+        if (bridgeDestroyed) {
+            downloadWorkers.remove(worker)
+            return
+        }
+        worker.start()
+    }
 
     // ==================== 实例与外部打开数据 ====================
 
@@ -303,7 +379,19 @@ class PluginJSInterface(
         try {
             val o = JSONObject(params)
             val callbackId = o.optString("callbackId", "")
-            val mimes = o.optString("mimes", "*/*")
+            val rawMimes = o.opt("mimes")
+            val mimes = when (rawMimes) {
+                is JSONArray -> (0 until rawMimes.length())
+                    .mapNotNull { rawMimes.optString(it, "").takeIf { mime -> mime.isNotEmpty() } }
+                is String -> if (rawMimes.trimStart().startsWith("[")) {
+                    runCatching {
+                        val array = JSONArray(rawMimes)
+                        (0 until array.length())
+                            .mapNotNull { array.optString(it, "").takeIf { mime -> mime.isNotEmpty() } }
+                    }.getOrDefault(listOf(rawMimes))
+                } else listOf(rawMimes).filter { it.isNotEmpty() }
+                else -> emptyList()
+            }.ifEmpty { listOf("*/*") }
             if (callbackId.isEmpty()) {
                 Logger.w(TAG, "pickFiles: missing callbackId")
                 return
@@ -313,7 +401,7 @@ class PluginJSInterface(
                 sendCallback(callbackId, JSONObject().apply { put("ok", false); put("error", "host_unavailable") }.toString())
                 return
             }
-            host.pickFiles(callbackId, arrayOf(mimes))
+            host.pickFiles(callbackId, mimes.toTypedArray())
         } catch (e: Exception) {
             Logger.e(TAG, "pickFiles failed", e)
         }
@@ -396,6 +484,7 @@ class PluginJSInterface(
                     ?: savedResolution?.second ?: 1080
                 Thread({
                     try {
+                        if (bridgeDestroyed) return@Thread
                         val file = materializeX11File(app, rawFile)
                         if (rawFile.startsWith("content://") && file.isEmpty()) {
                             fail("file_unavailable")
@@ -454,7 +543,7 @@ class PluginJSInterface(
                             GuiActivity.start(context)
                         }
                         // 会话结束/被替换时推一条事件，然后退出监听
-                        while (true) {
+                        while (!bridgeDestroyed) {
                             Thread.sleep(800)
                             val cur = GuiSessionManager.currentSession()
                             if (cur?.id == session.id) continue
@@ -482,8 +571,14 @@ class PluginJSInterface(
                     } catch (e: Exception) {
                         Logger.e(TAG, "x11 open failed: ${e.message}", e)
                         fail(e.message ?: "open_failed")
+                    } finally {
+                        if (activeGuiOpenThread === Thread.currentThread()) activeGuiOpenThread = null
                     }
-                }, "gui-x11-open").apply { isDaemon = true }.start()
+                }, "gui-x11-open").apply {
+                    isDaemon = true
+                    activeGuiOpenThread = this
+                    start()
+                }
             }
 
             "attach" -> {
@@ -510,7 +605,7 @@ class PluginJSInterface(
                 reply(JSONObject().apply { put("ok", true) })
             }
 
-            "list" -> Thread({
+            "list" -> startTrackedWorker("gui-x11-list") {
                 try {
                     val apps = runBlocking {
                         GuiSessionManager.listApps(app, parseGuiBackend(o.optString("backend", "")))
@@ -530,9 +625,9 @@ class PluginJSInterface(
                 } catch (e: Exception) {
                     fail(e.message ?: "list_failed")
                 }
-            }, "gui-x11-list").apply { isDaemon = true }.start()
+            }
 
-            "install" -> Thread({
+            "install" -> startTrackedWorker("gui-x11-install") {
                 try {
                     val desktop = o.optString("mode", "app") == "desktop" || o.optBoolean("desktop", false)
                     val err = runBlocking {
@@ -546,7 +641,7 @@ class PluginJSInterface(
                 } catch (e: Exception) {
                     fail(e.message ?: "install_failed")
                 }
-            }, "gui-x11-install").apply { isDaemon = true }.start()
+            }
 
             else -> fail("unknown_action")
         }
@@ -570,7 +665,8 @@ class PluginJSInterface(
     private fun materializeX11File(app: Context, raw: String): String {
         if (raw.isBlank() || !raw.startsWith("content://")) return raw
         return try {
-            val dir = File(Constants.PLUGIN_DIR, "gui-share").apply { mkdirs() }
+            val dir = File(Constants.PLUGIN_DIR, "gui-share")
+            if (!dir.isDirectory && !dir.mkdirs()) throw java.io.IOException("cannot create GUI share directory")
             val name = runCatching {
                 app.contentResolver.query(Uri.parse(raw), null, null, null, null)?.use { c ->
                     if (c.moveToFirst()) {
@@ -587,11 +683,20 @@ class PluginJSInterface(
                 ?.take(80)
                 ?.takeIf { it.isNotBlank() }
                 ?: "share.bin"
-            val dest = File(dir, "${System.currentTimeMillis()}-$safe")
-            app.contentResolver.openInputStream(Uri.parse(raw))?.use { input ->
-                FileOutputStream(dest).use { output -> input.copyTo(output) }
-            } ?: return ""
-            dest.absolutePath
+            val dest = File(dir, "${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}-$safe")
+            val staging = File(dir, ".${dest.name}.${java.util.UUID.randomUUID()}.part")
+            try {
+                app.contentResolver.openInputStream(Uri.parse(raw))?.use { input ->
+                    FileOutputStream(staging).use { output ->
+                        input.copyTo(output)
+                        output.fd.sync()
+                    }
+                } ?: return ""
+                if (!staging.renameTo(dest)) throw java.io.IOException("cannot publish GUI share file")
+                dest.absolutePath
+            } finally {
+                if (staging.exists()) staging.delete()
+            }
         } catch (e: Exception) {
             Logger.w(TAG, "x11: failed to materialize $raw: ${e.message}")
             ""
@@ -984,12 +1089,19 @@ class PluginJSInterface(
 
     /** 宿主销毁时调用：注销活动传感器，防止监听器泄漏导致 CPU/电量消耗。 */
     fun destroy() {
+        bridgeDestroyed = true
+        pendingSpecialPermissionChecks.clear()
+        activeHttpCalls.toList().forEach { it.cancel() }
+        activeHttpCalls.clear()
+        downloadWorkers.toList().forEach { it.interrupt() }
+        activeGuiOpenThread?.interrupt()
+        activeGuiOpenThread = null
         try {
             stopSensor()
         } catch (e: Exception) {
             Logger.w(TAG, Str.get(R.string.failed_to_stop_sensor_on_destroy, e.message ?: ""))
         }
-        pendingPermissionCallbacks.clear()
+        synchronized(pendingPermissionCallbacks) { pendingPermissionCallbacks.clear() }
     }
 
     // ==================== 18. 会话回执 ====================
@@ -2114,22 +2226,21 @@ class PluginJSInterface(
             sendCallback(callbackId, errJson(Str.get(R.string.invalid_url_e_message, e.message)))
             return
         }
-        httpClient.newCall(request).enqueue(object : Callback {
+        enqueueTracked(request, object : Callback {
             override fun onFailure(call: Call, e: java.io.IOException) {
                 sendCallback(callbackId, errJson(e.message))
             }
             override fun onResponse(call: Call, response: Response) {
                 response.use {
-                    val data = readBodyCapped(it)
-                    if (data == null) {
-                        // C-37：响应体超过 20MB，拒绝整块读入
-                        sendCallback(callbackId, errJson("response too large (>$MAX_HTTP_RESPONSE_BYTES bytes)"))
-                    } else {
+                    try {
+                        val data = readBodyCapped(it)
                         sendCallback(callbackId, JSONObject().apply {
-                            put("success", true)
+                            put("success", it.isSuccessful)
                             put("statusCode", it.code)
                             put("data", data)
                         }.toString())
+                    } catch (e: java.io.IOException) {
+                        sendCallback(callbackId, errJson(e.message))
                     }
                 }
             }
@@ -2154,22 +2265,21 @@ class PluginJSInterface(
             sendCallback(callbackId, errJson(Str.get(R.string.invalid_url_e_message, e.message)))
             return
         }
-        httpClient.newCall(request).enqueue(object : Callback {
+        enqueueTracked(request, object : Callback {
             override fun onFailure(call: Call, e: java.io.IOException) {
                 sendCallback(callbackId, errJson(e.message))
             }
             override fun onResponse(call: Call, response: Response) {
                 response.use {
-                    val data = readBodyCapped(it)
-                    if (data == null) {
-                        // C-37：响应体超过 20MB，拒绝整块读入
-                        sendCallback(callbackId, errJson("response too large (>$MAX_HTTP_RESPONSE_BYTES bytes)"))
-                    } else {
+                    try {
+                        val data = readBodyCapped(it)
                         sendCallback(callbackId, JSONObject().apply {
-                            put("success", true)
+                            put("success", it.isSuccessful)
                             put("statusCode", it.code)
                             put("data", data)
                         }.toString())
+                    } catch (e: java.io.IOException) {
+                        sendCallback(callbackId, errJson(e.message))
                     }
                 }
             }
@@ -2194,22 +2304,21 @@ class PluginJSInterface(
             sendCallback(callbackId, errJson(Str.get(R.string.invalid_url_e_message, e.message)))
             return
         }
-        httpClient.newCall(request).enqueue(object : Callback {
+        enqueueTracked(request, object : Callback {
             override fun onFailure(call: Call, e: java.io.IOException) {
                 sendCallback(callbackId, errJson(e.message))
             }
             override fun onResponse(call: Call, response: Response) {
                 response.use {
-                    val data = readBodyCapped(it)
-                    if (data == null) {
-                        // C-37：响应体超过 20MB，拒绝整块读入
-                        sendCallback(callbackId, errJson("response too large (>$MAX_HTTP_RESPONSE_BYTES bytes)"))
-                    } else {
+                    try {
+                        val data = readBodyCapped(it)
                         sendCallback(callbackId, JSONObject().apply {
-                            put("success", true)
+                            put("success", it.isSuccessful)
                             put("statusCode", it.code)
                             put("data", data)
                         }.toString())
+                    } catch (e: java.io.IOException) {
+                        sendCallback(callbackId, errJson(e.message))
                     }
                 }
             }
@@ -2232,22 +2341,21 @@ class PluginJSInterface(
             sendCallback(callbackId, errJson(Str.get(R.string.invalid_url_e_message, e.message)))
             return
         }
-        httpClient.newCall(request).enqueue(object : Callback {
+        enqueueTracked(request, object : Callback {
             override fun onFailure(call: Call, e: java.io.IOException) {
                 sendCallback(callbackId, errJson(e.message))
             }
             override fun onResponse(call: Call, response: Response) {
                 response.use {
-                    val data = readBodyCapped(it)
-                    if (data == null) {
-                        // C-37：响应体超过 20MB，拒绝整块读入
-                        sendCallback(callbackId, errJson("response too large (>$MAX_HTTP_RESPONSE_BYTES bytes)"))
-                    } else {
+                    try {
+                        val data = readBodyCapped(it)
                         sendCallback(callbackId, JSONObject().apply {
-                            put("success", true)
+                            put("success", it.isSuccessful)
                             put("statusCode", it.code)
                             put("data", data)
                         }.toString())
+                    } catch (e: java.io.IOException) {
+                        sendCallback(callbackId, errJson(e.message))
                     }
                 }
             }
@@ -2260,13 +2368,14 @@ class PluginJSInterface(
             sendCallback(callbackId, Str.get(R.string.success_false_error_url_or_file_name))
             return
         }
-        Thread {
+        val worker = Thread({
             try {
+                if (bridgeDestroyed) return@Thread
                 val request = Request.Builder()
                     .url(url)
                     .header("User-Agent", "UIN-Tool-WebPlugin/$pluginId")
                     .build()
-                httpClient.newCall(request).execute().use { response ->
+                executeTracked(request).use { response ->
                     if (!response.isSuccessful) {
                         sendCallback(callbackId, errJson("HTTP ${response.code}"))
                         return@Thread
@@ -2285,15 +2394,19 @@ class PluginJSInterface(
                         sendCallback(callbackId, Str.get(R.string.success_false_error_invalid_file_name))
                         return@Thread
                     }
+                    if (safeFile.exists() && !safeFile.isFile) throw java.io.IOException("download target is not a file")
                     // C-37：下载原先无任何上限（可把存储写满），Content-Length 与流式双重封顶
                     if (body.contentLength() > MAX_DOWNLOAD_BYTES) {
                         sendCallback(callbackId, errJson("file too large (>$MAX_DOWNLOAD_BYTES bytes)"))
                         return@Thread
                     }
-                    safeFile.parentFile?.mkdirs()
+                    val parent = safeFile.parentFile
+                    if (parent == null || (!parent.isDirectory && !parent.mkdirs())) {
+                        throw java.io.IOException("cannot create download directory")
+                    }
                     // M-4：先写 .part，成功后再改名；失败/超限删除半成品，
                     // 避免把原目标文件覆盖成截断内容。
-                    val tempFile = File(safeFile.parentFile, safeFile.name + ".part")
+                    val tempFile = File(parent, ".${safeFile.name}.${java.util.UUID.randomUUID()}.part")
                     try {
                         FileOutputStream(tempFile).use { fos ->
                             body.byteStream().use { input ->
@@ -2302,6 +2415,7 @@ class PluginJSInterface(
                                 while (true) {
                                     val n = input.read(buf)
                                     if (n < 0) break
+                                    if (bridgeDestroyed) throw java.io.IOException("plugin bridge destroyed")
                                     total += n
                                     if (total > MAX_DOWNLOAD_BYTES) {
                                         throw java.io.IOException("download exceeds $MAX_DOWNLOAD_BYTES bytes")
@@ -2309,10 +2423,28 @@ class PluginJSInterface(
                                     fos.write(buf, 0, n)
                                 }
                             }
+                            fos.fd.sync()
                         }
+                        val expectedLength = body.contentLength()
+                        if (expectedLength >= 0 && tempFile.length() != expectedLength) {
+                            throw java.io.IOException("incomplete download: ${tempFile.length()}/$expectedLength bytes")
+                        }
+                        if (bridgeDestroyed) throw java.io.IOException("plugin bridge destroyed")
                         if (!tempFile.renameTo(safeFile)) {
-                            tempFile.copyTo(safeFile, overwrite = true)
-                            tempFile.delete()
+                            val rollback = File(parent, ".${safeFile.name}.rollback_${java.util.UUID.randomUUID()}")
+                            val hadTarget = safeFile.exists()
+                            if (hadTarget && !safeFile.renameTo(rollback)) {
+                                throw java.io.IOException("cannot preserve existing download")
+                            }
+                            if (!tempFile.renameTo(safeFile)) {
+                                if (hadTarget && !rollback.renameTo(safeFile)) {
+                                    throw java.io.IOException("download publish failed; original retained at ${rollback.absolutePath}")
+                                }
+                                throw java.io.IOException("cannot publish downloaded file")
+                            }
+                            if (hadTarget && !rollback.delete()) {
+                                Logger.w(TAG, "download saved; previous file retained at ${rollback.absolutePath}")
+                            }
                         }
                     } catch (e: Exception) {
                         runCatching { tempFile.delete() }
@@ -2326,8 +2458,18 @@ class PluginJSInterface(
                 }
             } catch (e: Exception) {
                 sendCallback(callbackId, errJson(e.message))
+            } finally {
+                val thread = Thread.currentThread()
+                downloadWorkers.remove(thread)
+                workerCalls.remove(thread)?.let(activeHttpCalls::remove)
             }
-        }.start()
+        }, "plugin-download").apply { isDaemon = true }
+        downloadWorkers.add(worker)
+        if (bridgeDestroyed) {
+            downloadWorkers.remove(worker)
+            return
+        }
+        worker.start()
     }
 
     // ==================== 19. 权限 ====================
@@ -2384,8 +2526,7 @@ class PluginJSInterface(
         }
         getActivity()?.let { activity ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                pendingPermissionCallbacks[permission] = callbackId
-                activity.requestPermissions(arrayOf(permission), 1002)
+                launchPermissionRequest(activity, listOf(permission), callbackId, bulk = false)
                 Logger.i(TAG, Str.get(R.string.requesting_permission_permission, permission))
             } else {
                 sendCallback(callbackId, Str.get(R.string.success_true_message_permission_granted))
@@ -2411,11 +2552,18 @@ class PluginJSInterface(
             val normalPerms = permList.filter { !PermissionUtils.isSpecialPermission(it) }
             val specialPerms = permList.filter { PermissionUtils.isSpecialPermission(it) }
             if (specialPerms.isNotEmpty()) {
-                showSpecialPermissionDialog(specialPerms) {
+                val resumeKey = java.util.UUID.randomUUID().toString()
+                showSpecialPermissionDialog(specialPerms, resumeKey) {
                     if (normalPerms.isNotEmpty()) {
-                        requestNormalPermissions(normalPerms, callbackId)
+                        requestNormalPermissions(normalPerms, callbackId, specialPerms)
                     } else {
-                        sendCallback(callbackId, Str.get(R.string.success_false_message_special_permission))
+                        val results = specialPerms.associateWith(::checkPermission)
+                        val allGranted = results.values.all { it }
+                        sendCallback(callbackId, JSONObject().apply {
+                            put("success", allGranted)
+                            put("allGranted", allGranted)
+                            put("results", JSONObject(results))
+                        }.toString())
                     }
                 }
                 return
@@ -2428,15 +2576,77 @@ class PluginJSInterface(
         }
     }
 
-    private fun requestNormalPermissions(permissions: List<String>, callbackId: String) {
-        val activity = getActivity() ?: return
-        pendingPermissionCallbacks["bulk_$callbackId"] = callbackId
-        activity.requestPermissions(permissions.toTypedArray(), 1003)
+    private fun requestNormalPermissions(
+        permissions: List<String>,
+        callbackId: String,
+        specialPermissions: List<String> = emptyList()
+    ) {
+        val activity = getActivity() ?: run {
+            sendCallback(callbackId, errJson(Str.get(R.string.success_false_error_could_not_get)))
+            return
+        }
+        launchPermissionRequest(
+            activity,
+            permissions,
+            callbackId,
+            bulk = true,
+            specialPermissions = specialPermissions
+        )
         Logger.i(TAG, Str.get(R.string.requesting_permissions_in_batch_perm, permissions.joinToString()))
     }
 
-    private fun showSpecialPermissionDialog(permissions: List<String>, onComplete: () -> Unit) {
-        val host = hostActivity() ?: return
+    private fun registerPermissionRequest(
+        callbackId: String,
+        bulk: Boolean,
+        specialPermissions: List<String> = emptyList()
+    ): Int =
+        synchronized(pendingPermissionCallbacks) {
+            repeat(63901) {
+                val code = nextPermissionRequestCode
+                nextPermissionRequestCode = if (code >= 65000) 1100 else code + 1
+                if (!pendingPermissionCallbacks.containsKey(code)) {
+                    pendingPermissionCallbacks[code] = PendingPermission(callbackId, bulk, specialPermissions)
+                    return@synchronized code
+                }
+            }
+            throw IllegalStateException("too many pending permission requests")
+        }
+
+    private fun launchPermissionRequest(
+        activity: Activity,
+        permissions: List<String>,
+        callbackId: String,
+        bulk: Boolean,
+        specialPermissions: List<String> = emptyList()
+    ) {
+        // JavascriptInterface 在 WebView 的桥线程执行，系统权限弹窗交给主线程。
+        activity.runOnUiThread {
+            var requestCode: Int? = null
+            try {
+                if (activity.isFinishing || activity.isDestroyed) {
+                    throw IllegalStateException("host_unavailable")
+                }
+                val code = registerPermissionRequest(callbackId, bulk, specialPermissions)
+                requestCode = code
+                activity.requestPermissions(permissions.distinct().toTypedArray(), code)
+            } catch (e: Exception) {
+                synchronized(pendingPermissionCallbacks) {
+                    requestCode?.let { pendingPermissionCallbacks.remove(it) }
+                }
+                sendCallback(callbackId, errJson(e.message))
+            }
+        }
+    }
+
+    private fun showSpecialPermissionDialog(
+        permissions: List<String>,
+        resumeKey: String? = null,
+        onComplete: () -> Unit
+    ) {
+        val host = hostActivity() ?: run {
+            onComplete()
+            return
+        }
         val message = buildString {
             append(Str.get(R.string.the_following_permissions_must_be))
             permissions.forEach { perm ->
@@ -2444,6 +2654,7 @@ class PluginJSInterface(
             }
             append(Str.get(R.string.ntap_go_to_settings_to_open_the_app_))
         }
+        var settingsOpened = false
         host.showPluginConfirmDialog(
             title = Str.get(R.string.special_permission_required),
             message = message,
@@ -2453,15 +2664,26 @@ class PluginJSInterface(
                     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
                     intent.data = Uri.parse("package:${host.packageName}")
                     host.startActivity(intent)
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        onComplete()
-                    }, 3000)
+                    settingsOpened = true
+                    if (resumeKey != null) pendingSpecialPermissionChecks[resumeKey] = onComplete
                 } catch (e: Exception) {
                     onComplete()
                 }
             },
-            onDismiss = { onComplete() }
+            onDismiss = { if (!settingsOpened) onComplete() }
         )
+    }
+
+    fun onHostResumed() {
+        pendingSpecialPermissionChecks.entries.toList().forEach { (key, callback) ->
+            if (pendingSpecialPermissionChecks.remove(key, callback)) {
+                try {
+                    callback()
+                } catch (e: Exception) {
+                    Logger.e(TAG, "special permission completion failed", e)
+                }
+            }
+        }
     }
 
     fun onRequestPermissionsResult(
@@ -2470,53 +2692,36 @@ class PluginJSInterface(
         grantResults: IntArray
     ) {
         Logger.d(TAG, "onRequestPermissionsResult: requestCode=$requestCode")
-        when (requestCode) {
-            1002 -> {
-                permissions.forEachIndexed { index, permission ->
-                    val callbackId = pendingPermissionCallbacks.remove(permission)
-                    if (callbackId != null) {
-                        val granted = grantResults.getOrNull(index) == PackageManager.PERMISSION_GRANTED
-                        // C-06：改走 JSONObject，消息含引号/换行时不再产出非法 JSON
-                        sendCallback(
-                            callbackId,
-                            JSONObject().apply {
-                                put("success", granted)
-                                put(
-                                    "message",
-                                    if (granted) Str.get(R.string.permission_granted)
-                                    else Str.get(R.string.permission_denied)
-                                )
-                            }.toString()
-                        )
-                    }
-                }
-            }
-            1003 -> {
-                var callbackId: String? = null
-                val iterator = pendingPermissionCallbacks.entries.iterator()
-                while (iterator.hasNext()) {
-                    val entry = iterator.next()
-                    if (entry.key.startsWith("bulk_")) {
-                        callbackId = entry.value
-                        iterator.remove()
-                        break
-                    }
-                }
-                if (callbackId != null) {
-                    val resultMap = permissions.mapIndexed { index, permission ->
-                        permission to (grantResults.getOrNull(index) == PackageManager.PERMISSION_GRANTED)
-                    }.toMap()
-                    val allGranted = resultMap.values.all { it }
-                    sendCallback(
-                        callbackId,
-                        JSONObject().apply {
-                            put("success", allGranted)
-                            put("allGranted", allGranted)
-                            put("results", JSONObject(resultMap))
-                        }.toString()
+        val pending = synchronized(pendingPermissionCallbacks) {
+            pendingPermissionCallbacks.remove(requestCode)
+        } ?: return
+        if (!pending.bulk) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            sendCallback(
+                pending.callbackId,
+                JSONObject().apply {
+                    put("success", granted)
+                    put(
+                        "message",
+                        if (granted) Str.get(R.string.permission_granted)
+                        else Str.get(R.string.permission_denied)
                     )
-                }
-            }
+                }.toString()
+            )
+        } else {
+            val resultMap = permissions.mapIndexed { index, permission ->
+                permission to (grantResults.getOrNull(index) == PackageManager.PERMISSION_GRANTED)
+            }.toMap() + pending.specialPermissions.associateWith(::checkPermission)
+            val allGranted = resultMap.isNotEmpty() && resultMap.values.all { it }
+            sendCallback(
+                pending.callbackId,
+                JSONObject().apply {
+                    put("success", allGranted)
+                    put("allGranted", allGranted)
+                    put("results", JSONObject(resultMap))
+                }.toString()
+            )
         }
     }
 
@@ -2884,18 +3089,27 @@ class PluginJSInterface(
     }
 
     private fun saveScreenshot(bitmap: android.graphics.Bitmap) {
+        var staging: File? = null
         try {
             val dir = File(Constants.DOWNLOAD_DIR, "screenshots")
-            if (!dir.exists()) dir.mkdirs()
-            val file = File(dir, "screenshot_${System.currentTimeMillis()}.png")
-            FileOutputStream(file).use { fos ->
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)
+            if (!dir.isDirectory && !dir.mkdirs()) throw java.io.IOException("cannot create screenshot directory")
+            val file = File(dir, "screenshot_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.png")
+            val temp = File(dir, ".${file.name}.part")
+            staging = temp
+            FileOutputStream(temp).use { fos ->
+                if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)) {
+                    throw java.io.IOException("PNG encoder failed")
+                }
+                fos.fd.sync()
             }
+            if (!temp.renameTo(file)) throw java.io.IOException("cannot publish screenshot")
             showToast(Str.get(R.string.screenshot_saved_file_absolutepath, file.absolutePath))
             Logger.i(TAG, Str.get(R.string.screenshot_saved_successfully_file_a, file.absolutePath))
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.failed_to_save_screenshot), e)
             showToast(Str.get(R.string.failed_to_save_screenshot_e_message, e.message))
+        } finally {
+            staging?.let { if (it.exists()) it.delete() }
         }
     }
 
@@ -3080,9 +3294,10 @@ class PluginJSInterface(
     // ==================== 27. 私有方法 ====================
 
     private fun sendCallback(callbackId: String, data: String) {
-        if (callbackId.isEmpty()) return
+        if (callbackId.isEmpty() || bridgeDestroyed) return
         val activity = context as? PluginHostActivity ?: return
         activity.runOnUiThread {
+            if (bridgeDestroyed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
             try {
                 // 回调约定：response 以 JSON 字符串形式传给 JS（JS 端通过 JSON.parse 解析）
                 // 因此这里必须把 callbackId 和 data 都转成合法的 JS 字符串字面量，
@@ -3108,29 +3323,38 @@ class PluginJSInterface(
         sendCallback(callbackId, data)
     }
 
-    /** C-37：流式读响应体并按 [MAX_HTTP_RESPONSE_BYTES] 封顶；超限返回 null（调用方报错） */
-    private fun readBodyCapped(response: Response): String? {
+    /** 多选结果以 JSON 数组返回，避免把编码后的数组塞进单个 URI 字符串字段。 */
+    fun sendFilePickerResults(callbackId: String?, uris: List<String>?) {
+        if (callbackId == null || callbackId.isEmpty()) return
+        val values = uris.orEmpty()
+        val data = JSONObject().apply {
+            put("ok", uris != null)
+            put("uris", JSONArray(values))
+            if (uris == null) put("error", "user_cancelled")
+        }.toString()
+        sendCallback(callbackId, data)
+    }
+
+    /** C-37：流式读取并封顶；保留真实 I/O 错误，便于插件区分连接失败与超限。 */
+    private fun readBodyCapped(response: Response): String {
         val body = response.body ?: return ""
-        try {
-            if (body.contentLength() > MAX_HTTP_RESPONSE_BYTES) return null
-        } catch (_: Exception) {
+        if (body.contentLength() > MAX_HTTP_RESPONSE_BYTES) {
+            throw java.io.IOException("response too large (>$MAX_HTTP_RESPONSE_BYTES bytes)")
         }
-        return try {
-            body.byteStream().use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(8192)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > MAX_HTTP_RESPONSE_BYTES) return null
-                    out.write(buf, 0, n)
+        return body.byteStream().use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > MAX_HTTP_RESPONSE_BYTES) {
+                    throw java.io.IOException("response too large (>$MAX_HTTP_RESPONSE_BYTES bytes)")
                 }
-                out.toString("UTF-8")
+                out.write(buf, 0, n)
             }
-        } catch (e: Exception) {
-            null
+            out.toString("UTF-8")
         }
     }
 

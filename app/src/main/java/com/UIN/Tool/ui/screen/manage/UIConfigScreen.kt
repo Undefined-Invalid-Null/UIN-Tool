@@ -161,6 +161,7 @@ fun UIConfigScreen(
 
     /** 真正的导入：拷贝 → 解析 → 逐项写入 → 落盘，全程不占主线程。 */
     suspend fun applyImport(uri: Uri) {
+        var originalConfig: JSONObject? = null
         try {
             AppLog.i(TAG, Str.get(R.string.start_importing_ui_config))
             val tempFile = File(context.cacheDir, "ui_config_import.json")
@@ -172,6 +173,7 @@ fun UIConfigScreen(
                 val obj = JSONObject(json)
 
                 val uiConfig = UIConfig.getInstance()
+                originalConfig = JSONObject(uiConfig.getConfig().toString())
                 val theme = obj.optJSONObject("theme")
                 if (theme != null) {
                     val keys = theme.keys()
@@ -324,6 +326,11 @@ fun UIConfigScreen(
                 AppLog.success(TAG, Str.get(R.string.ui_config_imported_successfully))
             }
         } catch (e: Exception) {
+            originalConfig?.let { snapshot ->
+                if (!UIConfig.getInstance().applyJson(snapshot)) {
+                    AppLog.e(TAG, "failed to roll back partially imported UI configuration")
+                }
+            }
             AppLog.e(TAG, Str.get(R.string.failed_to_import_config), e)
             AppToast.error(context, Str.get(R.string.import_failed_e_message, e.message))
         }
@@ -429,24 +436,26 @@ fun UIConfigScreen(
                     }
                 }
 
-                "appearance_style", "style_default", "style_neumorphism", "style_miuix" -> {
+                "appearance_style", "style_default", "style_neumorphism", "style_miuix", "style_liquidglass" -> {
                     item {
                         val currentStyleName = StyleManager.getCurrentStyleName()
                         val isCurrentDefault = currentStyleName == "default"
                         val isCurrentNeumorphism = currentStyleName == "neumorphism"
                         val isCurrentMiuix = currentStyleName == "miuix"
+                        val isCurrentLiquidGlass = currentStyleName == "liquidglass"
 
-                        // 三套皮肤完全并列：选中哪个就整套切到哪个。切换逻辑
+                        // 四套皮肤完全并列：选中哪个就整套切到哪个。切换逻辑
                         // （先落盘当前编辑、再铺目标预设、最后重读状态）完全复用
                         // StyleManager.switchStyle，与「默认 / 新拟态」的切法一模一样。
-                        // 旧开关 enableMiuix / enableNeumorphism 仅作兼容同步，三套互斥。
+                        // 旧开关 enableMiuix / enableNeumorphism 仅作兼容同步，四套互斥。
                         fun selectStyle(style: String) {
                             val uiConfig = UIConfig.getInstance()
-                            // 预设升级迁移：老用户本地 miuix 槽位可能还是旧配色/旧形状，
-                            // 选择 miuix 时先按当前预设重铺一次（有版本标记时不会重复）。
-                            val migrated = style == "miuix" && StyleManager.ensureMiuixPreset()
+                            // 预设升级迁移：老用户本地槽位可能还是旧版预设，
+                            // 选择对应风格时先按当前预设重铺一次（有版本标记时不会重复）。
+                            val migrated = (style == "miuix" && StyleManager.ensureMiuixPreset()) ||
+                                (style == "liquidglass" && StyleManager.ensureLiquidGlassPreset())
                             if (migrated && style == StyleManager.getCurrentStyleName()) {
-                                // 已经停在 miuix：使用中的配置刚被重铺，重读即可，
+                                // 已经停在该风格：使用中的配置刚被重铺，重读即可，
                                 // 不能再把内存里的旧 configState 写回槽位。
                                 configState = loadConfigFromUIConfig()
                                 styleVersion++
@@ -491,6 +500,13 @@ fun UIConfigScreen(
                                 subtitle = Str.get(R.string.style_miuix_subtitle),
                                 selected = isCurrentMiuix,
                                 onClick = { selectStyle("miuix") }
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            StyleCard(
+                                title = Str.get(R.string.style_liquidglass_title),
+                                subtitle = Str.get(R.string.style_liquidglass_subtitle),
+                                selected = isCurrentLiquidGlass,
+                                onClick = { selectStyle("liquidglass") }
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             UnifiedCaptionText(

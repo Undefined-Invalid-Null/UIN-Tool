@@ -85,6 +85,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.UIN.Tool.ui.viewmodel.UpdateViewModel
 import com.UIN.Tool.ui.theme.dynamicColor
 import com.UIN.Tool.ui.theme.AppColors
+import com.UIN.Tool.ui.theme.LocalUiSkin
+import com.UIN.Tool.ui.theme.glassAlpha
+import com.UIN.Tool.ui.theme.liquidGlass
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.UIN.Tool.utils.AppLog
 import com.UIN.Tool.constants.AppConstants as Constants
 import com.UIN.Tool.utils.CrashLogUtils
@@ -928,8 +933,19 @@ fun MainContent(
         )
     }
 
+    // 液态玻璃底栏：把 Scaffold（页面内容）单独录进一层，底栏作为它的兄弟节点
+    // 采样这一层 —— 滚动中的列表会被真实模糊/折射，而不是只采到平滑渐变。
+    val navIsGlass = LocalUiSkin.current.id == "liquidglass" &&
+        AppColors.glassEnabled() &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val navGlassBase = MaterialTheme.colorScheme.background
+    val navBackdrop = rememberLayerBackdrop {
+        drawRect(navGlassBase)
+        drawContent()
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         UnifiedScaffold(
+            modifier = if (navIsGlass) Modifier.layerBackdrop(navBackdrop) else Modifier,
             containerColor = AppColors.pageBackground()
         ) { paddingValues ->
             Box(
@@ -1027,8 +1043,24 @@ fun MainContent(
                         backgroundColor = navFill
                     ) else Modifier
                 )
-                .clip(navShape)
-                .background(if (neuNav) Color.Transparent else navSurface, navShape)
+                .then(
+                    when {
+                        // 液态玻璃：底栏直接采样身后滚动的页面内容，做模糊 + 折射；
+                        // 底色只降 alpha，仍是用户的 surface_variant，不会变纯白。
+                        navIsGlass && !neuNav -> Modifier.liquidGlass(
+                            backdrop = navBackdrop,
+                            shape = navShape,
+                            tint = navSurface.glassAlpha(0.56f),
+                            blurRadius = 18.dp,
+                            refractionHeight = 16.dp,
+                            refractionAmount = 30.dp,
+                            showHighlight = false,
+                        )
+                        else -> Modifier
+                            .clip(navShape)
+                            .background(if (neuNav) Color.Transparent else navSurface, navShape)
+                    }
+                )
                 // 用户反馈：加投影后显得脏，所以只保留 1dp 细描边 ——
                 // 不画任何 Material 阴影，靠主题 divider 色勾出胶囊边界。
                 // 新拟态本身已有 neuRaised 的高光/暗边，不再叠，避免边缘发脏。

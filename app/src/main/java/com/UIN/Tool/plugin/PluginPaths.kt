@@ -92,37 +92,97 @@ object PluginPaths {
      * 中途失败不会留下半份镜像。返回 false 时调用方应视为安装/迁移失败。
      */
     fun mirrorFromShared(pluginId: String, sourceDir: File = sharedDir(pluginId)): Boolean {
+        val update = publishBundle(pluginId, sourceDir) ?: return false
+        update.commit()
+        return true
+    }
+
+    /** 调用方在共享目录、登记表都发布完成后提交；失败时恢复原私有副本。 */
+    internal class BundleUpdate(private val target: File, private val backup: File?) {
+        private var finalized = false
+
+        fun commit() {
+            if (finalized) return
+            finalized = true
+            backup?.let { deleteRecursively(it) }
+        }
+
+        fun rollback(): Boolean {
+            if (finalized) return false
+            val failed = File(target.parentFile, ".${target.name}.failed_${java.util.UUID.randomUUID()}")
+            if (target.exists() && !target.renameTo(failed)) {
+                Logger.e(TAG, "cannot move failed plugin bundle; previous bundle retained at ${backup?.path}")
+                return false
+            }
+            if (backup != null && !backup.renameTo(target)) {
+                // 放回失败的新镜像，避免目标路径凭空消失；旧副本仍在 backup 等待恢复。
+                if (failed.exists()) failed.renameTo(target)
+                Logger.e(TAG, "cannot restore plugin bundle; previous bundle retained at ${backup.path}")
+                return false
+            }
+            deleteRecursively(failed)
+            finalized = true
+            return true
+        }
+    }
+
+    internal fun publishBundle(pluginId: String, sourceDir: File): BundleUpdate? {
         if (!sourceDir.isDirectory) {
             Logger.w(TAG, "mirror skipped, source missing: ${sourceDir.absolutePath}")
-            return false
+            return null
+        }
+        val sourceRoot = try {
+            sourceDir.canonicalFile
+        } catch (e: Exception) {
+            Logger.w(TAG, "cannot resolve plugin source directory: ${sourceDir.path}")
+            return null
+        }
+        val sharedRoot = try {
+            File(Constants.PLUGIN_DIR).canonicalFile
+        } catch (e: Exception) {
+            Logger.w(TAG, "cannot resolve shared plugin directory")
+            return null
+        }
+        if (sourceRoot.parentFile?.path != sharedRoot.path || sourceRoot.name != pluginId) {
+            Logger.w(TAG, "refusing plugin bundle source outside its shared directory: ${sourceDir.path}")
+            return null
         }
         if (!File(sourceDir, Constants.PLUGIN_CONFIG_FILE).isFile) {
             Logger.w(TAG, "mirror skipped, plugin.json missing: ${sourceDir.absolutePath}")
-            return false
+            return null
         }
-        val root = privateRoot() ?: return false
+        val root = privateRoot() ?: return null
         if (!root.exists() && !root.mkdirs()) {
             Logger.e(TAG, "cannot create private plugin root: ${root.absolutePath}")
-            return false
+            return null
         }
 
-        val staging = File(root, "$pluginId.staging")
+        val token = java.util.UUID.randomUUID().toString()
+        val staging = File(root, ".$pluginId.staging_$token")
         val target = File(root, pluginId)
-        val backup = File(root, "$pluginId.old")
-        deleteRecursively(staging)
-        deleteRecursively(backup)
+        val backup = File(root, ".$pluginId.old_$token")
 
         val copied = try {
-            if (!staging.mkdirs()) return false
+            if (!staging.mkdirs()) return null
+            fun checkedSource(file: File): File {
+                val canonical = file.canonicalFile
+                if (!canonical.path.startsWith(sourceRoot.path + File.separator)) {
+                    throw java.io.IOException("bundle source escapes plugin directory: ${file.path}")
+                }
+                return file
+            }
             BUNDLE_TOP_FILES.forEach { name ->
-                val src = File(sourceDir, name)
+                val src = checkedSource(File(sourceDir, name))
                 if (src.isFile) src.copyTo(File(staging, name), overwrite = true)
             }
+            var directoriesCopied = true
             BUNDLE_TOP_DIRS.forEach { name ->
-                val src = File(sourceDir, name)
-                if (src.isDirectory) copyDirectory(src, File(staging, name))
+                val src = checkedSource(File(sourceDir, name))
+                if (src.isDirectory && !copyDirectory(src, File(staging, name))) {
+                    directoriesCopied = false
+                }
             }
-            File(staging, Constants.PLUGIN_CONFIG_FILE).isFile
+            directoriesCopied && File(staging, Constants.PLUGIN_CONFIG_FILE).isFile
         } catch (e: Exception) {
             Logger.e(TAG, "mirror failed: $pluginId", e)
             false
@@ -130,25 +190,28 @@ object PluginPaths {
 
         if (!copied) {
             deleteRecursively(staging)
-            return false
+            return null
         }
 
-        // 同文件系统内 rename 是原子的：旧镜像先让位，再换上新的。
-        if (target.exists() && !target.renameTo(backup)) {
-            deleteRecursively(target)
+        // 同文件系统内 rename 是原子的：旧镜像先让位，再换上新的。若旧镜像
+        // 无法安全移到备份位置，必须保留它并中止，不能为新镜像腾位置时直接删掉。
+        val hadTarget = target.exists()
+        if (hadTarget && !target.renameTo(backup)) {
+            Logger.e(TAG, "cannot preserve existing plugin bundle: $pluginId")
+            deleteRecursively(staging)
+            return null
         }
         if (!staging.renameTo(target)) {
-            deleteRecursively(target)
-            if (!staging.renameTo(target)) {
+            if (hadTarget && !backup.renameTo(target)) {
+                Logger.e(TAG, "mirror swap and rollback failed; previous bundle retained at ${backup.absolutePath}")
+            } else {
                 Logger.e(TAG, "mirror swap failed: $pluginId")
-                deleteRecursively(staging)
-                deleteRecursively(backup)
-                return false
             }
+            deleteRecursively(staging)
+            return null
         }
-        deleteRecursively(backup)
         Logger.i(TAG, "plugin bundle mirrored: $pluginId -> ${target.absolutePath}")
-        return true
+        return BundleUpdate(target, backup.takeIf { hadTarget })
     }
 
     fun deleteBundle(pluginId: String) {
@@ -158,21 +221,39 @@ object PluginPaths {
     /** 递归删除（失败只记日志，不抛）。 */
     private fun deleteRecursively(file: File) {
         try {
-            if (file.exists()) file.deleteRecursively()
+            if (file.exists() && !file.deleteRecursively()) {
+                Logger.w(TAG, "delete incomplete: ${file.absolutePath}")
+            }
         } catch (e: Exception) {
             Logger.w(TAG, "delete failed: ${file.absolutePath}: ${e.message}")
         }
     }
 
-    private fun copyDirectory(src: File, dst: File) {
-        if (!dst.exists() && !dst.mkdirs()) return
-        src.listFiles()?.forEach { child ->
-            val target = File(dst, child.name)
-            if (child.isDirectory) {
-                copyDirectory(child, target)
-            } else if (child.isFile) {
-                child.copyTo(target, overwrite = true)
+    private fun copyDirectory(src: File, dst: File): Boolean {
+        return copyDirectory(src, dst, src.canonicalPath, mutableSetOf(), 0)
+    }
+
+    private fun copyDirectory(src: File, dst: File, rootPath: String, active: MutableSet<String>, depth: Int): Boolean {
+        val sourcePath = src.canonicalPath
+        if (depth > 128 || (sourcePath != rootPath && !sourcePath.startsWith(rootPath + File.separator))) return false
+        if (!active.add(sourcePath)) return false
+        try {
+            if (!dst.exists() && !dst.mkdirs()) return false
+            val children = src.listFiles() ?: return false
+            return children.all { child ->
+                val target = File(dst, child.name)
+                if (!child.canonicalPath.startsWith(rootPath + File.separator)) return@all false
+                if (child.isDirectory) {
+                    copyDirectory(child, target, rootPath, active, depth + 1)
+                } else if (child.isFile) {
+                    child.copyTo(target, overwrite = true)
+                    true
+                } else {
+                    false
+                }
             }
+        } finally {
+            active.remove(sourcePath)
         }
     }
 }

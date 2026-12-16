@@ -9,6 +9,7 @@ import com.UIN.Tool.log.Logger
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -23,6 +24,30 @@ class FileManager(private val context: Context) {
         private const val MAX_UNCOMPRESSED_BYTES = 4L * 1024 * 1024 * 1024
     }
 
+    private fun writeAtomically(target: File, write: (File) -> Unit) {
+        val parent = target.absoluteFile.parentFile ?: throw IOException("file has no parent: ${target.path}")
+        if (!parent.isDirectory && !parent.mkdirs()) throw IOException("cannot create directory: ${parent.path}")
+        if (target.exists() && !target.isFile) throw IOException("target is not a file: ${target.path}")
+        val staging = File(parent, ".${target.name}.${java.util.UUID.randomUUID()}.part")
+        try {
+            write(staging)
+            if (!staging.renameTo(target)) {
+                val rollback = File(parent, ".${target.name}.rollback_${java.util.UUID.randomUUID()}")
+                val hadTarget = target.exists()
+                if (hadTarget && !target.renameTo(rollback)) throw IOException("cannot preserve file: ${target.path}")
+                if (!staging.renameTo(target)) {
+                    if (hadTarget && !rollback.renameTo(target)) {
+                        throw IOException("cannot publish file; original retained at ${rollback.path}")
+                    }
+                    throw IOException("cannot publish file: ${target.path}")
+                }
+                if (hadTarget && !rollback.delete()) Logger.w(TAG, "previous file retained at ${rollback.path}")
+            }
+        } finally {
+            if (staging.exists()) staging.delete()
+        }
+    }
+
     fun copyUriToFile(uri: Uri, destFile: File): Boolean {
         return try {
             val resolver: ContentResolver = context.contentResolver
@@ -31,8 +56,10 @@ class FileManager(private val context: Context) {
             // 调用方于是拿到一个 0 字节的临时文件还当成了导入成功。
             val input = resolver.openInputStream(uri) ?: return false
             input.use { inputStream ->
-                FileOutputStream(destFile).use { outputStream ->
-                    inputStream.copyTo(outputStream)
+                writeAtomically(destFile) { staging ->
+                    FileOutputStream(staging).use { outputStream ->
+                        inputStream.copyTo(outputStream)
+                    }
                 }
             }
             true
@@ -54,8 +81,7 @@ class FileManager(private val context: Context) {
 
     fun writeStringToFile(file: File, content: String): Boolean {
         return try {
-            file.parentFile?.mkdirs()
-            file.writeText(content)
+            writeAtomically(file) { it.writeText(content) }
             true
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.failed_to_write_file_file_absolutepa, file.absolutePath), e)
@@ -66,10 +92,12 @@ class FileManager(private val context: Context) {
     fun deleteRecursively(file: File): Boolean {
         return try {
             when {
+                java.nio.file.Files.isSymbolicLink(file.toPath()) -> file.delete()
                 !file.exists() -> true
                 file.isDirectory -> {
-                    file.listFiles()?.forEach { deleteRecursively(it) }
-                    file.delete()
+                    val children = file.listFiles() ?: return false
+                    val childrenDeleted = children.all { deleteRecursively(it) }
+                    childrenDeleted && file.delete()
                 }
                 else -> file.delete()
             }
@@ -81,18 +109,29 @@ class FileManager(private val context: Context) {
 
     fun copyDirectory(src: File, dst: File): Boolean {
         return try {
-            if (!src.exists()) return false
-            if (!dst.exists()) dst.mkdirs()
+            if (!src.isDirectory || java.nio.file.Files.isSymbolicLink(src.toPath())) return false
+            if (java.nio.file.Files.isSymbolicLink(dst.toPath())) return false
+            val srcPath = src.canonicalPath
+            val dstPath = dst.canonicalPath
+            if (dstPath == srcPath || dstPath.startsWith(srcPath + File.separator)) return false
+            if (!dst.exists() && !dst.mkdirs()) return false
 
-            src.listFiles()?.forEach { file ->
+            val children = src.listFiles() ?: return false
+            children.all { file ->
+                if (java.nio.file.Files.isSymbolicLink(file.toPath())) return@all false
                 val destFile = File(dst, file.name)
+                // copyTo(overwrite=true) follows an existing destination symlink. Refuse it
+                // so a restored/copy operation cannot overwrite a file outside dst.
+                if (java.nio.file.Files.isSymbolicLink(destFile.toPath())) return@all false
                 if (file.isDirectory) {
+                    if (destFile.exists() && !destFile.isDirectory) return@all false
                     copyDirectory(file, destFile)
                 } else {
+                    if (destFile.exists() && !destFile.isFile) return@all false
                     file.copyTo(destFile, overwrite = true)
+                    true
                 }
             }
-            true
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.failed_to_copy_directory), e)
             false
@@ -101,11 +140,17 @@ class FileManager(private val context: Context) {
 
     fun zipDirectory(srcDir: File, destZip: File): Boolean {
         return try {
-            destZip.parentFile?.mkdirs()
-            if (destZip.exists()) destZip.delete()
-
-            ZipOutputStream(FileOutputStream(destZip)).use { zos ->
-                zipFileRecursive(srcDir, srcDir, zos)
+            if (!srcDir.isDirectory || java.nio.file.Files.isSymbolicLink(srcDir.toPath())) {
+                throw IOException("source is not a regular directory: ${srcDir.path}")
+            }
+            val sourcePath = srcDir.canonicalPath
+            if (destZip.canonicalPath.startsWith(sourcePath + File.separator)) {
+                throw IOException("archive destination is inside source directory")
+            }
+            writeAtomically(destZip) { staging ->
+                ZipOutputStream(FileOutputStream(staging)).use { zos ->
+                    zipFileRecursive(srcDir, srcDir, zos)
+                }
             }
             true
         } catch (e: Exception) {
@@ -115,8 +160,13 @@ class FileManager(private val context: Context) {
     }
 
     private fun zipFileRecursive(rootDir: File, file: File, zos: ZipOutputStream) {
+        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+            throw IOException("symbolic links are not supported in directory archives: ${file.path}")
+        }
         if (file.isDirectory) {
-            file.listFiles()?.forEach { child ->
+            val children = file.listFiles()
+                ?: throw java.io.IOException("Cannot list directory: ${file.absolutePath}")
+            children.forEach { child ->
                 zipFileRecursive(rootDir, child, zos)
             }
         } else {
@@ -138,9 +188,16 @@ class FileManager(private val context: Context) {
     }
 
     fun unzipFile(zipFile: File, destDir: File): Boolean {
+        val parent = destDir.absoluteFile.parentFile ?: return false
+        val stagingDir = File(parent, ".${destDir.name}.extract_${java.util.UUID.randomUUID()}")
         return try {
-            destDir.mkdirs()
-            val destCanonical = destDir.canonicalPath
+            if (java.nio.file.Files.isSymbolicLink(destDir.toPath())) throw IOException("extraction target is a symbolic link")
+            if (destDir.exists() && (!destDir.isDirectory || destDir.list()?.isNotEmpty() == true)) {
+                throw IOException("extraction target must be an empty directory")
+            }
+            if (!parent.isDirectory && !parent.mkdirs()) throw IOException("cannot create extraction parent")
+            if (!stagingDir.mkdir()) throw IOException("cannot create extraction staging directory")
+            val destCanonical = stagingDir.canonicalPath
             var entryCount = 0
             var totalBytes = 0L
             ZipInputStream(FileInputStream(zipFile)).use { zis ->
@@ -150,36 +207,53 @@ class FileManager(private val context: Context) {
                     // G-04/D-25：条目数与累计解压体积上限，防 zip bomb（原先完全无限制）
                     if (entryCount > MAX_ZIP_ENTRIES || totalBytes > MAX_UNCOMPRESSED_BYTES) {
                         Logger.e(TAG, "unzipFile: limit exceeded (entries=$entryCount bytes=$totalBytes): ${zipFile.absolutePath}")
-                        return false
+                        throw IOException("archive extraction limit exceeded")
                     }
                     if (!isSafeZipEntry(entry.name)) {
                         Logger.e(TAG, Str.get(R.string.failed_to_unzip_zipfile_absolutepath, zipFile.absolutePath))
-                        return false
+                        throw IOException("unsafe archive entry")
                     }
-                    val targetFile = File(destDir, entry.name)
+                    val targetFile = File(stagingDir, entry.name)
                     if (!targetFile.canonicalPath.startsWith(destCanonical + File.separator)) {
                         Logger.e(TAG, Str.get(R.string.failed_to_unzip_zipfile_absolutepath, zipFile.absolutePath))
-                        return false
+                        throw IOException("archive entry escapes extraction directory")
                     }
                     if (entry.isDirectory) {
-                        targetFile.mkdirs()
+                        if (!targetFile.isDirectory && !targetFile.mkdirs()) throw IOException("cannot create directory: ${targetFile.path}")
                     } else {
-                        targetFile.parentFile?.mkdirs()
-                        FileOutputStream(targetFile).use { fos ->
-                            totalBytes += zis.copyTo(fos)
+                        writeAtomically(targetFile) { staging ->
+                            FileOutputStream(staging).use { fos ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val read = zis.read(buffer)
+                                    if (read < 0) break
+                                    if (read.toLong() > MAX_UNCOMPRESSED_BYTES - totalBytes) {
+                                        throw IOException("Uncompressed size limit exceeded")
+                                    }
+                                    fos.write(buffer, 0, read)
+                                    totalBytes += read
+                                }
+                            }
                         }
                         if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
                             Logger.e(TAG, "unzipFile: uncompressed size limit exceeded ($totalBytes): ${zipFile.absolutePath}")
-                            return false
+                            throw IOException("uncompressed size limit exceeded")
                         }
                     }
                     entry = zis.nextEntry
                 }
             }
+            if (destDir.exists() && !destDir.delete()) throw IOException("cannot replace empty extraction target")
+            if (!stagingDir.renameTo(destDir)) {
+                if (!destDir.exists()) destDir.mkdirs()
+                throw IOException("cannot publish extracted archive")
+            }
             true
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.failed_to_unzip_zipfile_absolutepath, zipFile.absolutePath), e)
             false
+        } finally {
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
         }
     }
 
@@ -204,10 +278,7 @@ class FileManager(private val context: Context) {
     fun createDirectory(path: String): Boolean {
         return try {
             val dir = File(path)
-            if (!dir.exists()) {
-                dir.mkdirs()
-            }
-            true
+            dir.isDirectory || dir.mkdirs()
         } catch (e: Exception) {
             Logger.e(TAG, Str.get(R.string.failed_to_create_directory_path, path), e)
             false

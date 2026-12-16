@@ -36,6 +36,7 @@ class UpdateDownloader(
         private const val TAG = "UpdateDownloader"
         private const val CHANNEL_ID = "update_download_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val MAX_UPDATE_BYTES = 1024L * 1024 * 1024
     }
 
     private var onDownloadListener: OnDownloadListener? = null
@@ -46,15 +47,26 @@ class UpdateDownloader(
 
     @Volatile
     private var downloadThread: Thread? = null
+    @Volatile
+    private var activeCall: okhttp3.Call? = null
+    private val downloadGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     /** B-62：回调统一切主线程，调用方（Compose 状态 / Toast / 安装跳转）不再在工作线程碰 UI */
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-    private fun notifyStart() = mainHandler.post { onDownloadListener?.onStart() }
-    private fun notifyProgress(progress: Int, downloaded: Long, total: Long) =
-        mainHandler.post { onDownloadListener?.onProgress(progress, downloaded, total) }
-    private fun notifySuccess(file: File) = mainHandler.post { onDownloadListener?.onSuccess(file) }
-    private fun notifyFailed(error: String) = mainHandler.post { onDownloadListener?.onFailed(error) }
+    private fun notifyStart(generation: Long) = mainHandler.post {
+        if (isCurrentDownload(generation)) onDownloadListener?.onStart()
+    }
+    private fun notifyProgress(generation: Long, progress: Int, downloaded: Long, total: Long) =
+        mainHandler.post {
+            if (isCurrentDownload(generation)) onDownloadListener?.onProgress(progress, downloaded, total)
+        }
+    private fun notifySuccess(generation: Long, file: File) = mainHandler.post {
+        if (downloadGeneration.get() == generation) onDownloadListener?.onSuccess(file)
+    }
+    private fun notifyFailed(generation: Long, error: String) = mainHandler.post {
+        if (downloadGeneration.get() == generation) onDownloadListener?.onFailed(error)
+    }
 
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -92,6 +104,7 @@ class UpdateDownloader(
         }
     }
 
+    @Synchronized
     fun startDownload(downloadUrl: String, versionName: String, expectedSha256: String = "") {
         if (isDownloading) {
             Logger.w(TAG, Str.get(R.string.download_in_progress))
@@ -99,22 +112,40 @@ class UpdateDownloader(
         }
 
         isDownloading = true
-        notifyStart()
+        val generation = downloadGeneration.incrementAndGet()
+        notifyStart(generation)
 
         // 创建下载目录
         val downloadDir = File(Constants.DOWNLOAD_DIR)
-        if (!downloadDir.exists()) {
-            downloadDir.mkdirs()
+        if (!downloadDir.isDirectory && !downloadDir.mkdirs()) {
+            isDownloading = false
+            notifyFailed(generation, Str.get(R.string.download_failed))
+            return
         }
 
-        // 清理版本号前缀
-        val cleanVersion = versionName.replace(Regex("^[vV]"), "")
+        // Release tag 来自远端元数据，不可直接作为路径片段：版本名里的 `/`
+        // 会让 File(downloadDir, name) 进入子目录，甚至通过 `../` 越出下载目录。
+        // 保留常见版本字符，替换其余字符，并限制长度以固定输出文件名。
+        val cleanVersion = versionName
+            .replace(Regex("^[vV]"), "")
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('.')
+            .take(80)
+            .ifEmpty { "unknown" }
         val fileName = "UIN_Tool_v${cleanVersion}.apk"
-        val file = File(downloadDir, fileName)
-
-        if (file.exists()) {
-            file.delete()
+        val file = File(downloadDir, fileName).canonicalFile
+        if (file.parentFile != downloadDir.canonicalFile) {
+            isDownloading = false
+            notifyFailed(generation, Str.get(R.string.download_failed))
+            return
         }
+
+        if (file.exists() && !file.isFile) {
+            isDownloading = false
+            notifyFailed(generation, Str.get(R.string.download_failed))
+            return
+        }
+        val downloadTemp = File(downloadDir, ".${file.name}.${java.util.UUID.randomUUID()}.part")
 
         Logger.i(TAG, Str.get(R.string.starting_download_downloadurl, downloadUrl))
         Logger.param(TAG, Str.get(R.string.save_path), file.absolutePath)
@@ -138,15 +169,27 @@ class UpdateDownloader(
                     .header("User-Agent", "UIN-Tool-Android")
                     .build()
 
-                val response = client.newCall(request).execute()
+                val call = client.newCall(request)
+                synchronized(this) {
+                    if (!isCurrentDownload(generation)) call.cancel() else activeCall = call
+                }
+                val response = call.execute()
                 if (!response.isSuccessful) {
+                    response.close()
                     throw Exception(Str.get(R.string.download_failed_response_code, response.code))
                 }
 
-                val body = response.body ?: throw Exception(Str.get(R.string.response_body_is_empty))
+                val body = response.body ?: run {
+                    response.close()
+                    throw Exception(Str.get(R.string.response_body_is_empty))
+                }
                 val contentLength = body.contentLength()
+                if (contentLength > MAX_UPDATE_BYTES) {
+                    throw java.io.IOException("update package exceeds $MAX_UPDATE_BYTES bytes")
+                }
+                var downloadedTotal = 0L
 
-                FileOutputStream(file).use { fos ->
+                FileOutputStream(downloadTemp).use { fos ->
                     body.byteStream().use { inputStream ->
                         val buffer = ByteArray(8192)
                         var bytesRead: Int
@@ -155,14 +198,17 @@ class UpdateDownloader(
 
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                             // 检查是否被取消
-                            if (!isDownloading) {
-                                fos.close()
-                                file.delete()
+                            if (!isCurrentDownload(generation)) {
+                                downloadTemp.delete()
                                 throw Exception(Str.get(R.string.download_cancelled))
+                            }
+                            if (downloaded > MAX_UPDATE_BYTES - bytesRead) {
+                                throw java.io.IOException("update package exceeds $MAX_UPDATE_BYTES bytes")
                             }
 
                             fos.write(buffer, 0, bytesRead)
                             downloaded += bytesRead
+                            downloadedTotal = downloaded
 
                             val progress = if (contentLength > 0) {
                                 (downloaded * 100 / contentLength).toInt()
@@ -171,19 +217,23 @@ class UpdateDownloader(
                             if (progress != lastProgress) {
                                 lastProgress = progress
                                 updateNotification(progress, downloaded, contentLength)
-                                notifyProgress(progress, downloaded, contentLength)
+                                notifyProgress(generation, progress, downloaded, contentLength)
                                 Logger.d(TAG, Str.get(R.string.download_progress_progress, progress))
                             }
                         }
                     }
+                    if (contentLength >= 0 && downloadedTotal != contentLength) {
+                        throw java.io.IOException("incomplete download: $downloadedTotal/$contentLength bytes")
+                    }
+                    fos.fd.sync()
                 }
 
                 // ✅ 下载完成：若发布方声明了 SHA-256，则校验文件哈希，不匹配即拒绝安装
                 if (expectedSha256.isNotEmpty()) {
-                    val actual = computeSha256(file)
+                    val actual = computeSha256(downloadTemp)
                     if (actual.isEmpty() || !actual.equals(expectedSha256, ignoreCase = true)) {
                         Logger.e(TAG, Str.get(R.string.apk_sha256_mismatch, expectedSha256, actual))
-                        file.delete()
+                        downloadTemp.delete()
                         throw Exception(Str.get(R.string.apk_sha256_mismatch, expectedSha256, actual))
                     }
                     Logger.success(TAG, "SHA-256 verified: $actual")
@@ -192,32 +242,56 @@ class UpdateDownloader(
                 // M-1：SHA-256 与 APK 来自同一发布源，被同时篡改时挡不住。
                 // 再校验新包签名必须与当前安装的 UIN Tool 一致 —— 换签名意味着
                 // 根本不是官方构建，直接拒绝。
-                if (!verifyApkSignature(file)) {
-                    file.delete()
+                if (!verifyApkSignature(downloadTemp)) {
+                    downloadTemp.delete()
                     throw Exception(Str.get(R.string.apk_signature_mismatch))
                 }
                 Logger.success(TAG, "APK signature matches installed app")
+                if (!isCurrentDownload(generation)) throw Exception(Str.get(R.string.download_cancelled))
 
-                Logger.success(TAG, Str.get(R.string.download_complete_file_absolutepath, file.absolutePath))
-
-                notificationManager.cancel(NOTIFICATION_ID)
-                UpdateDownloadService.stop(context)
-                UpdateDownloadService.setCancelAction(null)
-                isDownloading = false
-                notifySuccess(file)
+                synchronized(this) {
+                    if (!isCurrentDownload(generation)) throw Exception(Str.get(R.string.download_cancelled))
+                    if (!downloadTemp.renameTo(file)) {
+                        val rollback = File(downloadDir, ".${file.name}.rollback_${java.util.UUID.randomUUID()}")
+                        val hadTarget = file.exists()
+                        if (hadTarget && !file.renameTo(rollback)) {
+                            throw java.io.IOException("cannot preserve previous downloaded APK")
+                        }
+                        if (!downloadTemp.renameTo(file)) {
+                            if (hadTarget && !rollback.renameTo(file)) {
+                                throw java.io.IOException("cannot publish APK; previous file retained at ${rollback.path}")
+                            }
+                            throw java.io.IOException("cannot publish downloaded APK")
+                        }
+                        if (hadTarget && !rollback.delete()) Logger.w(TAG, "previous APK retained at ${rollback.path}")
+                    }
+                    // Publication and success become one commit point relative to cancelDownload().
+                    Logger.success(TAG, Str.get(R.string.download_complete_file_absolutepath, file.absolutePath))
+                    notificationManager.cancel(NOTIFICATION_ID)
+                    UpdateDownloadService.stop(context)
+                    UpdateDownloadService.setCancelAction(null)
+                    isDownloading = false
+                    notifySuccess(generation, file)
+                }
 
             } catch (e: Exception) {
                 Logger.e(TAG, Str.get(R.string.download_failed), e)
                 // 失败/中断时删除半包，避免残留损坏 APK
                 try {
-                    if (file.exists()) file.delete()
+                    if (downloadTemp.exists()) downloadTemp.delete()
                 } catch (_: Exception) {
                 }
-                notificationManager.cancel(NOTIFICATION_ID)
-                UpdateDownloadService.stop(context)
-                UpdateDownloadService.setCancelAction(null)
-                isDownloading = false
-                notifyFailed(e.message ?: Str.get(R.string.download_failed))
+                synchronized(this) {
+                    if (isCurrentDownload(generation)) {
+                        notificationManager.cancel(NOTIFICATION_ID)
+                        UpdateDownloadService.stop(context)
+                        UpdateDownloadService.setCancelAction(null)
+                        isDownloading = false
+                        notifyFailed(generation, e.message ?: Str.get(R.string.download_failed))
+                    }
+                }
+            } finally {
+                if (downloadGeneration.get() == generation) activeCall = null
             }
         }
 
@@ -286,14 +360,22 @@ class UpdateDownloader(
             .joinToString("") { "%02x".format(it) }
     }
 
+    @Synchronized
     fun cancelDownload() {
+        if (!isDownloading) return
+        downloadGeneration.incrementAndGet()
         isDownloading = false
+        activeCall?.cancel()
+        activeCall = null
         downloadThread?.interrupt()
         notificationManager.cancel(NOTIFICATION_ID)
         UpdateDownloadService.stop(context)
         UpdateDownloadService.setCancelAction(null)
         Logger.i(TAG, Str.get(R.string.download_cancelled))
     }
+
+    private fun isCurrentDownload(generation: Long): Boolean =
+        isDownloading && downloadGeneration.get() == generation
 
     fun installApk(file: File) {
         if (!file.exists()) {
@@ -304,7 +386,7 @@ class UpdateDownloader(
         if (!verifyApkSignature(file)) {
             Logger.e(TAG, Str.get(R.string.apk_signature_mismatch))
             file.delete()
-            notifyFailed(Str.get(R.string.apk_signature_mismatch))
+            notifyFailed(downloadGeneration.get(), Str.get(R.string.apk_signature_mismatch))
             return
         }
 

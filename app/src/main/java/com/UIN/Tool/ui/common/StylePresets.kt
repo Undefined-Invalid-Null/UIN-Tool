@@ -382,10 +382,53 @@ object StylePresets {
         gradientColors = listOf("#FFC4D6DF", "#FFD6E8F2", "#FFEAF4FA")
     )
 
+    /**
+     * 8.3.0 第四套皮肤：液态玻璃（Liquid Glass）。
+     *
+     * 和 Miuix 一样是「形态皮肤」：调色板仍由 [StyleManager] 在切换时从当前
+     * App 配置带入，这里只定义形状与字号。预设基于 DEFAULT 复制，是为了让
+     * 工厂兜底配色与默认风格完全一致 —— 用户若直接从首次启动进入液态玻璃，
+     * 不会因为预设自带一套颜色而突然换色。
+     *
+     * 形态要点：
+     *  - 卡片 / 弹窗 / 输入框全部大圆角（24 / 28 / 16）；
+     *  - 按钮封顶为胶囊（22 = 44dp 高度的一半）；
+     *  - 零投影：玻璃感靠背景折射与 1dp 高光边，不靠 Material 阴影；
+     *  - 字号保持默认，避免像 miuix 那样整体放大后挤坏列表。
+     */
+    val LIQUIDGLASS = DEFAULT.copy(
+        name = "liquidglass",
+        displayName = "液态玻璃",
+        cornerRadiusSmall = 12f,
+        cornerRadiusMedium = 18f,
+        cornerRadiusLarge = 24f,
+        cornerRadiusExtraLarge = 32f,
+        buttonCornerRadius = 22f,
+        cardCornerRadius = 24f,
+        dialogCornerRadius = 28f,
+        inputCornerRadius = 16f,
+        buttonHeight = 44f,
+        buttonMinWidth = 80f,
+        buttonElevation = 0f,
+        cardElevation = 0f,
+        cardPadding = 16f,
+        titleTextSize = 20f,
+        bodyTextSize = 14f,
+        captionTextSize = 12f,
+        sectionTitleTextSize = 18f,
+        enableGlassEffect = true,
+        enableRipple = true,
+        enableBold = true,
+        enableGradientBackground = true,
+        enableNeumorphism = false,
+        animationSpeed = "medium",
+    )
+
     private val presets = mapOf(
         DEFAULT.name to DEFAULT,
         NEUMORPHISM.name to NEUMORPHISM,
-        MIUIX.name to MIUIX
+        MIUIX.name to MIUIX,
+        LIQUIDGLASS.name to LIQUIDGLASS
     )
 
     fun getDefaults(styleName: String): StylePreset {

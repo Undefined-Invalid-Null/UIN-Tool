@@ -180,12 +180,31 @@ object SharedSupervisor {
     /** 当前进程可用的密钥；没有 context 时退回应用上下文。 */
     /** 先写同目录临时文件再 rename，避免 supervisor 读到只写了一半的命令。 */
     private fun writeAtomic(file: File, content: String) {
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(content)
-        if (!tmp.renameTo(file)) {
-            tmp.copyTo(file, overwrite = true)
-            tmp.delete()
+        val parent = file.parentFile ?: throw java.io.IOException("command directory missing")
+        if (!parent.isDirectory && !parent.mkdirs()) {
+            throw java.io.IOException("cannot create command directory: $parent")
+        }
+        val tmp = File(parent, ".${file.name}.${java.util.UUID.randomUUID()}.tmp")
+        try {
+            tmp.writeText(content)
+            if (!tmp.renameTo(file)) {
+                val backup = File(parent, ".${file.name}.${java.util.UUID.randomUUID()}.rollback")
+                val hadFile = file.exists()
+                if (hadFile && !file.renameTo(backup)) {
+                    throw java.io.IOException("cannot preserve existing supervisor file: ${file.name}")
+                }
+                if (!tmp.renameTo(file)) {
+                    if (hadFile && !backup.renameTo(file)) {
+                        throw java.io.IOException("cannot publish supervisor file or restore previous one; retained at ${backup.absolutePath}")
+                    }
+                    throw java.io.IOException("cannot publish supervisor file: ${file.name}")
+                }
+                if (hadFile && !backup.delete()) {
+                    Logger.w(TAG, "updated ${file.name}; previous copy retained at ${backup.absolutePath}")
+                }
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
     }
 
@@ -261,7 +280,7 @@ object SharedSupervisor {
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, SUPERVISOR_SCRIPT)
             if (file.exists() && file.readText() == content) return
-            file.writeText(content)
+            writeAtomic(file, content)
             Logger.d(TAG, "supervisor.sh written (root=$root)")
         } catch (e: Exception) {
             Logger.e(TAG, "failed to write supervisor.sh: ${e.message}", e)
@@ -670,6 +689,7 @@ object SharedSupervisor {
      * @param script  后端启动命令体（含环境变量 export 与启动命令）
      * @param idleMin 空闲回收分钟数（0 = 无限不回收）
      */
+    @Synchronized
     fun requestStart(key: String, script: String, idleMin: Int): Boolean {
         return try {
             ensureCtrlDirs()
@@ -682,9 +702,13 @@ object SharedSupervisor {
             }
             // S-1：先写签名、再写命令文件，且命令用临时文件原子替换。
             // 反过来的话 supervisor 可能先看到 .cmd 而 .sig 还没落盘，把合法命令删掉。
-            File(cmdDir(), "$fk.sig").writeText(sign(script, secret))
-            writeAtomic(File(cmdDir(), "$fk.cmd"), script)
-            File(idleDir(), fk).writeText(idleMin.toString())
+            val cmdFile = File(cmdDir(), "$fk.cmd")
+            if (cmdFile.exists() && !cmdFile.delete()) {
+                throw java.io.IOException("cannot replace pending command: ${cmdFile.name}")
+            }
+            writeAtomic(File(idleDir(), fk), idleMin.toString())
+            writeAtomic(File(cmdDir(), "$fk.sig"), sign(script, secret))
+            writeAtomic(cmdFile, script)
             Logger.d(TAG, "start requested for $key (file=$fk.cmd, idle=$idleMin)")
             true
         } catch (e: Exception) {
@@ -695,6 +719,7 @@ object SharedSupervisor {
     }
 
     /** 投放后端停止请求（supervisor 按 PID 递归杀进程树）。 */
+    @Synchronized
     fun requestStop(key: String) {
         try {
             ensureCtrlDirs()
@@ -705,8 +730,8 @@ object SharedSupervisor {
                 return
             }
             // 同样先写签名，避免 supervisor 把还没有签名的 stop 当成伪造请求删掉。
-            File(stopDir(), "$fk.sig").writeText(sign("1", secret))
-            File(stopDir(), fk).writeText("1")
+            writeAtomic(File(stopDir(), "$fk.sig"), sign("1", secret))
+            writeAtomic(File(stopDir(), fk), "1")
             Logger.d(TAG, "stop requested for $key")
         } catch (e: Exception) {
             Logger.e(TAG, "failed to request stop for $key: ${e.message}", e)

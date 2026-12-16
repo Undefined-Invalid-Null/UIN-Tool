@@ -251,7 +251,12 @@ object FileAccess {
         if (!file.isFile || !file.canRead()) return null
         return try {
             // 清理上次保存中断留下的临时文件（本函数不依赖它，仅防垃圾堆积）。
-            File(file.parentFile, ".${file.name}.uin_tmp").delete()
+            file.parentFile?.listFiles()
+                ?.filter {
+                    it.name.startsWith(".${file.name}.uin_tmp_") &&
+                        System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000L
+                }
+                ?.forEach { it.delete() }
             val head = ByteArray(minOf(file.length(), 65536L).toInt())
             RandomAccessFile(file, "r").use { raf -> if (head.isNotEmpty()) raf.readFully(head) }
             val charset = if (charsetName.equals(CHARSET_AUTO, ignoreCase = true)) {
@@ -343,33 +348,61 @@ object FileAccess {
         backup: Boolean = false
     ): Boolean {
         return try {
+            if (file.exists() && !file.isFile) throw IOException("target is not a file: ${file.path}")
             val parent = file.parentFile
-            if (parent != null && !parent.exists()) parent.mkdirs()
+            if (parent != null && !parent.isDirectory && !parent.mkdirs()) {
+                throw IOException("cannot create parent directory: ${parent.path}")
+            }
             // f18：走改名而不是拷贝 —— 保存路径上多拷一份大文件等于把保存翻倍，
             // 而改名不花时间。写失败要把原文件放回去，绝不留下「文件没了只剩 .bak」。
-            val bak = if (backup && file.isFile) {
-                val b = File(file.parentFile, "${file.name}.bak")
-                runCatching { b.delete() }
-                if (runCatching { file.renameTo(b) }.getOrDefault(false)) b else null
-            } else null
+            val bak = if (backup && file.isFile) File(file.parentFile, "${file.name}.bak") else null
+            var oldBak: File? = null
+            var movedOriginalToBak = false
             // 存储写满 / 写到一半失败时，直接 FileOutputStream(file) 已经把**原文件
             // 截断**了 —— 下面 catch 里那句 `!file.exists()` 永远不成立，.bak 也不会
             // 换回来，用户只剩一个半截文件。改成「先写同目录临时文件，再原子改名」：
             // 失败时目标路径根本没人碰过，原文件（或 .bak）完好。
             val dir = file.absoluteFile.parentFile
-            val tmp = dir?.let { File(it, ".${file.name}.uinsave") }
+            val tmp = dir?.let { File(it, ".${file.name}.uinsave_${System.nanoTime()}") }
             try {
                 if (tmp == null) throw IOException("no parent dir: ${file.path}")
-                runCatching { tmp.delete() }
                 FileOutputStream(tmp).use { out ->
                     out.write(bytes)
                     out.fd.sync()
                 }
-                if (!tmp.renameTo(file)) throw IOException("rename failed: ${file.path}")
+                if (bak != null) {
+                    if (bak.exists()) {
+                        val previous = File(bak.parentFile, ".${bak.name}.previous_${System.nanoTime()}")
+                        if (!bak.renameTo(previous)) throw IOException("cannot preserve previous backup: ${bak.path}")
+                        oldBak = previous
+                    }
+                    if (!file.renameTo(bak)) throw IOException("cannot preserve original as backup: ${file.path}")
+                    movedOriginalToBak = true
+                }
+                if (!tmp.renameTo(file)) {
+                    if (movedOriginalToBak) throw IOException("rename failed: ${file.path}")
+                    val rollback = File(dir, ".${file.name}.rollback_${System.nanoTime()}")
+                    if (!file.renameTo(rollback)) throw IOException("cannot preserve original: ${file.path}")
+                    if (!tmp.renameTo(file)) {
+                        if (!rollback.renameTo(file)) {
+                            throw IOException("cannot publish file; original retained at ${rollback.absolutePath}")
+                        }
+                        throw IOException("rename failed: ${file.path}")
+                    }
+                    if (!rollback.delete()) AppLog.w(TAG, "file saved; previous copy retained at ${rollback.absolutePath}")
+                }
+                if (oldBak != null && !oldBak.delete()) {
+                    AppLog.w(TAG, "new backup saved; older backup retained at ${oldBak.absolutePath}")
+                }
             } catch (t: Throwable) {
                 if (tmp != null) runCatching { tmp.delete() }
                 // 只有「旧文件已改名成 .bak」时才需要换回来；没改名时目标从未被触碰。
-                if (bak != null && bak.exists()) runCatching { bak.renameTo(file) }
+                if (movedOriginalToBak && bak != null && bak.exists() && !bak.renameTo(file)) {
+                    AppLog.e(TAG, "cannot restore original file; retained at ${bak.absolutePath}")
+                }
+                if (oldBak != null && oldBak.exists() && bak != null && !bak.exists() && !oldBak.renameTo(bak)) {
+                    AppLog.e(TAG, "cannot restore previous backup; retained at ${oldBak.absolutePath}")
+                }
                 throw t
             }
             true
@@ -759,14 +792,28 @@ object FileAccess {
         content: String,
         charsetName: String = CHARSET_AUTO
     ): Boolean {
+        // SAF providers generally truncate on "wt". Keep a best-effort copy so a provider
+        // that fails mid-write does not leave a damaged document when restoration is possible.
+        val previous = snapshotUriToTemp(context, uri)
         return try {
             context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 out.write(content.toByteArray(charsetFor(charsetName)))
+                out.flush()
                 true
             } ?: false
         } catch (e: Exception) {
             AppLog.e(TAG, "writeUri failed: $uri", e)
+            if (previous != null) runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    previous.inputStream().use { input -> input.copyTo(out) }
+                    out.flush()
+                } ?: throw java.io.IOException("provider could not reopen document for rollback")
+            }.onFailure { restoreError ->
+                AppLog.e(TAG, "writeUri rollback failed: $uri", restoreError)
+            }
             false
+        } finally {
+            previous?.delete()
         }
     }
 
@@ -775,14 +822,46 @@ object FileAccess {
      * 重新编码成二进制，因此不能走 [writeUri] 的字符串路径。
      */
     fun writeUriBytes(context: Context, uri: Uri, bytes: ByteArray): Boolean {
+        val previous = snapshotUriToTemp(context, uri)
         return try {
             context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 out.write(bytes)
+                out.flush()
                 true
             } ?: false
         } catch (e: Exception) {
             AppLog.e(TAG, "writeUriBytes failed: $uri", e)
+            if (previous != null) runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    previous.inputStream().use { input -> input.copyTo(out) }
+                    out.flush()
+                } ?: throw java.io.IOException("provider could not reopen document for rollback")
+            }.onFailure { restoreError ->
+                AppLog.e(TAG, "writeUriBytes rollback failed: $uri", restoreError)
+            }
             false
+        } finally {
+            previous?.delete()
+        }
+    }
+
+    /**
+     * 将 SAF 文档的回滚副本流式写入缓存文件，避免把整份原文件加载到堆中。
+     * 保存失败时仍可尝试恢复旧内容；正常保存只产生磁盘 I/O 和有界缓冲开销。
+     */
+    private fun snapshotUriToTemp(context: Context, uri: Uri): File? {
+        val snapshot = File(context.cacheDir, "saf_rollback_${java.util.UUID.randomUUID()}.tmp")
+        return try {
+            val input = context.contentResolver.openInputStream(uri) ?: run {
+                snapshot.delete()
+                return null
+            }
+            input.use { source -> snapshot.outputStream().use { source.copyTo(it) } }
+            snapshot
+        } catch (e: Exception) {
+            snapshot.delete()
+            AppLog.w(TAG, "could not create SAF rollback snapshot: $uri (${e.message})")
+            null
         }
     }
 
@@ -848,7 +927,7 @@ object FileAccess {
             if (!dir.isDirectory) return null
             return try {
                 val target = File(dir, fileName)
-                target.outputStream().use { it.write(bytes) }
+                if (!writeBytes(target, bytes)) return null
                 Uri.fromFile(target)
             } catch (e: Exception) {
                 AppLog.e(TAG, "saveAsToLocalDir failed: $treeUri", e)

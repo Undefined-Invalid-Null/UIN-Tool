@@ -52,14 +52,16 @@ class PluginInstallPromptActivity : AppCompatActivity() {
                 }
 
                 BackHandler {
-                    PluginInstallApproval.complete(PluginInstallApproval.Decision.CANCEL)
+                    request?.let { pending ->
+                        PluginInstallApproval.complete(pending, PluginInstallApproval.Decision.CANCEL)
+                    }
                 }
 
                 request?.let { pending ->
                     InstallPromptScreen(
                         request = pending,
                         onDecision = { decision ->
-                            PluginInstallApproval.complete(decision)
+                            PluginInstallApproval.complete(pending, decision)
                         }
                     )
                 }

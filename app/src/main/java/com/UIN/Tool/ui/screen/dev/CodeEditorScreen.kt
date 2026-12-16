@@ -168,6 +168,7 @@ import com.UIN.Tool.ui.screen.files.Side
 import com.UIN.Tool.ui.screen.files.FileTypeIcon
 import com.UIN.Tool.ui.screen.files.fileIconFor
 import com.UIN.Tool.ui.theme.AppColors
+import com.UIN.Tool.ui.theme.isLiquidGlassStyle
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.dialogBackgroundOf
 import com.UIN.Tool.ui.theme.isAppDarkTheme
@@ -4554,7 +4555,8 @@ fun CodeEditorScreen(
                         val widthPx = with(LocalDensity.current) { 280.dp.toPx() }
                         val heightPx = with(LocalDensity.current) { 600.dp.toPx() }
                         val brush = gradientBackgroundBrush(widthPx, heightPx)
-                        if (brush != null) {
+                        // 液态玻璃抽屉自己会绘制背景，内层再铺渐变会把玻璃盖死。
+                        if (brush != null && !isLiquidGlassStyle()) {
                             Box(modifier = Modifier.fillMaxSize().background(brush))
                         }
                         // e20 ③（用户 2026-11-07 拍板）：这里不再放目录树，放**单窗口文件管理器**

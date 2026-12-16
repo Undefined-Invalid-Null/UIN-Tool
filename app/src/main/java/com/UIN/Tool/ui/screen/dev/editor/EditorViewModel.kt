@@ -467,8 +467,31 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun windowWriteSpool(st: WindowState, tabId: String, page0: Int, text: String) {
         val dir = st.spoolDir
             ?: File(getApplication<Application>().cacheDir, "uin_spool/$tabId")
-                .also { it.mkdirs(); st.spoolDir = it }
-        File(dir, "page_%06d.txt".format(page0)).writeText(text, st.doc.charset)
+                .also {
+                    if (!it.isDirectory && !it.mkdirs()) throw java.io.IOException("cannot create editor spool")
+                    st.spoolDir = it
+                }
+        val target = File(dir, "page_%06d.txt".format(page0))
+        if (!dir.isDirectory) throw java.io.IOException("editor spool directory is unavailable")
+        if (target.exists() && !target.isFile) throw java.io.IOException("editor spool page is not a file")
+        val staging = File(dir, ".${target.name}.${java.util.UUID.randomUUID()}.part")
+        try {
+            staging.writeText(text, st.doc.charset)
+            if (!staging.renameTo(target)) {
+                val backup = File(dir, ".${target.name}.${java.util.UUID.randomUUID()}.old")
+                val hadTarget = target.exists()
+                if (hadTarget && !target.renameTo(backup)) throw java.io.IOException("cannot preserve editor spool page")
+                if (!staging.renameTo(target)) {
+                    if (hadTarget && !backup.renameTo(target)) {
+                        throw java.io.IOException("cannot publish editor spool page; old page retained at ${backup.path}")
+                    }
+                    throw java.io.IOException("cannot publish editor spool page")
+                }
+                if (hadTarget && !backup.delete()) AppLog.w(TAG, "old editor spool page retained at ${backup.path}")
+            }
+        } finally {
+            if (staging.exists()) staging.delete()
+        }
         st.spoolPages.add(page0)
         st.overlays.remove(page0)
     }

@@ -145,18 +145,43 @@ oom_kill 0
         val sysEmptyDir = File(sysdataDir, "sys_empty")
 
         try {
-            if (!sysdataDir.exists()) {
-                sysdataDir.mkdirs()
-            }
-            if (!sysEmptyDir.exists()) {
-                sysEmptyDir.mkdirs()
-            }
+            if (java.nio.file.Files.isSymbolicLink(sysdataDir.toPath()) ||
+                java.nio.file.Files.isSymbolicLink(sysEmptyDir.toPath())
+            ) throw java.io.IOException("sysdata paths cannot be symbolic links")
+            if (!sysdataDir.isDirectory && !sysdataDir.mkdirs()) throw java.io.IOException("cannot create sysdata directory")
+            if (!sysEmptyDir.isDirectory && !sysEmptyDir.mkdirs()) throw java.io.IOException("cannot create empty sysdata directory")
 
             for (entry in FAKE_ENTRIES) {
                 val file = File(sysdataDir, entry.filename)
-                if (!file.exists()) {
-                    FileOutputStream(file).use { fos ->
-                        fos.write(entry.content.toByteArray())
+                if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                    throw java.io.IOException("fake sysdata target cannot be a symbolic link: ${file.path}")
+                }
+                if (file.exists() && !file.isFile) throw java.io.IOException("fake sysdata target is not a file: ${file.path}")
+                val expected = entry.content.toByteArray()
+                val alreadyCorrect = file.isFile && runCatching { file.readBytes().contentEquals(expected) }.getOrDefault(false)
+                if (!alreadyCorrect) {
+                    val temp = File(sysdataDir, ".${entry.filename}.${java.util.UUID.randomUUID()}.tmp")
+                    try {
+                        FileOutputStream(temp).use { fos ->
+                            fos.write(expected)
+                            fos.fd.sync()
+                        }
+                        if (!temp.renameTo(file)) {
+                            val backup = File(sysdataDir, ".${entry.filename}.${java.util.UUID.randomUUID()}.old")
+                            val hadFile = file.exists()
+                            if (hadFile && !file.renameTo(backup)) {
+                                throw java.io.IOException("cannot preserve fake sysdata: ${entry.filename}")
+                            }
+                            if (!temp.renameTo(file)) {
+                                if (hadFile && !backup.renameTo(file)) {
+                                    throw java.io.IOException("cannot publish fake sysdata; previous copy retained at ${backup.path}")
+                                }
+                                throw java.io.IOException("cannot publish fake sysdata: ${entry.filename}")
+                            }
+                            if (hadFile && !backup.delete()) Logger.w(TAG, "old fake sysdata retained at ${backup.path}")
+                        }
+                    } finally {
+                        if (temp.exists()) temp.delete()
                     }
                     Logger.d(TAG, "Created fake ${entry.guestPath}")
                 }

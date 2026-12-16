@@ -28,6 +28,12 @@ object StyleManager {
      */
     private const val MIUIX_EFFECT_FIX_VERSION = 4
 
+    /**
+     * 液态玻璃预设版本。8.3.0 首次引入，之后若形状 / 尺寸预设改版，+1 即可让
+     * 老用户的玻璃槽位一次性重铺；配色 / 玻璃 / 字体与 Miuix 一样不归预设管。
+     */
+    private const val LIQUIDGLASS_PRESET_VERSION = 1
+
     private val styleCustomizations = mutableMapOf<String, ConfigState>()
     private var _currentStyle by mutableStateOf("default")
 
@@ -36,6 +42,7 @@ object StyleManager {
         // 老用户可能上次就停在 miuix，且槽位里是旧版预设（例如旧的蓝色配色）。
         // 启动时一次性迁移，避免“打开就是旧样子、点卡片也不变”。
         if (_currentStyle == "miuix") ensureMiuixPreset()
+        if (_currentStyle == "liquidglass") ensureLiquidGlassPreset()
     }
 
     /**
@@ -129,6 +136,74 @@ object StyleManager {
     }
 
     /**
+     * 若本地液态玻璃槽位还是旧版预设，按当前 [StylePresets.LIQUIDGLASS] 一次性重铺。
+     *
+     * 与 [ensureMiuixPreset] 的区别：玻璃是 8.3.0 才新增的风格，没有历史调色板
+     * 需要找回，因此逻辑更简单 —— 只把「形态」重铺，颜色 / 玻璃 / 字体等全部从
+     * 当前 App 配置或玻璃槽位自身带入。
+     */
+    fun ensureLiquidGlassPreset(): Boolean {
+        if (!UIConfig.isInitialized()) return false
+        val ui = UIConfig.getInstance()
+        val slot = ui.getStyleConfig("liquidglass")
+        val savedVersion = slot?.optInt("liquidGlassPresetVersion", 0) ?: 0
+        if (savedVersion >= LIQUIDGLASS_PRESET_VERSION) return false
+        val onGlass = ui.getCurrentStyle() == "liquidglass"
+        val current = if (onGlass) (slot ?: ui.getConfig()) else ui.getConfig()
+        val json = liquidGlassSeed(current, ui)
+        if (onGlass) {
+            ui.seedStyleConfig("liquidglass", json)
+        } else {
+            ui.seedStyleSlot("liquidglass", json)
+        }
+        return true
+    }
+
+    /**
+     * 液态玻璃是「形态皮肤」，不是一套新调色板。
+     *
+     * 配色（theme / theme_dark）、玻璃开关、半透明度、涟漪与字体全部从 [source]
+     * 原样带入，只保留 [StylePresets.LIQUIDGLASS] 的形状 / 尺寸 / 字号。
+     * 这样用户在默认 / 新拟态 / Miuix 里调过的调色板切到玻璃后仍然一致。
+     */
+    private fun liquidGlassSeed(source: JSONObject, ui: UIConfig): JSONObject {
+        val defaults = StylePresets.getDefaults("liquidglass").toConfigState().copy(
+            themeMode = ui.getThemeMode(),
+            language = ui.getLanguage(),
+            enableMiuix = false,
+            enableNeumorphism = false
+        )
+        val seed = buildUiConfigJson(defaults, JSONObject(), ui.shouldUseDarkTheme())
+        source.optJSONObject("theme")?.let { seed.put("theme", JSONObject(it.toString())) }
+        source.optJSONObject("theme_dark")?.let { seed.put("theme_dark", JSONObject(it.toString())) }
+        seed.optJSONObject("experimental")?.let { exp ->
+            source.optJSONObject("experimental")?.let { src ->
+                if (src.has("enableGlassEffect")) {
+                    exp.put("enableGlassEffect", src.optBoolean("enableGlassEffect", true))
+                }
+                if (src.has("translucentAlpha")) {
+                    exp.put("translucentAlpha", src.optDouble("translucentAlpha", 0.5))
+                }
+                if (src.has("enableRipple")) {
+                    exp.put("enableRipple", src.optBoolean("enableRipple", true))
+                }
+            }
+        }
+        seed.optJSONObject("font")?.let { font ->
+            source.optJSONObject("font")?.let { src ->
+                if (src.has("fontFamily")) {
+                    font.put("fontFamily", src.optString("fontFamily", "sans-serif"))
+                }
+                if (src.has("enableBold")) {
+                    font.put("enableBold", src.optBoolean("enableBold", true))
+                }
+            }
+        }
+        seed.put("liquidGlassPresetVersion", LIQUIDGLASS_PRESET_VERSION)
+        return seed
+    }
+
+    /**
      * 槽位里的配色是否仍是「默认风格」的出厂预设（说明用户没动过颜色）。
      *
      * 只用于 miuix 迁移：老版本把 miuix 的调色板写死成出厂值，若用户后来在
@@ -188,23 +263,31 @@ object StyleManager {
         // 3) 首次进入：用该风格自己的预设铺底。语言 / 深浅模式是全局设置，
         //    不能被预设里的 "system" 覆盖。
         if (!hadPersisted) {
-            val seed = if (newStyleName == "miuix") {
-                // miuix 只换形态：把切出前这套 App 主题（配色 / 玻璃 / 字体）
-                // 原样带进新槽位，避免切过去后卡片、下拉框突然变纯白。
-                val palette = buildUiConfigJson(currentConfig, JSONObject(), dark)
-                miuixSeed(palette, ui)
-            } else {
-                val defaults = StylePresets.getDefaults(newStyleName).toConfigState().copy(
-                    themeMode = ui.getThemeMode(),
-                    language = ui.getLanguage(),
-                    enableMiuix = newStyleName == "miuix",
-                    enableNeumorphism = newStyleName == "neumorphism"
-                )
-                buildUiConfigJson(
-                    defaults,
-                    JSONObject(),
-                    ui.shouldUseDarkTheme()
-                )
+            val seed = when (newStyleName) {
+                "miuix" -> {
+                    // miuix 只换形态：把切出前这套 App 主题（配色 / 玻璃 / 字体）
+                    // 原样带进新槽位，避免切过去后卡片、下拉框突然变纯白。
+                    val palette = buildUiConfigJson(currentConfig, JSONObject(), dark)
+                    miuixSeed(palette, ui)
+                }
+                "liquidglass" -> {
+                    // 液态玻璃同样只换形态：调色板、玻璃、字体、渐变从当前配置带入。
+                    val palette = buildUiConfigJson(currentConfig, JSONObject(), dark)
+                    liquidGlassSeed(palette, ui)
+                }
+                else -> {
+                    val defaults = StylePresets.getDefaults(newStyleName).toConfigState().copy(
+                        themeMode = ui.getThemeMode(),
+                        language = ui.getLanguage(),
+                        enableMiuix = newStyleName == "miuix",
+                        enableNeumorphism = newStyleName == "neumorphism"
+                    )
+                    buildUiConfigJson(
+                        defaults,
+                        JSONObject(),
+                        ui.shouldUseDarkTheme()
+                    )
+                }
             }
             ui.seedStyleConfig(newStyleName, seed)
         }
@@ -235,23 +318,31 @@ object StyleManager {
         styleCustomizations.remove(styleName)
         _currentStyle = styleName
         val ui = UIConfig.getInstance()
-        val seed = if (styleName == "miuix") {
-            // miuix 的「重置」只重铺形态；配色 / 玻璃等沿用当前 App 主题，
-            // 与切换时的行为一致（重置配置流程本身已先回到出厂色）。
-            val active = ui.getConfig()
-            miuixSeed(active, ui)
-        } else {
-            val defaults = StylePresets.getDefaults(styleName).toConfigState().copy(
-                themeMode = ui.getThemeMode(),
-                language = ui.getLanguage(),
-                enableMiuix = styleName == "miuix",
-                enableNeumorphism = styleName == "neumorphism"
-            )
-            buildUiConfigJson(
-                defaults,
-                JSONObject(),
-                ui.shouldUseDarkTheme()
-            )
+        val seed = when (styleName) {
+            "miuix" -> {
+                // miuix 的「重置」只重铺形态；配色 / 玻璃等沿用当前 App 主题，
+                // 与切换时的行为一致（重置配置流程本身已先回到出厂色）。
+                val active = ui.getConfig()
+                miuixSeed(active, ui)
+            }
+            "liquidglass" -> {
+                // 液态玻璃同理：只重置形状 / 字号，调色板保持当前配置。
+                val active = ui.getConfig()
+                liquidGlassSeed(active, ui)
+            }
+            else -> {
+                val defaults = StylePresets.getDefaults(styleName).toConfigState().copy(
+                    themeMode = ui.getThemeMode(),
+                    language = ui.getLanguage(),
+                    enableMiuix = styleName == "miuix",
+                    enableNeumorphism = styleName == "neumorphism"
+                )
+                buildUiConfigJson(
+                    defaults,
+                    JSONObject(),
+                    ui.shouldUseDarkTheme()
+                )
+            }
         }
         ui.seedStyleConfig(styleName, seed)
         return loadConfigFromUIConfig().copy(

@@ -30,6 +30,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.LocalUiSkin
+import com.UIN.Tool.ui.theme.LocalLiquidGlassBackdrop
 import com.UIN.Tool.ui.theme.dialogBackgroundOf
 import com.UIN.Tool.utils.AppToast
 import com.UIN.Tool.utils.UIConfig
@@ -172,6 +173,14 @@ private fun UnifiedDialogSurface(
     shape: Shape,
     content: @Composable () -> Unit
 ) {
+    // 液态玻璃的背景录屏是「主窗口坐标」的 LayerBackdrop。Dialog 是独立窗口，
+    // 在里面采样会拿到错位的背景（甚至空白），所以弹窗内部一律不提供 backdrop，
+    // 玻璃控件自动退化为「半透明主题色 + 描边」。下拉菜单同理不依赖跨窗口采样。
+    val dialogContent: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalLiquidGlassBackdrop provides null) {
+            content()
+        }
+    }
     if (LocalUiSkin.current.id == "miuix") {
         MiuixCard(
             modifier = modifier,
@@ -182,7 +191,7 @@ private fun UnifiedDialogSurface(
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
         ) {
-            content()
+            dialogContent()
         }
     } else {
         Surface(
@@ -191,7 +200,7 @@ private fun UnifiedDialogSurface(
             color = Color.Transparent,
             shadowElevation = 0.dp,
         ) {
-            content()
+            dialogContent()
         }
     }
 }

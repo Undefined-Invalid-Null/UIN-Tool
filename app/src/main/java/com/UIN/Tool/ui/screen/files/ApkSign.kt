@@ -3,6 +3,7 @@ package com.UIN.Tool.ui.screen.files
 
 import android.content.Context
 import com.android.apksig.ApkSigner
+import com.UIN.Tool.log.Logger
 import java.io.File
 import java.io.IOException
 import java.security.KeyStore
@@ -51,7 +52,7 @@ object ApkSign {
     fun sign(context: Context, apk: File) {
         if (!apk.isFile) throw IOException("not a file: $apk")
         val (key, certs) = loadKey(context.applicationContext)
-        val tmp = File(apk.parentFile, ".${apk.name}.resign")
+        val tmp = File(apk.parentFile, ".${apk.name}.resign_${System.nanoTime()}")
         try {
             ApkSigner.Builder(
                 listOf(ApkSigner.SignerConfig.Builder(KEY_ALIAS, key, certs).build())
@@ -74,11 +75,16 @@ object ApkSign {
                 throw IOException("resign produced no output")
             }
             if (!tmp.renameTo(apk)) {
-                // 极少数文件系统拒绝覆盖 rename → 退成拷贝。
-                // **不许**先删原包：拷贝万一失败，删了就两头落空。
-                apk.outputStream().use { out ->
-                    tmp.inputStream().use { it.copyTo(out) }
+                // 覆盖 rename 不可用时先保留旧包，再发布签名件；发布失败时恢复原包。
+                val rollback = File(apk.parentFile, ".${apk.name}.rollback_${System.nanoTime()}")
+                if (!apk.renameTo(rollback)) throw IOException("cannot preserve original APK")
+                if (!tmp.renameTo(apk)) {
+                    if (!rollback.renameTo(apk)) {
+                        throw IOException("cannot publish signed APK or restore original; original retained at $rollback")
+                    }
+                    throw IOException("cannot publish signed APK")
                 }
+                if (!rollback.delete()) Logger.w("ApkSign", "signed APK; rollback file retained at ${rollback.absolutePath}")
             }
         } finally {
             if (tmp.exists()) tmp.delete()

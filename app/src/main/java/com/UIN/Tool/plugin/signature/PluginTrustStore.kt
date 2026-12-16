@@ -247,6 +247,7 @@ object PluginTrustStore {
         }
     }
 
+    @Synchronized
     fun trust(
         context: Context,
         fingerprint: String,
@@ -270,6 +271,7 @@ object PluginTrustStore {
         saveEntries(context, current)
     }
 
+    @Synchronized
     fun setTrusted(
         context: Context,
         fingerprint: String,
@@ -298,6 +300,7 @@ object PluginTrustStore {
         saveEntries(context, current)
     }
 
+    @Synchronized
     fun remove(context: Context, fingerprint: String) {
         if (fingerprint.isEmpty()) return
         val normalized = fingerprint.lowercase()

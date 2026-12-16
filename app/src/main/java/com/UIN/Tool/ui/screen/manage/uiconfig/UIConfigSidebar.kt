@@ -31,6 +31,7 @@ import com.UIN.Tool.ui.components.unified.UnifiedModalNavigationDrawer
 import com.UIN.Tool.ui.components.unified.UnifiedScaffold
 import com.UIN.Tool.ui.components.unified.UnifiedIconButton
 import com.UIN.Tool.ui.theme.AppColors
+import com.UIN.Tool.ui.theme.isLiquidGlassStyle
 import com.UIN.Tool.ui.theme.AppDimens
 import com.UIN.Tool.ui.theme.gradientBackgroundBrush
 import com.UIN.Tool.ui.components.unified.NeuDefaults
@@ -127,7 +128,8 @@ fun UIConfigSidebar(
                     val widthPx = with(LocalDensity.current) { 280.dp.toPx() }
                     val heightPx = with(LocalDensity.current) { 600.dp.toPx() }
                     val gradientBrush = gradientBackgroundBrush(widthPx, heightPx)
-                    if (gradientBrush != null) {
+                    // 液态玻璃抽屉自己会绘制背景，内层再铺渐变会把玻璃盖死。
+                    if (gradientBrush != null && !isLiquidGlassStyle()) {
                         Box(modifier = Modifier.fillMaxSize().background(gradientBrush))
                     }
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -147,7 +149,11 @@ fun UIConfigSidebar(
                                         )
                                     } else Modifier
                                 )
-                                .background(if (AppColors.glassEnabled()) AppColors.glassBackground() else MaterialTheme.colorScheme.background)
+                                .background(
+                                    if (isLiquidGlassStyle()) Color.Transparent
+                                    else if (AppColors.glassEnabled()) AppColors.glassBackground()
+                                    else MaterialTheme.colorScheme.background
+                                )
                                 .padding(32.dp)
                         ) {
                             Column {

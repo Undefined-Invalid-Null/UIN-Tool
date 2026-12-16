@@ -24,7 +24,7 @@ object PluginTpkSigner {
             return false
         }
 
-        val temp = File(tpk.parentFile, ".${tpk.name}.signed")
+        val temp = File(tpk.parentFile, ".${tpk.name}.signed_${System.nanoTime()}")
         return try {
             if (temp.exists()) temp.delete()
 
@@ -60,11 +60,21 @@ object PluginTpkSigner {
             }
 
             if (!temp.renameTo(tpk)) {
-                // 少数文件系统拒绝覆盖 rename，退成拷贝；不先删原包，避免两头落空。
-                tpk.outputStream().use { output ->
-                    temp.inputStream().use { input -> input.copyTo(output) }
+                // 少数文件系统拒绝覆盖 rename：先让原包让位到同目录回滚件，
+                // 再把签名件顶上去。不能直接 outputStream() 覆盖原包，否则拷贝中断
+                // 会把原来的完整 TPK 截断成半个文件。
+                val rollback = File(tpk.parentFile, ".${tpk.name}.rollback_${System.nanoTime()}")
+                if (!tpk.renameTo(rollback)) {
+                    Logger.e(TAG, "cannot preserve original tpk before replacement")
+                    return false
                 }
-                temp.delete()
+                if (!temp.renameTo(tpk)) {
+                    if (!rollback.renameTo(tpk)) {
+                        Logger.e(TAG, "cannot restore original tpk after replacement failure")
+                    }
+                    return false
+                }
+                rollback.delete()
             }
 
             Logger.success(TAG, "tpk signed: ${tpk.name} (${verified.fingerprint.take(16)}...)")

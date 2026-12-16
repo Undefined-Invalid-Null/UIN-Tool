@@ -159,7 +159,10 @@ class SplashActivity : AppCompatActivity() {
                     showPermissionDenied = showPermissionDenied,
                     onRequestPermission = { requestStoragePermission() },
                     onDismissPermissionExplain = { showPermissionExplain = false },
-                    onDismissPermissionDenied = { showPermissionDenied = false },
+                    onDismissPermissionDenied = {
+                        showPermissionDenied = false
+                        showPermissionExplain = !hasStoragePermission()
+                    },
                     onNavigate = { navigateToNext() },
                     onOpenBrowser = { url ->
                         try {
@@ -287,25 +290,50 @@ class SplashActivity : AppCompatActivity() {
 
                 // 拍板2.0（下60）方向回调：下58 曾迁应用私有目录，此处反向兜底——
                 // 私有侧若有迁移残留（跑过迁移版本的构建）搬回共享工作目录；
-                // 从未跑过迁移的设备私有侧不存在 → 零开销。幂等：同名已存在即作废旧件
-                //（仅同日日志可能与 Logger.init 新建件碰撞），迁空后删除私有子目录。
+                // 从未跑过迁移的设备私有侧不存在 → 零开销。同名文件另存，迁空后删除私有子目录。
                 listOf("logs", "backups", "tpk").forEach { name ->
                     val privateDir = getExternalFilesDir(null)?.let { File(it, name) }
                     if (privateDir == null || !privateDir.isDirectory) return@forEach
                     val target = File(Constants.WORK_DIR, name)
-                    target.mkdirs()
+                    if (!target.isDirectory && !target.mkdirs()) {
+                        AppLog.w(TAG, "cannot create migration target: ${target.absolutePath}")
+                        return@forEach
+                    }
                     var moved = 0
                     privateDir.listFiles()?.forEach { src ->
                         if (!src.isFile) return@forEach
-                        val dst = File(target, src.name)
+                        var dst = File(target, src.name)
+                        var suffix = 1
+                        while (dst.exists()) {
+                            val migratedName = if (src.extension.isEmpty()) {
+                                "${src.name}.migrated_$suffix"
+                            } else {
+                                "${src.nameWithoutExtension}.migrated_$suffix.${src.extension}"
+                            }
+                            dst = File(target, migratedName)
+                            suffix++
+                        }
                         when {
-                            dst.exists() -> src.delete()
                             src.renameTo(dst) -> moved++
-                            else -> runCatching { src.copyTo(dst); src.delete() }
-                                .onSuccess { moved++ }
+                            else -> {
+                                val temp = File(target, ".${dst.name}.${System.nanoTime()}.tmp")
+                                try {
+                                    src.copyTo(temp, overwrite = false)
+                                    if (temp.length() != src.length() || !temp.renameTo(dst)) {
+                                        throw java.io.IOException("incomplete migration copy: ${src.name}")
+                                    }
+                                    if (!src.delete()) {
+                                        AppLog.w(TAG, "migration copied but source remains: ${src.absolutePath}")
+                                    }
+                                    moved++
+                                } catch (e: Exception) {
+                                    temp.delete()
+                                    AppLog.w(TAG, "migration failed for ${src.absolutePath}: ${e.message}")
+                                }
+                            }
                         }
                     }
-                    privateDir.delete()
+                    if (privateDir.listFiles()?.isEmpty() == true) privateDir.delete()
                     if (moved > 0) {
                         AppLog.i(TAG, Str.get(R.string.storage_migration_moved, name, moved))
                     }

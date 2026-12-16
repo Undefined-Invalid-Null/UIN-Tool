@@ -1,6 +1,7 @@
 // app/src/main/java/com/UIN/Tool/ui/components/unified/UnifiedContainers.kt
 package com.UIN.Tool.ui.components.unified
 
+import android.os.Build
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -61,8 +62,16 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.UIN.Tool.R
+import com.UIN.Tool.ui.theme.AppColors
 import com.UIN.Tool.utils.Str
 import com.UIN.Tool.ui.theme.LocalUiSkin
+import com.UIN.Tool.ui.theme.LocalLiquidGlassOverlayBackdrop
+import com.UIN.Tool.ui.theme.glassAlpha
+import com.UIN.Tool.ui.theme.isLiquidGlassStyle
+import com.UIN.Tool.ui.theme.liquidGlass
+import com.UIN.Tool.ui.theme.liquidGlassOverlayBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.basic.PullToRefresh as MiuixPullToRefresh
@@ -427,13 +436,39 @@ fun UnifiedModalNavigationDrawer(
     scrimColor: Color = DrawerDefaults.scrimColor,
     content: @Composable () -> Unit
 ) {
+    // 液态玻璃：把抽屉**背后的页面内容**单独录一层。抽屉与页面是同一窗口里的
+    // 兄弟节点，录在页面这一侧、画在抽屉那一侧，抽屉才能采样到真实内容。
+    // 若复用主题根的背景录屏，只能采到平滑渐变，模糊后几乎看不出玻璃感。
+    val isGlass = isLiquidGlassStyle() && AppColors.glassEnabled() &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // 录屏默认只录内容；页面背景（渐变模式）在 Scaffold 之下，不在这一层里。
+    // 先铺一层主题底色，避免玻璃采样到透明像素后发黑。
+    val glassBase = MaterialTheme.colorScheme.background
+    val overlayBackdrop = rememberLayerBackdrop {
+        drawRect(glassBase)
+        drawContent()
+    }
     ModalNavigationDrawer(
-        drawerContent = drawerContent,
+        drawerContent = {
+            CompositionLocalProvider(
+                LocalLiquidGlassOverlayBackdrop provides if (isGlass) overlayBackdrop else null
+            ) {
+                drawerContent()
+            }
+        },
         modifier = modifier,
         drawerState = drawerState,
         gesturesEnabled = gesturesEnabled,
         scrimColor = scrimColor,
-        content = content
+        content = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (isGlass) Modifier.layerBackdrop(overlayBackdrop) else Modifier)
+            ) {
+                content()
+            }
+        }
     )
 }
 
@@ -447,12 +482,34 @@ fun UnifiedModalDrawerSheet(
     windowInsets: WindowInsets = DrawerDefaults.windowInsets,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    // 液态玻璃抽屉：M3 的 Surface 只负责圆角与触控，底色交给玻璃绘制。
+    // 抽屉背景里的渐变 / 不透明面板必须由调用方在玻璃风格下跳过，否则会把
+    // 已经画好的玻璃整块盖住（见各侧栏里的 gradientBrush 分支）。
+    val glassBackdrop = if (isLiquidGlassStyle()) liquidGlassOverlayBackdrop() else null
+    val glass = glassBackdrop != null
+    // 抽屉底色可能已经是半透明的 glass_background；这里只压低、不换色。
+    // 同时给一个 0.45 的下限 —— 用户把「半透明效果」调到很低时，抽屉文字
+    // 不能直接压在清晰的页面内容上。
+    val glassTint = drawerContainerColor.glassAlpha(0.6f).let {
+        if (it.alpha < 0.45f) it.copy(alpha = 0.45f) else it
+    }
     ModalDrawerSheet(
-        modifier = modifier,
+        modifier = if (glass) {
+            modifier.liquidGlass(
+                backdrop = glassBackdrop!!,
+                shape = drawerShape,
+                tint = glassTint,
+                blurRadius = 18.dp,
+                refractionHeight = 18.dp,
+                refractionAmount = 34.dp,
+            )
+        } else {
+            modifier
+        },
         drawerShape = drawerShape,
-        drawerContainerColor = drawerContainerColor,
+        drawerContainerColor = if (glass) Color.Transparent else drawerContainerColor,
         drawerContentColor = drawerContentColor,
-        drawerTonalElevation = drawerTonalElevation,
+        drawerTonalElevation = if (glass) 0.dp else drawerTonalElevation,
         windowInsets = windowInsets,
         content = content
     )

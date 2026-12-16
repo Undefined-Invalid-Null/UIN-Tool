@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 
 /**
  * 安装确认的唯一挂起点。
@@ -46,7 +47,9 @@ object PluginInstallApproval {
         val trusted: Boolean,
         val signerChanged: Boolean,
         /** 无签名包：只能「继续安装」或取消。 */
-        val unsigned: Boolean
+        val unsigned: Boolean,
+        /** 同一插件、同一版本的重复请求也必须拥有独立身份。 */
+        val requestId: String = UUID.randomUUID().toString()
     ) {
         val canTrust: Boolean get() = signed && !trusted
     }
@@ -91,9 +94,12 @@ object PluginInstallApproval {
         }
     }
 
-    fun complete(decision: Decision) {
+    fun complete(request: Request, decision: Decision) {
         synchronized(lock) {
-            val head = queue.removeFirstOrNull() ?: return
+            val head = queue.firstOrNull() ?: return
+            // 超时、取消或连续点击后，旧页面的回调不能处理下一项安装请求。
+            if (head.request.requestId != request.requestId) return
+            queue.removeFirst()
             head.deferred.complete(decision)
             _currentFlow.value = queue.firstOrNull()?.request
         }

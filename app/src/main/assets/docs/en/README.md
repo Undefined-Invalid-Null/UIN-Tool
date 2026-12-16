@@ -4,9 +4,9 @@
 
 | Item | Info |
 |------|------|
-| Document Version | 8.2.0 |
-| Corresponding App Version | v8.2.0 (Build 31) |
-| Last Updated | December 12, 2026 |
+| Document Version | 8.3.0 |
+| Corresponding App Version | v8.3.0 (Build 32) |
+| Last Updated | December 13, 2026 |
 
 > **Signing key change (from 7.0.0)**: this release uses a new signing key. Installing over an older build will be rejected ("App not installed" or a signature mismatch); uninstall the old version first. Uninstalling clears app data, so back it up beforehand.
 
@@ -1669,16 +1669,20 @@ File sandbox: the root for **relative paths** is the plugin `data/` directory; a
 | clearCache() | Clear plugin cache/ directory | void |
 | clearPluginCache() | Same as clearCache | void |
 
+A Web plugin download is capped at **200 MiB**. Relative destinations are written under plugin `data/`; absolute destinations must satisfy shared-storage path restrictions.
+
+Use `callHost('pickFiles', ...)` to open the multi-file picker. Multiple selection returns a `uris` array rather than the single-selection `uri` field. The callback payload remains a JSON string: `{ok:true, uris:[...]}`; cancellation returns `{ok:false, uris:[], error:"user_cancelled"}`.
+
 ### 11.4 Network Request API
 
 ```javascript
-// HTTP requests (all require INTERNET permission, callback {"success":bool, "statusCode":..., "data":...})
+// HTTP requests (require INTERNET permission): success is true only for a final 2xx response whose body was read successfully
 UINPlugin.httpGet(url, callbackId);
 UINPlugin.httpPost(url, jsonBody, callbackId);   // application/json
 UINPlugin.httpPut(url, jsonBody, callbackId);
 UINPlugin.httpDelete(url, callbackId);
 
-// Download file to plugin data/ (callback {"success":true,"file":...,"size":...})
+// Download file (up to 200 MiB; relative paths use plugin data/, absolute paths follow shared-storage restrictions)
 UINPlugin.downloadFile(url, fileName, callbackId);
 
 // Ping (ping -c 1 -W 5 in thread, falls back to isReachable on failure; callback contains host/ip/time)
@@ -1699,6 +1703,8 @@ const wifi = JSON.parse(UINPlugin.getWifiInfo());    // ssid/bssid/rssi/linkSpee
 UINPlugin.getSignalStrength();                       // WiFi RSSI, -100 when not connected
 const op = JSON.parse(UINPlugin.getOperatorInfo());  // Carrier/Sim info
 ```
+
+Non-2xx HTTP responses retain `statusCode` and `data`. Network errors, body read failures, or response bodies over **20 MiB** return `{"success":false,"error":"..."}`; these errors do not guarantee status or body fields.
 
 ### 11.5 Device Info API
 
@@ -1858,12 +1864,14 @@ UINPlugin.getBackendStatus();       // "running:{port}" / "starting" / "unknown"
 UINPlugin.checkPermission('android.permission.CAMERA');
 
 // Request a single system permission (callback {"success":bool, ...})
-// Special permissions (overlay/accessibility/install unknown apps) show a dialog guiding to system settings
+// A single ungranted special permission opens system settings and immediately returns success:false; recheck with checkPermission after returning
 UINPlugin.requestPermission('android.permission.CAMERA', callbackId);
 
-// Batch request system permissions (JSON array string, callback {"success","allGranted","results":{perm:bool}})
+// Batch request permissions (JSON array string; special permissions show guidance and are rechecked when the host resumes)
 UINPlugin.requestPermissions('["android.permission.CAMERA","android.permission.RECORD_AUDIO"]', callbackId);
 ```
+
+An already-granted batch may return only `success` and `message`; when requests are needed, `results` lists only permissions processed in that round.
 
 > A plugin is not denied just because it did not declare the permission in `plugin.json`; storage probes answer according to the host actual capability, and clipboard pseudo-permissions are always available.
 
@@ -2045,7 +2053,7 @@ plugin.tpk
     └── script.js    # Optional
 ```
 
-> ✅ **Since v5.2.0, the packager recursively packages the entire project directory**: `web/`, `scripts/`, `scripts/backend/server.py`, `start.sh`, `res/`, `src/`, and any resources are all included in the TPK (skipping hidden files and `.tpk` output). Web plugins without `web/index.html` auto-generate a default page as fallback.
+> ✅ **Since v5.2.0, the packager recursively packages the entire project directory**: `web/`, `scripts/`, `scripts/backend/server.py`, `start.sh`, `res/`, `src/`, and any resources are all included in the TPK (skipping hidden files and `.tpk` output). Included files and directories must not be symbolic links; detection fails packaging, so materialize them as real files or directories first. Web plugins without `web/index.html` auto-generate a default page as fallback.
 >
 > ℹ️ Web plugin's `entry` must point to an HTML page (`web/index.html`). Since v5.1.0, the wizard correctly generates `entry: "web/index.html"` when creating "WebView + Backend" plugins, no manual modification needed (older wizard versions sometimes incorrectly pointed to backend script paths, newly generated plugins no longer have this issue after upgrading).
 
@@ -2318,6 +2326,7 @@ Click "**Export Template**" on the "Dev" page; the app copies built-in packaged 
 | Index file | `source.json` at the repository root (the host fetches it using the source owner/repo/branch, cached for about 5 minutes) |
 | Plugin entries | A `plugins` array with at least `pluginId`, `name`, `version`, `versionName`, and `tpkPath` |
 | TPK location | `tpkPath` is relative to the repository root; the download URL is the source base URL plus `tpkPath` |
+| Download size | Repository downloads include 512 MiB size checks; resumed responses with unknown length do not guarantee this cap for the final combined file |
 | Icon | `iconPath` points to the icon (PNG); also provide `iconSha256` (lowercase hex) when possible. The host verifies the downloaded bytes and neither shows nor caches a mismatch |
 | Repository visibility | Must be public |
 
@@ -2415,23 +2424,25 @@ uiConfig.updateShape("cardCornerRadius", 16)
 uiConfig.updateShape("buttonCornerRadius", 12)
 ```
 
-### 15.4 Effects and Skin Configuration (Updated in v8.2.0)
+### 15.4 Effects and Skin Configuration (Updated in v8.3.0)
 
 | Effect | Description |
 |--------|-------------|
-| Skin | Default (Material 3), Neumorphism and Miuix (experimental) are three peers; selecting one switches the whole app. Miuix changes only the form and keeps the current palette and effects (new in v8.2.0) |
+| Skin | Default (Material 3), Neumorphism, Miuix (experimental) and Liquid Glass are four peers; selecting one switches the whole app. Miuix and Liquid Glass inherit the current palette and effects on first entry, then save independent settings (Liquid Glass new in v8.3.0) |
 | Gradient Background | Global gradient background, supports single/multi-select modes and 6-direction settings (new in v5.3.0) |
 | Glass Effect | Frosted glass texture UI components (semi-transparent background, no border, no shadow) |
 | Neumorphism Style | Soft concave-convex light-shadow effect UI components (new in v5.6.0, mutually exclusive with glass effect) |
 | Ripple Effect | Click ripple feedback toggle |
 | Translucent Effect Transparency | Glass effect / Neumorphism effect alpha transparency adjustment (new in v5.6.0) |
 
-**Skin switching (new in v8.2.0)**:
+**Skin switching (updated in v8.3.0)**:
 
-- The entry is "Manage" > "UI Personalization" > "Style". Three style cards are shown side by side; selecting one switches the whole app and the three are mutually exclusive
-- Default / Neumorphism / Miuix each keep their own configuration (colours, shapes, fonts and so on), so switching never overwrites another style; language, tab order, widgets and gradient are global and follow the switch
-- **Miuix is a form skin, not a palette**: switching keeps the current theme colours, light/dark mode, glass / ripple / font and gradient, replacing only corner radii, sizes and type sizes, so cards never suddenly turn opaque white
+- The entry is "Manage" > "UI Personalization" > "Style". Four style cards are shown side by side; selecting one switches the whole app and the four are mutually exclusive
+- Default / Neumorphism / Miuix / Liquid Glass each keep their own configuration (colours, shapes, fonts and so on), so switching never overwrites another style; language, tab order, widgets and gradient are global and follow the switch
+- **Miuix and Liquid Glass are form skins, not fixed palettes**: they inherit the current palette and effects on first entry, then restore their own settings; global light/dark mode and gradient remain shared
 - Miuix form language includes a centred large-title top bar that collapses on scroll, capsule buttons, squircle cards and dialogs, larger type, press-to-sink feedback, elastic overscroll, pull-to-refresh and a fast scrollbar
+- Liquid Glass includes backdrop sampling, capsule buttons, 24dp cards, 28dp dialogs, 16dp fields and a 1dp highlight edge; Android 12 adds blur, Android 13 adds refraction, and Android 11 or below uses translucent theme colours. Disabling the glass effect stops backdrop sampling
+- Liquid Glass uses a versioned shape preset so future preset updates can migrate saved shape settings
 - The legacy `enableMiuix` / `enableNeumorphism` switches remain compatible: turning one on selects the matching style, and the settings page keeps them mutually exclusive
 - The system navigation bar follows the page background by default; the custom `navigation_bar` colour is used only when the user has explicitly changed it
 
@@ -2800,9 +2811,9 @@ Document Information
 
 | Item | Info |
 |------|------|
-| Document Version | 8.2.0 |
-| Corresponding App Version | v8.2.0 (Build 31) |
-| Last Updated | December 12, 2026 |
+| Document Version | 8.3.0 |
+| Corresponding App Version | v8.3.0 (Build 32) |
+| Last Updated | December 13, 2026 |
 
 ---
 

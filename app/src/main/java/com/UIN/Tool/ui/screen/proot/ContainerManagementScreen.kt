@@ -145,27 +145,40 @@ fun ContainerManagementScreen() {
         if (uri != null) {
             scope.launch {
                 isInstalling = true
+                var importedArchive: File? = null
                 try {
-                    val inputStream = context.contentResolver.openInputStream(uri) ?: return@launch
                     val displayName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                         val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                         cursor.moveToFirst()
                         if (nameIndex >= 0) cursor.getString(nameIndex) else null
                     } ?: "imported-rootfs"
+                    val safeDisplayName = displayName.substringAfterLast('/').substringAfterLast('\\')
                     val validExtensions = listOf(".tar.xz", ".tar.gz", ".tgz", ".tar.zst", ".zst", ".tar")
-                    val ext = validExtensions.firstOrNull { displayName.lowercase().endsWith(it) }
+                    val ext = validExtensions.firstOrNull { safeDisplayName.lowercase().endsWith(it) }
                     if (ext == null) {
                         statusMessage = context.getString(com.UIN.Tool.R.string.container_import_failed, "Unsupported format: $displayName")
                         isInstalling = false
                         return@launch
                     }
-                    val tempFile = File(context.cacheDir, "imported-$displayName")
+                    val inputStream = context.contentResolver.openInputStream(uri) ?: run {
+                        statusMessage = context.getString(
+                            com.UIN.Tool.R.string.container_import_failed,
+                            context.getString(com.UIN.Tool.R.string.failed_to_read_file)
+                        )
+                        return@launch
+                    }
+                    val tempFile = File(context.cacheDir, "imported-${java.util.UUID.randomUUID()}$ext")
+                    importedArchive = tempFile
                     // rootfs 包动辄几百 MB，整段拷贝在主线程跑会把导入页冻住直到 ANR
                     // （同函数下面的 countTarEntries 早已包了 IO，只有这步漏了）
                     withContext(Dispatchers.IO) {
-                        tempFile.outputStream().use { out -> inputStream.copyTo(out) }
+                        inputStream.use { source ->
+                            tempFile.outputStream().use { out ->
+                                source.copyTo(out)
+                                out.flush()
+                            }
+                        }
                     }
-                    inputStream.close()
 
                     val containerName = displayName.removeSuffix(ext)
                         .replace(Regex("[^a-zA-Z0-9_-]"), "_")
@@ -184,8 +197,6 @@ fun ContainerManagementScreen() {
                     }
                     if (result.isSuccess) LongTaskRegistry.finish(CONTAINER_TASK)
                     else LongTaskRegistry.fail(CONTAINER_TASK, result.exceptionOrNull()?.message ?: "")
-                    tempFile.delete()
-
                     refreshContainers()
                     statusMessage = if (result.isSuccess) {
                         context.getString(com.UIN.Tool.R.string.container_import_success, containerName)
@@ -196,6 +207,7 @@ fun ContainerManagementScreen() {
                     statusMessage = context.getString(com.UIN.Tool.R.string.container_import_failed, e.message ?: "")
                     LongTaskRegistry.fail(CONTAINER_TASK, e.message ?: "")
                 } finally {
+                    importedArchive?.let { it.delete() }
                     isInstalling = false
                 }
             }
@@ -219,18 +231,23 @@ fun ContainerManagementScreen() {
                             fileCount, totalFiles, bytesWritten, totalBytes, currentFile
                         )
                     }
-                    if (result.isSuccess) LongTaskRegistry.finish(CONTAINER_TASK)
-                    else LongTaskRegistry.fail(CONTAINER_TASK, result.exceptionOrNull()?.message ?: "")
                     if (result.isSuccess) {
                         val exportedFile = result.getOrThrow()
-                        withContext(Dispatchers.IO) {
-                            context.contentResolver.openOutputStream(uri)?.use { out ->
-                                exportedFile.inputStream().use { inp -> inp.copyTo(out) }
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val out = context.contentResolver.openOutputStream(uri)
+                                    ?: throw java.io.IOException("provider did not open an output stream")
+                                out.use {
+                                    exportedFile.inputStream().use { inp -> inp.copyTo(it) }
+                                }
                             }
+                            LongTaskRegistry.finish(CONTAINER_TASK)
+                            statusMessage = context.getString(com.UIN.Tool.R.string.container_export_success, name)
+                        } finally {
+                            exportedFile.delete()
                         }
-                        exportedFile.delete()
-                        statusMessage = context.getString(com.UIN.Tool.R.string.container_export_success, name)
                     } else {
+                        LongTaskRegistry.fail(CONTAINER_TASK, result.exceptionOrNull()?.message ?: "")
                         statusMessage = context.getString(com.UIN.Tool.R.string.container_export_failed, result.exceptionOrNull()?.message ?: "")
                     }
                 } catch (e: Exception) {

@@ -12,6 +12,35 @@ This document records all important version updates and feature changes of UIN T
 
 ---
 
+## [8.3.0] - 2026-12-13
+
+> Adds a fourth "Liquid Glass" skin: live blur and rounded refraction over the page background, peer to Default / Neumorphism / Miuix and switchable at runtime. It inherits the current palette on first entry and saves its own settings afterwards.
+
+### Liquid Glass skin
+
+- "Manage" > "UI Personalization" > "Style" gains a fourth card, **Liquid Glass**; the four skins are mutually exclusive and switch the whole app
+- Uses `io.github.kyant0:backdrop:2.0.2` (Apache-2.0): the theme root records the page background into a `LayerBackdrop`, and buttons / cards / fields / chips sample it with `drawBackdrop` for vibrancy, blur and rounded lens refraction
+- Form language: capsule buttons, 24dp cards, 28dp dialogs, 16dp fields, a 1dp highlight edge and zero Material elevation; type sizes stay at the default so compact lists are not squeezed
+- **Liquid Glass is a form skin, not a fixed palette**: first entry inherits the current palette and effects, then restores its own saved settings; every glass tint comes from the current palette
+- On Android 11 and below, where `RenderEffect` is unavailable, it degrades to a translucent theme tint with large corners and a 1dp outline; Android 12 adds blur and Android 13 adds lens refraction
+- Text fields always show a visible border; dropdowns keep an opaque `surfaceVariant` container, so the white inner layer with a grey glass ring cannot return
+- Liquid Glass navigation and drawers sample the page content behind them, while controls sample the theme background; navigation retains the `surfaceVariant` tint and the system bar follows the page background by default
+
+### Build
+
+- Adds `io.github.kyant0:backdrop:2.0.2`; its Android variant requires compileSdk 37 / minor 2, Compose 1.13 and minSdk 21, all matching the project
+- Version 8.3.0 / versionCode 32; Kotlin 2.5.0, Compose BOM 2026.12.00 and Material 3 1.5.0 unchanged
+- targetSdk stays 28; minimum Android 7.0 (API 24)
+
+### Fixes and hardening
+
+- Hardened plugin network/download limits, cancellation, permission/page callbacks and install/update concurrency; constrained download names and plugin file paths
+- Made plugin, rootfs, backup, signing-file and archive replacements rollback-safe where possible; backup restore does not automatically establish a new trusted baseline, and archive extraction checks symlinks, path traversal and available space
+- Fixed large-file/editor and SAF save rollback/encoding edge cases, plus failure cleanup for caches, trash, FTP/HTTP servers and PRoot sessions
+- Improved concurrency and recovery in startup, update downloads, keystore and repository refresh; fixed the plugin bridge and related compilation errors
+
+---
+
 ## [8.2.0] - 2026-12-12
 
 > The unified UI framework lands: Default, Neumorphism and Miuix (experimental) become three peer skins with instant switching, while pull-to-refresh, scrollbars, dialogs, bottom navigation and system bars are brought onto the same components.
@@ -1413,9 +1442,9 @@ v4.0.0 is a major refactoring, please note before upgrading:
 
 | Item | Info |
 |------|------|
-| Document Version | 8.2.0 |
-| Last Updated | December 12, 2026 |
-| Corresponding App Version | v8.2.0 (Build 31) |
+| Document Version | 8.3.0 |
+| Last Updated | December 13, 2026 |
+| Corresponding App Version | v8.3.0 (Build 32) |
 
 ---
 

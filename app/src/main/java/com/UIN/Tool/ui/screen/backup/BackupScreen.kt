@@ -65,7 +65,7 @@ private fun addFileToZip(
     file: File,
     entryName: String
 ) {
-    if (!file.exists()) return
+    if (!file.isFile) throw java.io.IOException("backup source file is missing: ${file.path}")
     try {
         zos.putNextEntry(java.util.zip.ZipEntry(entryName))
         java.io.FileInputStream(file).use { fis ->
@@ -74,6 +74,17 @@ private fun addFileToZip(
         zos.closeEntry()
     } catch (e: Exception) {
         AppLog.e("Backup", Str.get(R.string.backup_add_zip_failed_entry, entryName), e)
+        throw java.io.IOException("failed to add backup entry: $entryName", e)
+    }
+}
+
+private fun addBytesToZip(zos: java.util.zip.ZipOutputStream, bytes: ByteArray, entryName: String) {
+    try {
+        zos.putNextEntry(java.util.zip.ZipEntry(entryName))
+        zos.write(bytes)
+        zos.closeEntry()
+    } catch (e: Exception) {
+        throw java.io.IOException("failed to add backup entry: $entryName", e)
     }
 }
 
@@ -82,25 +93,83 @@ private fun addDirToZip(
     dir: File,
     basePath: String
 ) {
-    if (!dir.exists()) return
-    dir.listFiles()?.forEach { file ->
+    if (!dir.isDirectory || java.nio.file.Files.isSymbolicLink(dir.toPath())) {
+        throw java.io.IOException("backup source directory is missing or symbolic: ${dir.path}")
+    }
+    val children = dir.listFiles() ?: throw java.io.IOException("cannot list backup source directory: ${dir.path}")
+    children.forEach { file ->
         if (file.name.startsWith(".")) return@forEach
+        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+            throw java.io.IOException("symbolic links are not supported in backups: ${file.path}")
+        }
         val entryName = basePath + file.name
         if (file.isDirectory()) {
             zos.putNextEntry(java.util.zip.ZipEntry("$entryName/"))
             zos.closeEntry()
             addDirToZip(zos, file, "$entryName/")
         } else {
-            try {
-                zos.putNextEntry(java.util.zip.ZipEntry(entryName))
-                java.io.FileInputStream(file).use { fis ->
-                    fis.copyTo(zos)
+            addFileToZip(zos, file, entryName)
+        }
+    }
+}
+
+/** 在同一文件系统准备并交换插件目录，镜像重建失败时恢复原目录。 */
+private fun restorePluginDirectoryAtomically(
+    pluginsBackup: File,
+    mode: RestoreMode,
+    pluginManager: PluginManager
+) {
+    val live = File(Constants.PLUGIN_DIR)
+    val parent = live.parentFile ?: throw java.io.IOException("plugin directory has no parent")
+    if (!parent.exists() && !parent.mkdirs()) throw java.io.IOException("cannot create plugin directory parent")
+    val stage = File(parent, ".${live.name}.restore_${System.nanoTime()}")
+    val old = File(parent, ".${live.name}.rollback_${System.nanoTime()}")
+    var oldMoved = false
+    var newPublished = false
+    try {
+        if (!stage.mkdirs()) throw java.io.IOException("cannot create plugin restore staging directory")
+        if (mode == RestoreMode.MERGE && live.exists() && !FileUtils.copyDirectory(live, stage)) {
+            throw java.io.IOException("cannot stage existing plugins for merge")
+        }
+        if (!FileUtils.copyDirectory(pluginsBackup, stage)) {
+            throw java.io.IOException("cannot stage plugins from backup")
+        }
+        if (live.exists()) {
+            if (!live.renameTo(old)) throw java.io.IOException("cannot preserve existing plugin directory")
+            oldMoved = true
+        }
+        if (!stage.renameTo(live)) throw java.io.IOException("cannot publish restored plugin directory")
+        newPublished = true
+        if (!pluginManager.syncPluginBundlesAfterRestore()) {
+            throw java.io.IOException("cannot rebuild private plugin bundles")
+        }
+        if (oldMoved && !FileUtils.deleteRecursively(old)) {
+            Logger.w("Backup", "restore succeeded; previous plugin directory retained at ${old.absolutePath}")
+        }
+        oldMoved = false
+    } catch (e: Exception) {
+        val failed = File(parent, ".${live.name}.failed_${java.util.UUID.randomUUID()}")
+        if (newPublished && live.exists() && !live.renameTo(failed)) {
+            Logger.e("Backup", "cannot move failed plugin restore; old directory retained at ${old.absolutePath}")
+            throw e
+        }
+        var restoredOld = false
+        if (oldMoved && old.exists()) {
+            restoredOld = old.renameTo(live)
+            if (!restoredOld) {
+                Logger.e("Backup", "cannot restore old plugin directory; retained at ${old.absolutePath}")
+                if (failed.exists() && !failed.renameTo(live)) {
+                    Logger.e("Backup", "failed restore directory retained at ${failed.absolutePath}")
                 }
-                zos.closeEntry()
-            } catch (e: Exception) {
-                AppLog.e("Backup", Str.get(R.string.failed_to_add_file_entryname, entryName), e)
             }
         }
+        if (restoredOld || !oldMoved) FileUtils.deleteRecursively(failed)
+        if (restoredOld && newPublished && !pluginManager.syncPluginBundlesAfterRestore()) {
+            Logger.e("Backup", "old plugin files restored but private bundles could not all be rebuilt")
+        }
+        throw e
+    } finally {
+        if (stage.exists()) FileUtils.deleteRecursively(stage)
     }
 }
 
@@ -163,6 +232,7 @@ fun BackupScreen() {
     fun createBackup() {
         // G-05：整包 zip 打包原先跑在主线程 → 大备份期间 UI 冻结
         scope.launch(Dispatchers.IO) {
+            var backupStaging: File? = null
             try {
                 AppLog.i("Backup", Str.get(R.string.start_creating_backup))
                 isLoading = true
@@ -180,9 +250,13 @@ fun BackupScreen() {
 
                 val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
                 val backupFile = File(backupDir, "UIN_Tool_Backup_${plugins.size}_$timestamp.zip")
+                if (!backupDir.isDirectory && !backupDir.mkdirs()) throw java.io.IOException("cannot create backup directory")
+                if (backupFile.exists() && !backupFile.isFile) throw java.io.IOException("backup target is not a file")
+                val staging = File(backupDir, ".${backupFile.name}.${java.util.UUID.randomUUID()}.part")
+                backupStaging = staging
 
                 java.util.zip.ZipOutputStream(
-                    java.io.FileOutputStream(backupFile)
+                    java.io.FileOutputStream(staging)
                 ).use { zos ->
 
                     LongTaskRegistry.update(LONG_TASK_EXPORT, Str.get(R.string.packing_plugins_size_plugin_s, plugins.size), 0.1f)
@@ -194,10 +268,11 @@ fun BackupScreen() {
                         // ✅ 直接序列化 UIConfig.config（实际存储为 SharedPreferences，
                         //    原先备份 filesDir/ui_config.json 从不存在的双轨不一致问题）
                         if (UIConfig.isInitialized()) {
-                            val tempUiConfig = File(context.cacheDir, "temp_ui_config.json")
-                            tempUiConfig.writeText(UIConfig.getInstance().getConfig().toString(4))
-                            addFileToZip(zos, tempUiConfig, "config/ui_config.json")
-                            tempUiConfig.delete()
+                            addBytesToZip(
+                                zos,
+                                UIConfig.getInstance().getConfig().toString(4).toByteArray(Charsets.UTF_8),
+                                "config/ui_config.json"
+                            )
                             AppLog.d("Backup", Str.get(R.string.ui_config_backed_up))
                         } else {
                             AppLog.w("Backup", Str.get(R.string.ui_config_file_does_not_exist))
@@ -208,8 +283,13 @@ fun BackupScreen() {
                         LongTaskRegistry.update(LONG_TASK_EXPORT, Str.get(R.string.backing_up_app_settings), 0.55f)
                         val prefsDir = File(context.filesDir.parent, "shared_prefs")
                         if (prefsDir.exists()) {
-                            prefsDir.listFiles()?.forEach { prefFile ->
+                            val prefFiles = prefsDir.listFiles()
+                                ?: throw java.io.IOException("cannot list shared preferences directory")
+                            prefFiles.forEach { prefFile ->
                                 if (prefFile.name.endsWith(".xml")) {
+                                    if (java.nio.file.Files.isSymbolicLink(prefFile.toPath())) {
+                                        throw java.io.IOException("symbolic link in shared preferences directory")
+                                    }
                                     addFileToZip(
                                         zos,
                                         prefFile,
@@ -229,10 +309,11 @@ fun BackupScreen() {
                         put("app_version", Constants.APP_VERSION)
                         put("app_version_code", Constants.APP_VERSION_CODE)
                     }
-                    val tempConfig = File(context.cacheDir, "temp_config.json")
-                    tempConfig.writeText(configJson.toString(4))
-                    addFileToZip(zos, tempConfig, "config/work_folder.json")
-                    tempConfig.delete()
+                    addBytesToZip(
+                        zos,
+                        configJson.toString(4).toByteArray(Charsets.UTF_8),
+                        "config/work_folder.json"
+                    )
 
                     if (includeSettings) {
                         LongTaskRegistry.update(LONG_TASK_EXPORT, Str.get(R.string.backing_up_app_settings), 0.8f)
@@ -242,10 +323,11 @@ fun BackupScreen() {
                             put("use_custom_icon_tint", prefs.getBoolean("use_custom_icon_tint", true))
                             put("current_theme", prefs.getString("current_theme", "default"))
                         }
-                        val tempSettings = File(context.cacheDir, "temp_settings.json")
-                        tempSettings.writeText(settings.toString(4))
-                        addFileToZip(zos, tempSettings, "config/settings.json")
-                        tempSettings.delete()
+                        addBytesToZip(
+                            zos,
+                            settings.toString(4).toByteArray(Charsets.UTF_8),
+                            "config/settings.json"
+                        )
                     }
 
                     LongTaskRegistry.update(LONG_TASK_EXPORT, Str.get(R.string.backing_up_mirror_config), 0.85f)
@@ -254,10 +336,26 @@ fun BackupScreen() {
                         put("enabled_mirrors", mirrorPrefs.getString("enabled_mirrors", ""))
                         put("use_cdn", mirrorPrefs.getBoolean("use_cdn", true))
                     }
-                    val tempMirror = File(context.cacheDir, "temp_mirror.json")
-                    tempMirror.writeText(mirrorConfig.toString(4))
-                    addFileToZip(zos, tempMirror, "config/github_mirror.json")
-                    tempMirror.delete()
+                    addBytesToZip(
+                        zos,
+                        mirrorConfig.toString(4).toByteArray(Charsets.UTF_8),
+                        "config/github_mirror.json"
+                    )
+                }
+
+                if (!staging.renameTo(backupFile)) {
+                    val previous = File(backupDir, ".${backupFile.name}.rollback_${java.util.UUID.randomUUID()}")
+                    val hadBackup = backupFile.exists()
+                    if (hadBackup && !backupFile.renameTo(previous)) {
+                        throw java.io.IOException("cannot preserve previous backup")
+                    }
+                    if (!staging.renameTo(backupFile)) {
+                        if (hadBackup && !previous.renameTo(backupFile)) {
+                            throw java.io.IOException("cannot publish backup; previous file retained at ${previous.path}")
+                        }
+                        throw java.io.IOException("cannot publish backup")
+                    }
+                    if (hadBackup && !previous.delete()) AppLog.w("Backup", "previous backup retained at ${previous.path}")
                 }
 
                 LongTaskRegistry.update(LONG_TASK_EXPORT, Str.get(R.string.backup_complete), 1f)
@@ -275,6 +373,7 @@ fun BackupScreen() {
                 lastError = Str.get(R.string.backup_failed_e_message, e.message)
                 AppToast.error(context, Str.get(R.string.backup_failed_e_message, e.message))
             } finally {
+                backupStaging?.let { if (it.exists()) it.delete() }
                 isLoading = false
             }
         }
@@ -306,12 +405,7 @@ fun BackupScreen() {
                 val pluginsBackup = File(tempDir, "plugins")
                 if (pluginsBackup.exists()) {
                     LongTaskRegistry.update(LONG_TASK_RESTORE, Str.get(R.string.restoring_plugins), 0.4f)
-                    val pluginDir = File(Constants.PLUGIN_DIR)
-                    if (mode == RestoreMode.REPLACE && pluginDir.exists()) {
-                        FileUtils.deleteRecursively(pluginDir)
-                    }
-                    pluginDir.mkdirs()
-                    FileUtils.copyDirectory(pluginsBackup, pluginDir)
+                    restorePluginDirectoryAtomically(pluginsBackup, mode, pluginManager)
                     AppLog.success("Backup", Str.get(R.string.plugin_restore_complete))
                 }
 
@@ -320,15 +414,13 @@ fun BackupScreen() {
                     LongTaskRegistry.update(LONG_TASK_RESTORE, Str.get(R.string.restoring_ui_config), 0.6f)
 
                     val uiConfig = UIConfig.getInstance()
-                    try {
-                        // ✅ 一次性反序列化 + applyJson 原子写入，
-                        //    替代原先逐 key update* 全量序列化 + 半途失败配置残缺
-                        val obj = org.json.JSONObject(uiConfigBackup.readText())
-                        uiConfig.applyJson(obj)
-                        AppLog.success("Backup", Str.get(R.string.ui_config_restore_complete))
-                    } catch (e: Exception) {
-                        AppLog.e("Backup", Str.get(R.string.failed_to_restore_ui_config), e)
+                    // ✅ 一次性反序列化 + applyJson 原子写入，
+                    //    替代原先逐 key update* 全量序列化 + 半途失败配置残缺
+                    val obj = org.json.JSONObject(uiConfigBackup.readText())
+                    if (!uiConfig.applyJson(obj)) {
+                        throw java.io.IOException("UI configuration could not be applied")
                     }
+                    AppLog.success("Backup", Str.get(R.string.ui_config_restore_complete))
                 }
 
                 val prefsBackupDir = File(tempDir, "config/shared_prefs")
@@ -396,9 +488,6 @@ fun BackupScreen() {
                 FileUtils.deleteRecursively(tempDir)
 
                 LongTaskRegistry.updateDetail(LONG_TASK_RESTORE, Str.get(R.string.refreshing_plugin_list))
-                // P0-3：备份恢复会整份替换共享插件目录，私有镜像与指纹必须一并重建。
-                pluginManager.syncPluginBundlesAfterRestore()
-
                 LongTaskRegistry.update(LONG_TASK_RESTORE, Str.get(R.string.restore_complete), 1f)
                 LongTaskRegistry.finish(LONG_TASK_RESTORE)
 
